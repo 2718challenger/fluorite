@@ -489,6 +489,53 @@ const url = require('url');
   assert.strictEqual(await p.$('.graph-view'), null, 'Esc 로 닫힘');
   ok('그래프 보기(Ctrl+Shift+G): 노트 ' + gi.n + '개, 점을 누르면 열림, “지금 노트 주변만”, Esc');
 
+  // 글을 쓰던 중 제목을 고치려고 제목 근처를 누르면 커서가 글 끝으로 내려가던 문제
+  await p.evaluate(async () => {
+    await fluorite.createFile('제목 고치기.md', '첫 줄\n둘째 줄\n' + '본문\n'.repeat(30));
+    fluorite.open('제목 고치기.md');
+    fluorite.runCommand('view:edit');
+  });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: 3 } }); });
+  await p.keyboard.type('추가');
+  const tb = await p.$eval('#title', (t) => { const r = t.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  const state = () => p.evaluate(() => ({ active: document.activeElement.id || document.activeElement.className, head: fluorite.editor.view.state.selection.main.head, title: document.querySelector('#title').value, len: fluorite.editor.view.state.doc.length }));
+  // 1) 제목 바로 위 여백
+  await p.mouse.click(tb.x + 40, tb.y - 10); await p.waitForTimeout(80);
+  let st = await state();
+  assert.strictEqual(st.active, 'title', '제목 위 여백 → 제목: ' + JSON.stringify(st));
+  await p.keyboard.type('X');
+  assert.strictEqual((await state()).title, '제목 고치기X');
+  await p.keyboard.press('Backspace');
+  // 2) 제목 왼쪽 바깥 (읽기 폭 바깥 빈 곳)
+  await p.evaluate(() => fluorite.editor.view.focus());
+  await p.mouse.click(Math.max(2, tb.x - 20), tb.y + tb.h / 2); await p.waitForTimeout(80);
+  st = await state();
+  assert.strictEqual(st.active, 'title', '제목 왼쪽 → 제목: ' + JSON.stringify(st));
+  await p.keyboard.type('앞');
+  assert.strictEqual((await state()).title, '앞제목 고치기', '왼쪽을 누르면 제목 맨 앞');
+  await p.keyboard.press('Backspace');
+  // 3) 제목 글자를 직접 누르고 한글 입력, Enter → 편집기 첫 줄
+  await p.mouse.click(tb.x + 30, tb.y + tb.h / 2); await p.waitForTimeout(80);
+  assert.strictEqual((await state()).active, 'title');
+  await p.keyboard.press('End'); await p.keyboard.insertText(' 새');
+  st = await state();
+  assert.ok(st.active === 'title' && st.title === '제목 고치기 새', JSON.stringify(st));
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  st = await state();
+  assert.ok(st.head === 0 && /cm-content/.test(st.active), 'Enter → 글 맨 앞: ' + JSON.stringify(st));
+  assert.strictEqual(await cur(), '제목 고치기 새.md');
+  assert.ok((await content('제목 고치기 새.md')).startsWith('첫 줄추가\n'), '본문은 그대로');
+  // 4) 글 옆 여백(오른쪽)을 누르면 그 줄 끝, 글 아래 빈 곳은 글 끝
+  const line2 = await p.evaluate(() => { const v = fluorite.editor.view; const c = v.coordsAtPos(v.state.doc.line(2).from); const r = v.contentDOM.getBoundingClientRect(); return { y: (c.top + c.bottom) / 2, right: r.right }; });
+  const paneR = await p.$eval('#editor-pane', (e) => e.getBoundingClientRect().right);
+  if (paneR - line2.right > 30) {
+    await p.mouse.click(line2.right + 15, line2.y); await p.waitForTimeout(80);
+    st = await state();
+    assert.strictEqual(st.head, await p.evaluate(() => fluorite.editor.view.state.doc.line(2).to), '옆 여백 → 그 줄 끝: ' + JSON.stringify(st));
+  }
+  ok('제목 근처를 누르면 제목을 고침 (위 여백·왼쪽 바깥·글자), 한글 입력·Enter 후 본문 맨 앞으로, 글 옆 여백은 그 줄로');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

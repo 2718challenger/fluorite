@@ -1160,7 +1160,7 @@
     applyCss();
     el.app.classList.toggle('no-left', !settings.left);
     el.app.classList.toggle('no-right', !settings.right);
-    $$('[data-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === settings.mode));
+    $$('button[data-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === settings.mode));
   }
 
   function renderHeader() {
@@ -2445,13 +2445,31 @@
 
   el.editorPane.addEventListener('scroll', syncFromEditor, { passive: true });
   el.previewPane.addEventListener('scroll', syncFromPreview, { passive: true });
-  // 편집기 아래 빈 곳을 누르면 글 끝으로
+  // 편집기 둘레의 빈 곳을 눌렀을 때: 누른 높이에 맞춰 커서를 둔다
+  //  - 제목 높이(위쪽 여백 포함) → 제목 편집
+  //  - 글 옆 여백 → 그 줄
+  //  - 글 아래 빈 곳 → 글 끝
   el.editorPane.addEventListener('mousedown', (e) => {
-    if (e.target === el.editorPane || e.target.classList.contains('sizer')) {
-      e.preventDefault();
-      editor.focus();
-      editor.view.dispatch({ selection: { anchor: editor.view.state.doc.length } });
+    if (e.button !== 0 || !current) return;
+    if (!(e.target === el.editorPane || e.target.classList.contains('sizer'))) return;
+    e.preventDefault();
+    const v = editor.view;
+    const content = v.contentDOM.getBoundingClientRect();
+    const title = el.title.getBoundingClientRect();
+    if (e.clientY < content.top) {
+      el.title.focus();
+      const at = e.clientX <= title.left ? 0 : el.title.value.length;
+      el.title.setSelectionRange(at, at);
+      return;
     }
+    editor.focus();
+    let pos = v.state.doc.length;
+    if (e.clientY <= content.bottom) {
+      const x = Math.min(Math.max(e.clientX, content.left + 1), content.right - 1);
+      const hit = v.posAtCoords({ x, y: e.clientY }, false);
+      if (hit != null) pos = v.state.doc.lineAt(hit)[e.clientX < content.left ? 'from' : 'to'];
+    }
+    v.dispatch({ selection: { anchor: pos }, scrollIntoView: false });
   });
 
   el.preview.addEventListener('click', (e) => {
@@ -2627,7 +2645,8 @@
     if (b) open(b.dataset.path, { line: +b.dataset.line });
   });
   $$('[data-rtab]').forEach((b) => b.addEventListener('click', () => showRight(b.dataset.rtab)));
-  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  // 보기 단추만 (#view 도 data-mode 를 가지므로 button 으로 한정 – 아니면 화면 어디를 눌러도 편집기로 포커스가 간다)
+  $$('button[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-cmd]');
