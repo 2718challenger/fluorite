@@ -1,16 +1,72 @@
 {
   "name": "fluorite",
-  "version": "1.0.0",
-  "description": "형석(Fluorite) — Obsidian 감성의 한국어 마크다운 노트 앱",
-  "private": true,
+  "productName": "Fluorite",
+  "version": "1.1.0",
+  "description": "Fluorite — Obsidian 감성의 마크다운 노트 앱",
+  "author": "Fluorite",
   "license": "MIT",
+  "private": true,
+  "main": "electron/main.js",
   "scripts": {
+    "start": "electron .",
     "test": "node test/commonmark.test.js && node test/syntax.test.js",
-    "build": "node tools/build-single.js",
-    "test:e2e": "node test/e2e.test.js"
+    "test:e2e": "node test/e2e.test.js",
+    "dist": "electron-builder --win",
+    "dist:dir": "electron-builder --win --dir",
+    "build:html": "node tools/build-single.js",
+    "test:app": "node test/app.test.js"
   },
   "devDependencies": {
     "commonmark-spec": "0.31.2",
+    "electron": "45.2.3",
+    "electron-builder": "26.18.1",
     "markdown-it": "14.3.3"
+  },
+  "build": {
+    "appId": "app.fluorite.notes",
+    "productName": "Fluorite",
+    "copyright": "Fluorite",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "index.html",
+      "css/**",
+      "js/**",
+      "electron/**",
+      "build/icon.svg",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Fluorite",
+      "artifactName": "Fluorite-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Fluorite-${version}-portable.${ext}"
+    }
   }
 }

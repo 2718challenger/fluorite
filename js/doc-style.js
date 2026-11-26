@@ -1,60 +1,61 @@
-/* 형석 문서(미리보기·내보내기) 서식. 앱과 HTML 내보내기에서 같은 CSS 를 쓴다. */
+/* Fluorite 문서(미리보기·내보내기) 서식 – Obsidian 읽기 보기 기본값을 따른다.
+   앱과 HTML 내보내기에서 같은 CSS 를 쓴다. */
 (function () {
   'use strict';
   var CSS = [
     '.markdown-preview{font-family:var(--font-text);font-size:var(--font-size);line-height:var(--line-height);color:var(--text-normal);overflow-wrap:break-word;word-break:keep-all}',
     '.markdown-preview>*:first-child{margin-top:0}',
-    '.markdown-preview p,.markdown-preview ul,.markdown-preview ol,.markdown-preview blockquote,.markdown-preview pre,.markdown-preview .fl-block{margin:0 0 1em}',
-    '.markdown-preview h1,.markdown-preview h2,.markdown-preview h3,.markdown-preview h4,.markdown-preview h5,.markdown-preview h6{color:var(--heading);font-weight:700;line-height:1.3;letter-spacing:-.015em;margin:1.6em 0 .6em}',
-    '.markdown-preview h1{font-size:1.75em}',
-    '.markdown-preview h2{font-size:1.45em;padding-bottom:.3em;border-bottom:1px solid var(--border)}',
-    '.markdown-preview h3{font-size:1.22em}',
-    '.markdown-preview h4{font-size:1.08em}',
-    '.markdown-preview h5{font-size:1em}',
-    '.markdown-preview h6{font-size:.92em;color:var(--text-muted)}',
-    '.markdown-preview a{color:var(--link);text-decoration:underline;text-decoration-color:hsla(var(--accent-h),50%,50%,.4);text-underline-offset:3px}',
-    '.markdown-preview a:hover{text-decoration-color:currentColor}',
-    '.markdown-preview a.internal-link{text-decoration:none;cursor:pointer;border-bottom:1px solid hsla(var(--accent-h),50%,50%,.35)}',
-    '.markdown-preview a.internal-link:hover{border-bottom-color:currentColor}',
-    '.markdown-preview a.internal-link.is-unresolved{color:var(--link-unresolved);border-bottom-style:dashed}',
-    '.markdown-preview strong{color:var(--heading);font-weight:700}',
-    /* 형광펜 – 실제 형광펜처럼 글자 아래쪽이 조금 더 진하게 */
-    '.markdown-preview mark{color:inherit;background:linear-gradient(to bottom,transparent 8%,var(--hl) 8%,var(--hl) 92%,transparent 92%);padding:0 .12em;margin:0 -.04em;border-radius:.2em;-webkit-box-decoration-break:clone;box-decoration-break:clone}',
-    '.markdown-preview u{text-decoration:underline;text-decoration-color:var(--ul);text-decoration-thickness:.12em;text-underline-offset:.24em}',
-    '.markdown-preview s{color:var(--text-muted);text-decoration-color:var(--text-faint)}',
+    '.markdown-preview p,.markdown-preview ul,.markdown-preview ol,.markdown-preview blockquote,.markdown-preview pre,.markdown-preview .fl-block,.markdown-preview details{margin:0 0 1em}',
+    '.markdown-preview h1,.markdown-preview h2,.markdown-preview h3,.markdown-preview h4,.markdown-preview h5,.markdown-preview h6{color:var(--heading);line-height:1.2;margin:1.2em 0 .5em;font-weight:600}',
+    '.markdown-preview h1{font-size:var(--h1-size);font-weight:700}',
+    '.markdown-preview h2{font-size:var(--h2-size)}',
+    '.markdown-preview h3{font-size:var(--h3-size)}',
+    '.markdown-preview h4{font-size:var(--h4-size)}',
+    '.markdown-preview h5{font-size:var(--h5-size)}',
+    '.markdown-preview h6{font-size:var(--h6-size)}',
+    '.markdown-preview strong{font-weight:var(--bold-weight)}',
+    '.markdown-preview a{color:var(--link);text-decoration:underline;text-underline-offset:2px}',
+    '.markdown-preview a:hover{color:var(--accent-hover)}',
+    '.markdown-preview a.internal-link{cursor:pointer}',
+    '.markdown-preview a.internal-link.is-unresolved{opacity:.7}',
+    '.markdown-preview mark{color:var(--text-normal);background:var(--hl)}',
+    '.markdown-preview u{text-decoration:underline;text-decoration-color:var(--ul);text-decoration-thickness:.1em;text-underline-offset:.2em}',
+    '.markdown-preview s{color:var(--text-muted)}',
     '.markdown-preview ruby{ruby-position:over}',
-    '.markdown-preview rt{font-size:.58em;color:var(--text-muted);letter-spacing:.02em;font-weight:500}',
-    '.markdown-preview code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:4px;padding:.1em .35em}',
-    '.markdown-preview pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;line-height:1.55}',
-    '.markdown-preview pre code{background:none;border:0;padding:0;font-size:.85em}',
-    '.markdown-preview blockquote{margin-left:0;padding:.1em 0 .1em 1.1em;border-left:3px solid var(--accent);color:var(--text-muted)}',
+    '.markdown-preview rt{font-size:.55em;color:var(--text-muted)}',
+    '.markdown-preview code{font-family:var(--font-mono);font-size:.875em;color:var(--text-normal);background:var(--code-bg);border-radius:var(--radius-s);padding:.1em .25em}',
+    '.markdown-preview pre{background:var(--code-bg);border-radius:var(--radius-s);padding:12px 16px;overflow-x:auto;line-height:1.5}',
+    '.markdown-preview pre code{background:none;padding:0}',
+    '.markdown-preview blockquote{margin-left:0;margin-right:0;padding:0 0 0 24px;border-left:2px solid var(--accent)}',
     '.markdown-preview blockquote>:last-child{margin-bottom:0}',
-    '.markdown-preview ul,.markdown-preview ol{padding-left:1.6em}',
-    '.markdown-preview li{margin:.2em 0}',
-    '.markdown-preview li>p{margin:.3em 0}',
+    '.markdown-preview ul,.markdown-preview ol{padding-left:2em}',
+    '.markdown-preview li{margin:0}',
+    '.markdown-preview li>p{margin:0 0 .5em}',
     '.markdown-preview li::marker{color:var(--text-faint)}',
     '.markdown-preview ul ul,.markdown-preview ol ol,.markdown-preview ul ol,.markdown-preview ol ul{margin:0}',
-    '.markdown-preview ul.contains-task-list{padding-left:1.4em}',
-    '.markdown-preview li.task-list-item{list-style:none;position:relative}',
-    '.markdown-preview li.task-list-item.is-checked{color:var(--text-faint);text-decoration:line-through;text-decoration-color:var(--text-faint)}',
-    '.markdown-preview .task-list-item-checkbox{appearance:none;-webkit-appearance:none;width:1.05em;height:1.05em;margin:0 .5em 0 -1.45em;vertical-align:-.15em;border:1.5px solid var(--text-faint);border-radius:.28em;cursor:pointer;position:relative;background:transparent;transition:background .12s,border-color .12s}',
-    '.markdown-preview .task-list-item-checkbox:hover{border-color:var(--accent)}',
+    '.markdown-preview li.task-list-item{list-style:none}',
+    '.markdown-preview li.task-list-item.is-checked{color:var(--text-muted);text-decoration:line-through}',
+    '.markdown-preview .task-list-item-checkbox{appearance:none;-webkit-appearance:none;width:15px;height:15px;margin:0 .5em 0 -1.4em;vertical-align:-2px;border:1px solid var(--text-faint);border-radius:var(--radius-s);cursor:pointer;position:relative;background:transparent}',
+    '.markdown-preview .task-list-item-checkbox:hover{border-color:var(--text-muted)}',
     '.markdown-preview .task-list-item-checkbox:checked{background:var(--accent);border-color:var(--accent)}',
-    '.markdown-preview .task-list-item-checkbox:checked::after{content:"";position:absolute;left:31%;top:12%;width:28%;height:50%;border:solid var(--text-on-accent);border-width:0 .14em .14em 0;transform:rotate(45deg)}',
-    '.markdown-preview hr{border:0;height:1px;background:var(--border-strong);margin:2em 0}',
-    '.markdown-preview img{max-width:100%;border-radius:6px}',
+    '.markdown-preview .task-list-item-checkbox:checked::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid var(--text-on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}',
+    '.markdown-preview hr{border:0;border-top:2px solid var(--border);margin:2em 0}',
+    '.markdown-preview img{max-width:100%}',
     '.markdown-preview table{border-collapse:collapse;margin:0 0 1em}',
-    '.markdown-preview th,.markdown-preview td{border:1px solid var(--border-strong);padding:6px 12px}',
+    '.markdown-preview th,.markdown-preview td{border:1px solid var(--border);padding:4px 8px}',
+    '.markdown-preview kbd{font-family:var(--font-mono);font-size:.85em;padding:.1em .4em;border:1px solid var(--border);border-bottom-width:2px;border-radius:var(--radius-s);background:var(--bg-primary-alt)}',
+    '.markdown-preview details{border:1px solid var(--border);border-radius:var(--radius-s);padding:.5em 1em}',
+    '.markdown-preview summary{cursor:pointer;font-weight:var(--bold-weight)}',
     '.markdown-preview .fl-block>pre{margin:0}'
   ].join('\n');
 
   // 내보낸 HTML 문서가 앱 없이도 보이도록 라이트 테마 변수를 함께 넣는다.
-  var EXPORT_VARS = ':root{--accent-h:163;--font-text:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕",system-ui,sans-serif;' +
-    '--font-mono:"JetBrains Mono","D2Coding",Consolas,monospace;--font-size:16px;--line-height:1.75;--text-normal:#2b2d31;--text-muted:#686b73;--text-faint:#a3a5ab;' +
-    '--heading:#17191c;--border:#e5e5e0;--border-strong:#d6d6d0;--code-bg:#f3f3f0;--hl:rgba(214,255,60,.62);--ul:hsl(163,65%,36%);--link:hsl(163,70%,31%);' +
-    '--link-unresolved:hsla(163,40%,36%,.6);--accent:hsl(163,64%,36%);--text-on-accent:#fff}' +
-    'body{margin:0;background:#fff}main{max-width:46rem;margin:0 auto;padding:56px 24px 96px}' +
-    'h1.fl-title{font:700 2em/1.25 var(--font-text);letter-spacing:-.02em;color:var(--heading);margin:0 0 .8em}';
+  var EXPORT_VARS = ':root{--accent:hsl(152,58%,38%);--accent-hover:hsl(152,58%,44%);--font-text:"Segoe UI",-apple-system,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕",sans-serif;' +
+    '--font-mono:ui-monospace,Consolas,monospace;--font-size:16px;--line-height:1.5;--h1-size:1.802em;--h2-size:1.602em;--h3-size:1.424em;--h4-size:1.266em;--h5-size:1.125em;--h6-size:1em;' +
+    '--bold-weight:600;--radius-s:4px;--text-normal:#222;--text-muted:#5c5c5c;--text-faint:#ababab;--heading:#222;--border:#e0e0e0;--code-bg:#fafafa;--bg-primary-alt:#fafafa;' +
+    '--hl:rgba(224,172,0,.4);--ul:hsl(152,62%,34%);--link:hsl(152,62%,34%);--text-on-accent:#fff}' +
+    'body{margin:0;background:#fff}main{max-width:700px;margin:0 auto;padding:48px 24px 96px}' +
+    'h1.fl-title{font:700 calc(16px*1.802)/1.2 var(--font-text);color:var(--heading);margin:0 0 .5em}';
 
   window.FL_DOC_CSS = CSS;
   window.FL_EXPORT_CSS = EXPORT_VARS + CSS;

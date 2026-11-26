@@ -1,0 +1,80 @@
+// 데스크톱 앱(Electron) 종단 테스트 – 실제 폴더에 쓰고 읽는지 확인한다.
+// 실행: npm run test:app   (Linux 서버에서는 xvfb-run 으로 감싼다)
+'use strict';
+const { _electron: electron } = require('playwright');
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+(async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fluorite-home-'));
+  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DOCUMENTS_DIR: path.join(home, 'Documents') });
+  const launch = () => electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'], env });
+  const ok = (m) => console.log('  ✓ ' + m);
+  const shots = process.env.SHOTS;
+
+  let app = await launch();
+  let win = await app.firstWindow();
+  const errs = [];
+  win.on('pageerror', (e) => errs.push(e.message));
+  await win.waitForFunction(() => window.fluorite && window.fluorite.current);
+  const vaultDir = await win.evaluate(() => document.title);
+  const root = path.join(await app.evaluate(({ app }) => app.getPath('documents')), 'Fluorite');
+  assert.strictEqual(await win.evaluate(() => window.fluorite.current), 'Fluorite에 오신 것을 환영합니다.md');
+  assert.ok(fs.existsSync(path.join(root, 'Fluorite에 오신 것을 환영합니다.md')), '안내 노트 파일');
+  assert.ok(fs.existsSync(path.join(root, '광물 노트', '형석.md')));
+  ok('첫 실행 시 문서\\Fluorite 보관함과 안내 노트 생성 (' + vaultDir + ')');
+  assert.ok(await win.evaluate(() => document.body.classList.contains('is-native')));
+  if (shots) { await win.setViewportSize({ width: 1400, height: 860 }); await win.waitForTimeout(300); await win.screenshot({ path: path.join(shots, 'app-dark.png') }); }
+
+  // 새 노트 (Ctrl+N) → 디스크에 저장
+  await win.keyboard.press('Control+N'); await win.waitForTimeout(150);
+  await win.keyboard.type('앱 테스트'); await win.keyboard.press('Enter');
+  await win.keyboard.type('U+1F48E <b class="x">굵게</b> &copy; ==형광==');
+  await win.waitForTimeout(900);
+  const f = path.join(root, '앱 테스트.md');
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), 'U+1F48E <b class="x">굵게</b> &copy; ==형광==');
+  ok('새 노트(Ctrl+N)가 실제 .md 파일로 저장');
+  const prev = await win.$eval('#preview', (e) => e.innerHTML);
+  assert.ok(prev.includes('💎') && prev.includes('<b class="x">굵게</b>') && prev.includes('©') && prev.includes('<mark>'), prev);
+  const hl = await win.$eval('#hl', (e) => e.innerHTML);
+  assert.ok(hl.includes('cm-uni') && hl.includes('cm-tag') && hl.includes('cm-attr') && hl.includes('cm-str') && hl.includes('cm-entity'), hl);
+  ok('유니코드 표기·HTML·문자 참조: 미리보기 변환 + 편집기 색 구분');
+
+  // 이름 바꾸기 → 파일 이름 변경 (휴지통 아님)
+  await win.keyboard.press('F2'); await win.keyboard.type('앱 테스트2'); await win.keyboard.press('Enter');
+  await win.waitForTimeout(400);
+  assert.ok(!fs.existsSync(f) && fs.existsSync(path.join(root, '앱 테스트2.md')));
+  ok('이름 바꾸기 → 디스크 파일 이름 변경');
+
+  // 바깥 프로그램에서 고친 내용 반영
+  fs.writeFileSync(path.join(root, '바깥에서 만든 노트.md'), '# 바깥\n');
+  await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await win.waitForTimeout(400);
+  assert.ok(await win.evaluate(() => window.fluorite.files().has('바깥에서 만든 노트.md')));
+  ok('다른 프로그램에서 만든 파일을 창으로 돌아올 때 반영');
+
+  // 테마 전환 + 스크린샷
+  await win.evaluate(() => window.fluorite.runCommand('app:toggle-theme'));
+  await win.evaluate(() => window.fluorite.open('Fluorite 문법 안내.md'));
+  await win.waitForTimeout(300);
+  if (shots) await win.screenshot({ path: path.join(shots, 'app-light.png') });
+  await win.keyboard.press('Control+P'); await win.keyboard.type('ㅎㄱㅍ'); await win.waitForTimeout(150);
+  if (shots) await win.screenshot({ path: path.join(shots, 'app-palette.png') });
+  await win.keyboard.press('Escape');
+
+  // 다시 켜면 같은 보관함과 마지막 노트
+  await app.close();
+  app = await launch();
+  win = await app.firstWindow();
+  await win.waitForFunction(() => window.fluorite && window.fluorite.current);
+  assert.strictEqual(await win.evaluate(() => window.fluorite.current), 'Fluorite 문법 안내.md');
+  assert.ok(await win.evaluate(() => window.fluorite.files().has('앱 테스트2.md')));
+  ok('다시 실행하면 같은 보관함·마지막 노트로 열림');
+  await app.close();
+
+  console.log(errs.length ? 'PAGE ERRORS:\n' + errs.join('\n') : '  페이지 오류 없음');
+  fs.rmSync(home, { recursive: true, force: true });
+  if (errs.length) process.exit(1);
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });

@@ -1,4 +1,4 @@
-// 형석 확장 문법 단위 테스트
+// Fluorite 확장 문법 단위 테스트
 'use strict';
 const assert = require('assert');
 const { createParser } = require('../js/syntax.js');
@@ -24,6 +24,17 @@ const cases = [
   ['{그냥 중괄호}', '{그냥 중괄호}'],
   ['\\{漢|한}', '{漢|한}'],
   ['{a|}', '{a|}'],
+  ['U+1F48E 보석', '💎 보석'],
+  ['한글 U+AC00', '한글 가'],
+  ['\\U+1F48E 그대로', 'U+1F48E 그대로'],
+  ['\\u{1F48E}', '💎'],
+  ['\\u{1F468 200D 1F469 200D 1F467}', '👨‍👩‍👧'],
+  ['`U+1F48E`', '<code>U+1F48E</code>'],
+  ['xU+1F48E', 'xU+1F48E'],
+  ['U+1F48EZ', 'U+1F48EZ'],
+  ['U+D800 U+110000', 'U+D800 U+110000'],
+  ['[U+2192](https://e.com/U+2192)', '<a href="https://e.com/U+2192">→</a>'],
+  ['**U+2605**', '<strong>★</strong>'],
   ['[[노트]]', '<a class="internal-link" data-href="노트" href="#">노트</a>'],
   ['[[노트|별칭]]', '<a class="internal-link" data-href="노트" href="#">별칭</a>'],
   ['[[노트#제목]]', '<a class="internal-link" data-href="노트#제목" href="#">노트 › 제목</a>'],
@@ -50,4 +61,4 @@ assert.ok(sm.includes('<h1 data-line="0">') && sm.includes('<p data-line="2">') 
 
 // HTML 은 이스케이프
 assert.strictEqual(r('{<b>|x}'), '<ruby>&lt;b&gt;<rp>(</rp><rt>x</rt><rp>)</rp></ruby>'); n++;
-console.log(`[형석 문법]      ${n}개 테스트 통과`);
+console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

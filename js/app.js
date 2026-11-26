@@ -1,5 +1,5 @@
 /* ==========================================================================
-   형석 Fluorite — 앱 본체
+   Fluorite — 앱 본체
    ========================================================================== */
 (function () {
   'use strict';
@@ -9,6 +9,9 @@
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+  const native = window.fluoriteNative || null;   // 데스크톱 앱(Electron)에서만 있다
+  if (native) document.body.classList.add('is-native');
 
   const md = FluoriteSyntax.createParser({ sourceMap: true });
   const mdExport = FluoriteSyntax.createParser();
@@ -45,7 +48,7 @@
    * 보관함
    * ------------------------------------------------------------------ */
   class LocalVault {
-    constructor() { this.kind = 'local'; this.name = '형석 보관함'; this.memory = null; }
+    constructor() { this.kind = 'local'; this.name = 'Fluorite 보관함'; this.memory = null; }
     async load() {
       const data = store.get('fluorite.vault', null);
       const files = new Map();
@@ -113,6 +116,31 @@
       } catch (e) { /* 이미 없으면 무시 */ }
     }
   }
+
+  // 데스크톱 앱: 실제 폴더를 보관함으로 쓴다 (파일 읽기·쓰기는 preload 를 거친다)
+  class NativeVault {
+    constructor(root) {
+      this.kind = 'native';
+      this.root = root;
+      this.name = root.split(/[\\/]/).filter(Boolean).pop() || root;
+    }
+    async load() {
+      const list = await native.vault.load(this.root);
+      const files = new Map();
+      list.forEach((f) => files.set(f.path, { content: f.content, mtime: f.mtime }));
+      this.files = files;
+      return files;
+    }
+    write(path, content) { return native.vault.write(this.root, path, content); }
+    remove(path) { return native.vault.remove(this.root, path); }
+    async rename(from, to, content) {
+      await native.vault.rename(this.root, from, to);
+      await native.vault.write(this.root, to, content);
+    }
+    renameFolder(from, to) { return native.vault.renameDir(this.root, from, to); }
+    removeFolder(folder) { return native.vault.removeDir(this.root, folder); }
+  }
+  const vaultKey = (v) => v.kind + ':' + (v.root || v.name);
 
   /* ------------------------------------------------------------------
    * 상태
@@ -182,7 +210,7 @@
     return path;
   }
 
-  async function renamePath(from, to, { updateLinks = true } = {}) {
+  async function renamePath(from, to, { updateLinks = true, skipDisk = false } = {}) {
     if (from === to) return to;
     if (files.has(to)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
     const f = files.get(from);
@@ -218,10 +246,12 @@
         }
       }
     }
-    try {
-      await vault.write(to, f.content);
-      await vault.remove(from);
-    } catch (e) { notice('이름을 바꾸지 못했습니다: ' + e.message, 6000); }
+    if (!skipDisk) {
+      try {
+        if (vault.rename) await vault.rename(from, to, f.content);
+        else { await vault.write(to, f.content); await vault.remove(from); }
+      } catch (e) { notice('이름을 바꾸지 못했습니다: ' + e.message, 6000); }
+    }
     if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
     return to;
   }
@@ -254,7 +284,7 @@
       history.i = history.stack.length - 1;
     }
     settings.recentFiles = [path].concat(settings.recentFiles.filter((p) => p !== path)).slice(0, 30);
-    settings.lastOpen = path;
+    settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { [vaultKey(vault)]: path });
     saveSettings();
 
     setEditorValue(files.get(path).content);
@@ -315,7 +345,16 @@
     s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (m, t, body) => keep(wrap('cm-code', t, body)));
     // 자동 링크 / HTML 태그
     s = s.replace(/&lt;((?:https?|mailto|ftp):[^\s&]+|[^\s@&]+@[^\s&]+\.[^\s&]+)&gt;/g, (m, u) => keep(M('&lt;') + '<span class="cm-link">' + u + '</span>' + M('&gt;')));
-    s = s.replace(/&lt;\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^&]*?)?\/?&gt;|&lt;!--[\s\S]*?--&gt;/g, (m) => keep('<span class="cm-html">' + m + '</span>'));
+    // HTML 주석 · 태그(이름/속성/값) · 문자 참조 · 유니코드 표기
+    s = s.replace(/&lt;!--[\s\S]*?(?:--&gt;|$)/g, (m) => keep('<span class="cm-comment">' + m + '</span>'));
+    s = s.replace(/&lt;(\/?)([A-Za-z][A-Za-z0-9-]*)((?:\s+[^\s"'=\/&]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=&`]+))?)*)(\s*)(\/?)&gt;/g,
+      (m, slash, name, attrs, ws, selfClose) => keep(
+        '<span class="cm-html-b">&lt;' + slash + '</span><span class="cm-tag">' + name + '</span>' +
+        attrs.replace(/(\s+)([^\s"'=\/&]+)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=&`]+))?/g, (a, sp, an, eq, val) =>
+          sp + '<span class="cm-attr">' + an + '</span>' + (eq ? '<span class="cm-html-b">' + eq + '</span><span class="cm-str">' + val + '</span>' : '')) +
+        ws + '<span class="cm-html-b">' + selfClose + '&gt;</span>'));
+    s = s.replace(/&amp;(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/g, (m) => keep('<span class="cm-entity">' + m + '</span>'));
+    s = s.replace(/\\u\{[0-9A-Fa-f]{1,6}(?:[ ,]+[0-9A-Fa-f]{1,6})*\}|\bU\+[0-9A-Fa-f]{4,6}(?![0-9A-Za-z])/g, (m) => keep('<span class="cm-uni">' + m + '</span>'));
     // 위키링크
     s = s.replace(/\[\[([^\[\]]+?)\]\]/g, (m, inner) => keep(M('[[') + '<span class="cm-wiki">' + inner + '</span>' + M(']]')));
     // [텍스트](주소)
@@ -690,7 +729,7 @@
     document.documentElement.style.setProperty('--font-size', settings.fontSize + 'px');
     el.app.classList.toggle('no-left', !settings.left);
     el.app.classList.toggle('no-right', !settings.right);
-    $$('.mode-switch button').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === settings.mode));
+    $$('[data-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === settings.mode));
   }
 
   function renderHeader() {
@@ -702,8 +741,10 @@
     }
     $('[data-cmd="nav:back"]').disabled = history.i <= 0;
     $('[data-cmd="nav:forward"]').disabled = history.i >= history.stack.length - 1;
-    el.vaultName.innerHTML = flIcon(vault.kind === 'fs' ? 'folder-open' : 'database', 14) + '<span>' + esc(vault.name) + '</span>';
-    document.title = (current ? baseName(current) + ' — ' : '') + '형석 Fluorite';
+    el.vaultName.innerHTML = flIcon('vault', 15) + '<span>' + esc(vault.name) + '</span>' + flIcon('collapse', 14);
+    const t = (current ? baseName(current) + ' - ' : '') + vault.name + ' - Fluorite';
+    document.title = t;
+    $('#titlebar-text').textContent = t;
   }
 
   function renderTree() {
@@ -793,7 +834,7 @@
       '<button data-cmd="view:backlinks">백링크 ' + bl + '</button>' +
       '<span>단어 ' + words.toLocaleString('ko-KR') + '</span>' +
       '<span>글자 ' + chars.toLocaleString('ko-KR') + '</span>' +
-      '<span class="' + (dirty ? 'is-dirty' : '') + '"><span class="dot"></span>' + (dirty ? '저장 중' : (vault.kind === 'fs' ? '디스크에 저장됨' : '저장됨')) + '</span>';
+      '<span class="' + (dirty ? 'is-dirty' : '') + '">' + (dirty ? '저장 중…' : '저장됨') + '</span>';
   }
 
   function applyTheme() {
@@ -801,6 +842,10 @@
     if (!t) { try { t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch (e) { t = 'dark'; } }
     document.documentElement.dataset.theme = t;
     $$('[data-icon="theme"]').forEach((b) => { b.innerHTML = flIcon('theme'); });
+    if (native) {
+      const cs = getComputedStyle(document.documentElement);
+      native.setTitleBar({ color: cs.getPropertyValue('--bg-secondary-alt').trim(), symbolColor: cs.getPropertyValue('--text-muted').trim() });
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -973,7 +1018,7 @@
   const commands = [
     C('palette:open', '명령 팔레트', '열기', openPalette, { hotkey: 'Mod+KeyP', icon: 'command', keywords: 'command palette' }),
     C('switcher:open', '빠른 전환기', '노트 열기', openSwitcher, { hotkey: 'Mod+KeyO', icon: 'search', keywords: 'quick switcher open file' }),
-    C('note:new', '노트', '새 노트 만들기', () => newNote(), { hotkey: 'Alt+KeyN', icon: 'file-plus', keywords: 'new note create' }),
+    C('note:new', '노트', '새 노트 만들기', () => newNote(), { hotkey: native ? 'Mod+KeyN' : 'Alt+KeyN', icon: 'file-plus', keywords: 'new note create' }),
     C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today' }),
     C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename' }),
     C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', when: () => !!current, keywords: 'delete remove' }),
@@ -1017,16 +1062,17 @@
     C('fmt:h3', '서식', '제목 3', () => setHeading(3), { when: hasEditor, keywords: 'heading 3' }),
     C('fmt:h0', '서식', '본문으로 (제목 없애기)', () => setHeading(0), { when: hasEditor, keywords: 'paragraph normal text' }),
 
-    C('vault:menu', '보관함', '보관함 전환…', () => vaultMenu(), { icon: 'database', keywords: 'vault switch' }),
-    C('vault:open-folder', '보관함', '컴퓨터의 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', keywords: 'open folder directory disk' }),
-    C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => vault.kind !== 'local', keywords: 'browser local' }),
+    C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
+    C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', keywords: 'open folder directory disk vault' }),
+    C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && vault.kind !== 'local', keywords: 'browser local' }),
+    C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
     C('export:html', '내보내기', 'HTML 파일로 내보내기', exportHTML, { icon: 'download', when: () => !!current, keywords: 'export html' }),
     C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md' }),
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:print', '내보내기', '인쇄 / PDF로 저장', printNote, { when: () => !!current, keywords: 'print pdf' }),
 
-    C('help:syntax', '도움말', '형석 문법 안내 열기', () => navigate('형석 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
+    C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
     C('help:restore', '도움말', '안내 노트 다시 만들기', restoreWelcome, { keywords: 'welcome restore' })
   ];
   const cmdById = new Map(commands.map((c) => [c.id, c]));
@@ -1226,17 +1272,36 @@
   }
 
   /* 보관함 전환 */
-  function vaultMenu() {
+  async function vaultMenu() {
     const r = el.vaultName.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, [
-      { label: '보관함' },
-      { title: '형석 보관함 (브라우저)', icon: 'database', checked: vault.kind === 'local', run: useLocalVault },
-      { title: vault.kind === 'fs' ? '폴더: ' + vault.name : '컴퓨터의 폴더 열기…', icon: 'folder-open', checked: vault.kind === 'fs', run: openFolder },
-      '-',
-      { title: '안내 노트 다시 만들기', icon: 'help', run: restoreWelcome }
-    ]);
+    const items = [{ label: '보관함' }];
+    if (native) {
+      const cfg = await native.config.get();
+      const roots = [vault.root].concat((cfg.recentVaults || []).filter((p) => p !== vault.root)).slice(0, 6);
+      roots.forEach((root) => items.push({
+        title: root.split(/[\\/]/).filter(Boolean).pop() || root, icon: 'vault', checked: root === vault.root,
+        run: () => root !== vault.root && openNativeVault(root)
+      }));
+      items.push('-',
+        { title: '다른 폴더를 보관함으로 열기…', icon: 'folder-open', run: openFolder },
+        { title: '탐색기에서 보관함 폴더 열기', icon: 'external', run: () => native.reveal(vault.root, '') });
+    } else {
+      items.push(
+        { title: 'Fluorite 보관함 (브라우저)', icon: 'database', checked: vault.kind === 'local', run: useLocalVault },
+        { title: vault.kind === 'fs' ? '폴더: ' + vault.name : '컴퓨터의 폴더 열기…', icon: 'folder-open', checked: vault.kind === 'fs', run: openFolder });
+    }
+    items.push('-', { title: '안내 노트 다시 만들기', icon: 'help', run: restoreWelcome });
+    showMenu(r.left, r.top - 8, items);
+    // 아래쪽 버튼에서 위로 펼친다
+    const mr = el.menu.getBoundingClientRect();
+    el.menu.style.top = Math.max(8, r.top - mr.height - 4) + 'px';
   }
   async function openFolder() {
+    if (native) {
+      const root = await native.vault.pick();
+      if (root) await openNativeVault(root);
+      return;
+    }
     if (!window.showDirectoryPicker) {
       notice('이 브라우저는 폴더 열기를 지원하지 않습니다. Chrome 또는 Edge 에서 열어 주세요.', 5000);
       return;
@@ -1247,6 +1312,13 @@
     const v = new FsVault(handle);
     try { await switchVault(v); notice('폴더 “' + v.name + '”을(를) 보관함으로 열었습니다. 노트 ' + files.size + '개'); }
     catch (e) { notice('폴더를 읽지 못했습니다: ' + e.message, 6000); }
+  }
+  async function openNativeVault(root) {
+    await flushAll();
+    try {
+      await switchVault(new NativeVault(root));
+      notice('보관함 “' + vault.name + '”을(를) 열었습니다. 노트 ' + files.size + '개');
+    } catch (e) { notice('폴더를 열지 못했습니다: ' + e.message, 6000); }
   }
   async function useLocalVault() {
     if (vault.kind === 'local') return;
@@ -1260,20 +1332,59 @@
     rebuildIndex();
     history.stack = []; history.i = -1;
     current = null;
-    const first = (vault.kind === 'local' && settings.lastOpen && files.has(settings.lastOpen)) ? settings.lastOpen : recentPaths()[0];
+    settings.recentFiles = settings.recentFiles.filter((p) => files.has(p));
+    const last = (settings.lastOpenByVault || {})[vaultKey(vault)];
+    const first = last && files.has(last) ? last : recentPaths()[0];
     if (first) open(first); else renderAll();
   }
+
+  // 다른 프로그램에서 고친 파일을 창으로 돌아올 때 반영한다
+  let rescanning = false;
+  async function rescan() {
+    if (vault.kind === 'local' || rescanning) return;
+    rescanning = true;
+    try {
+      const fresh = await vault.load();
+      let changed = false;
+      for (const [p, f] of fresh) {
+        const cur = files.get(p);
+        if (!cur) { files.set(p, f); changed = true; }
+        else if (!pending.has(p) && cur.content !== f.content) {
+          cur.content = f.content; cur.mtime = f.mtime; changed = true;
+          if (p === current) setEditorValue(f.content, true);
+        }
+      }
+      for (const [p, f] of Array.from(files)) {
+        if (!fresh.has(p) && !pending.has(p) && Date.now() - f.mtime > 3000) {
+          files.delete(p); changed = true;
+          if (p === current) current = null;
+        }
+      }
+      if (changed) {
+        rebuildIndex();
+        if (!current) { const n = recentPaths()[0]; if (n) open(n, { push: false }); else renderAll(); }
+        else { renderAll(); }
+      }
+    } catch (e) { /* 폴더가 잠시 없을 수 있다 */ }
+    rescanning = false;
+  }
+  window.addEventListener('focus', rescan);
+
   async function restoreWelcome() {
     let made = 0;
     for (const [p, c] of Object.entries(window.FL_WELCOME || {})) {
       if (!files.has(p)) { await createFile(p, c); made++; }
     }
     notice(made ? '안내 노트 ' + made + '개를 만들었습니다.' : '안내 노트가 이미 모두 있습니다.');
-    navigate('형석에 오신 것을 환영합니다');
+    navigate('Fluorite에 오신 것을 환영합니다');
   }
 
   /* 내보내기 */
   function download(name, text, type) {
+    if (native) {
+      native.saveFile(name, text).then((saved) => { if (saved) notice('저장했습니다: ' + saved); });
+      return;
+    }
     const blob = new Blob([text], { type });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1286,7 +1397,7 @@
     const name = baseName(current);
     const body = sanitize(mdExport.render(files.get(current).content, { resolve }));
     return '<!doctype html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-      '<title>' + esc(name) + '</title>\n<meta name="generator" content="형석 Fluorite">\n<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
+      '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
       '<h1 class="fl-title">' + esc(name) + '</h1>\n<article class="markdown-preview">\n' + body + '</article>\n</main>\n</body>\n</html>\n';
   }
   function exportHTML() { download(baseName(current) + '.html', htmlDocument(), 'text/html;charset=utf-8'); }
@@ -1433,8 +1544,16 @@
       const to = (parent ? parent + '/' : '') + name;
       if (to === folder) return;
       const moving = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
+      if (vault.renameFolder) {
+        // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
+        await flushAll();
+        try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
+        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { updateLinks: false, skipDisk: true });
+        renderAll();
+        return;
+      }
       for (const p of moving) await renamePath(p, to + p.slice(folder.length), { updateLinks: false });
-      if (vault.kind === 'fs') await vault.removeFolder(folder);
+      if (vault.removeFolder) await vault.removeFolder(folder);
       renderAll();
     });
   }
@@ -1442,7 +1561,7 @@
     const inside = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
     confirmAsk('“' + folder + '” 폴더와 노트 ' + inside.length + '개를 삭제할까요?', '모두 삭제', async () => {
       for (const p of inside) await deletePath(p);
-      if (vault.kind === 'fs') await vault.removeFolder(folder);
+      if (vault.removeFolder) await vault.removeFolder(folder);
       renderAll();
     });
   }
@@ -1454,7 +1573,7 @@
     if (b) open(b.dataset.path, { line: +b.dataset.line });
   });
   $$('[data-rtab]').forEach((b) => b.addEventListener('click', () => showRight(b.dataset.rtab)));
-  $$('.mode-switch button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-cmd]');
@@ -1501,6 +1620,12 @@
   window.addEventListener('beforeunload', (e) => {
     if (!pending.size) return;
     if (vault.kind === 'local') { for (const p of pending.keys()) clearTimeout(pending.get(p)); pending.clear(); vault.persist(); return; }
+    if (native) {
+      // 데스크톱: 남은 내용을 동기식으로 바로 쓴다
+      for (const p of pending.keys()) { clearTimeout(pending.get(p)); const f = files.get(p); if (f) native.vault.writeSync(vault.root, p, f.content); }
+      pending.clear();
+      return;
+    }
     flushAll();
     e.preventDefault();
     e.returnValue = '';
@@ -1518,10 +1643,30 @@
     const cmd = n.dataset.cmd && cmdById.get(n.dataset.cmd);
     if (cmd && cmd.hotkey && !/\(/.test(n.title)) n.title += ' (' + hotkeyLabel(cmd.hotkey).join('+') + ')';
   });
+  $$('[data-hk]').forEach((n) => {
+    const c = cmdById.get(n.dataset.hk);
+    n.innerHTML = c && c.hotkey ? hotkeyLabel(c.hotkey).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : '';
+  });
   const isPhone = () => window.innerWidth <= 640;
   if (isPhone()) settings.left = false;
   applyTheme();
-  switchVault(vault);
+
+  async function start() {
+    if (!native) { await switchVault(vault); return; }
+    // 데스크톱: 마지막 보관함 → 없으면 문서\Fluorite 를 만들고 안내 노트를 넣는다
+    try {
+      const v = await native.vault.initial();
+      if (v.created) {
+        for (const [p, c] of Object.entries(window.FL_WELCOME || {})) await native.vault.write(v.root, p, c);
+        settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { ['native:' + v.root]: 'Fluorite에 오신 것을 환영합니다.md' });
+      }
+      await switchVault(new NativeVault(v.root));
+    } catch (e) {
+      notice('보관함을 열지 못했습니다: ' + e.message, 8000);
+      renderAll();
+    }
+  }
+  start();
 
   // 디버그·테스트용
   window.fluorite = { commands, runCommand, open, files: () => files, fuzzy, highlightSource, get current() { return current; } };

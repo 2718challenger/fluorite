@@ -1,5 +1,5 @@
 /*
- * 형석(Fluorite) 마크다운 문법 확장
+ * Fluorite 마크다운 문법 확장
  *
  * 기반: markdown-it 의 "commonmark" 프리셋 (CommonMark 0.31.2 완전 지원)
  * 그 위에 아래 문법을 얹는다. 확장을 모두 끄면 순수 CommonMark 와 똑같이 동작한다.
@@ -10,10 +10,12 @@
  *     [[노트]] [[노트|별칭]] [[노트#제목]]  → 내부 링크
  *     - [ ] 할 일 / - [x] 끝난 일          → 체크박스
  *
- *   형석 고유 문법
+ *   Fluorite 고유 문법
  *     ++밑줄++            → <u>   (서식 문서·과제에서 자주 쓰는 밑줄)
  *     {漢字|한자}          → <ruby> 한자·외국어 읽기 표기
  *     {漢字|한|자}         → 글자마다 읽기를 따로 붙임
+ *     U+1F48E             → 💎  유니코드 코드 표기 (\U+1F48E 는 글자 그대로)
+ *     \u{1F468 200D 1F469} → 여러 코드 포인트를 이어 붙인 글자 (이모지 조합 등)
  *
  * 브라우저에서는 window.FluoriteSyntax, Node 에서는 module.exports 로 쓴다.
  */
@@ -46,7 +48,7 @@
       if (len < 2) return false;
 
       // 한국어 배려: CommonMark 의 강조 규칙(flanking)은 `==형광(螢光)==이고` 처럼
-      // 문장부호 뒤에 조사가 바로 붙으면 닫히지 않는다. 형석 확장 기호(==, ++)는
+      // 문장부호 뒤에 조사가 바로 붙으면 닫히지 않는다. Fluorite 확장 기호(==, ++)는
       // "안쪽이 공백이 아니면 열고/닫는다"는 단순한 규칙을 쓴다.
       var before = start > 0 ? state.src.charCodeAt(start - 1) : 0x20;
       var after = start + len < state.posMax ? state.src.charCodeAt(start + len) : 0x20;
@@ -230,7 +232,49 @@
   }
 
   /* ------------------------------------------------------------------
-   * 4. 할 일 목록  - [ ] / - [x]
+   * 4. 유니코드 코드 표기  U+AC00 / \u{1F48E} / \u{1F468 200D 1F469}
+   *    인라인 파싱이 끝난 뒤 일반 텍스트 토큰에서만 바꾸므로
+   *    `코드`, HTML, 링크 주소 안의 표기는 그대로 남는다.
+   * ------------------------------------------------------------------ */
+  function codePointsToString(list) {
+    var out = '';
+    for (var i = 0; i < list.length; i++) {
+      var cp = parseInt(list[i], 16);
+      if (!(cp >= 0 && cp <= 0x10FFFF) || (cp >= 0xD800 && cp <= 0xDFFF) || cp === 0) return null;
+      out += String.fromCodePoint(cp);
+    }
+    return out;
+  }
+  var UNI_RE = /\\u\{([0-9A-Fa-f]{1,6}(?:[ ,]+[0-9A-Fa-f]{1,6})*)\}|(\\?)\bU\+([0-9A-Fa-f]{4,6})(?![0-9A-Za-z])/g;
+  function replaceUnicode(text) {
+    if (text.indexOf('U+') < 0 && text.indexOf('\\u{') < 0) return text;
+    return text.replace(UNI_RE, function (m, braced, escaped, hex) {
+      if (braced) {
+        var s = codePointsToString(braced.split(/[ ,]+/));
+        return s == null ? m : s;
+      }
+      if (escaped) return m.slice(1);          // \U+1F48E → U+1F48E
+      var ch = codePointsToString([hex]);
+      return ch == null ? m : ch;
+    });
+  }
+  function unicode(md) {
+    md.core.ruler.push('fl_unicode', function (state) {
+      state.tokens.forEach(function (tok) {
+        if (tok.type !== 'inline' || !tok.children) return;
+        tok.children.forEach(function (c) {
+          if (c.type === 'text') c.content = replaceUnicode(c.content);
+          else if (c.type === 'image') {
+            c.children && c.children.forEach(function (x) { if (x.type === 'text') x.content = replaceUnicode(x.content); });
+            c.content = replaceUnicode(c.content);
+          }
+        });
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------
+   * 5. 할 일 목록  - [ ] / - [x]
    * ------------------------------------------------------------------ */
   function tasklist(md) {
     md.core.ruler.after('inline', 'fl_tasklist', function (state) {
@@ -270,7 +314,7 @@
   }
 
   /* ------------------------------------------------------------------
-   * 5. 원본 줄 번호(data-line) – 미리보기와 편집기 스크롤 동기화용
+   * 6. 원본 줄 번호(data-line) – 미리보기와 편집기 스크롤 동기화용
    * ------------------------------------------------------------------ */
   function sourceMap(md) {
     md.core.ruler.push('fl_source_map', function (state) {
@@ -301,8 +345,9 @@
     strike: true,      // ~~취소선~~
     wikilink: true,    // [[노트]]
     tasklist: true,    // - [ ] 할 일
-    underline: true,   // ++밑줄++   (형석 고유)
-    ruby: true,        // {漢字|한자} (형석 고유)
+    underline: true,   // ++밑줄++   (Fluorite 고유)
+    ruby: true,        // {漢字|한자} (Fluorite 고유)
+    unicode: true,     // U+1F48E, \u{1F48E} (Fluorite 고유)
     sourceMap: false
   };
 
@@ -315,9 +360,10 @@
     if (o.ruby) ruby(md);
     if (o.wikilink) wikilink(md);
     if (o.tasklist) tasklist(md);
+    if (o.unicode) unicode(md);
     if (o.sourceMap) sourceMap(md);
     return md;
   }
 
-  return { createParser: createParser, DEFAULTS: DEFAULTS };
+  return { createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode };
 });

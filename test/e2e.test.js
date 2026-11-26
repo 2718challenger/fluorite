@@ -12,7 +12,7 @@ const assert = require('assert');
   const src = () => p.$eval('#src', t => t.value);
 
   // 1. 강조 레이어 정렬
-  for (const name of ['형석에 오신 것을 환영합니다', '형석 문법 안내', '형석']) {
+  for (const name of ['Fluorite에 오신 것을 환영합니다', 'Fluorite 문법 안내', '형석']) {
     await p.evaluate(n => fluorite.open([...fluorite.files().keys()].find(k => k.endsWith(n + '.md'))), name);
     await p.waitForTimeout(100);
     const r = await p.evaluate(() => { const t = document.querySelector('#src'), h = document.querySelector('#hl');
@@ -24,7 +24,7 @@ const assert = require('assert');
   assert.ok(!st.hidden && st.vis > 0, JSON.stringify(st)); ok('상태 표시줄: ' + st.text);
 
   // 2. 새 노트 + 제목 + 목록 이어쓰기
-  await p.evaluate(() => fluorite.open('형석 문법 안내.md'));
+  await p.evaluate(() => fluorite.open('Fluorite 문법 안내.md'));
   await p.keyboard.press('Alt+N'); await p.waitForTimeout(100);
   await p.keyboard.type('테스트 노트'); await p.keyboard.press('Enter');
   await p.keyboard.type('- 하나'); await p.keyboard.press('Enter'); await p.keyboard.type('둘');
@@ -83,7 +83,7 @@ const assert = require('assert');
   await p.keyboard.press('Control+O'); await p.keyboard.type('ㅁㅂㅇㄴ'); await p.waitForTimeout(80);
   const first = await p.$eval('#modal-list .suggestion', e => e.textContent);
   await p.keyboard.press('Enter'); await p.waitForTimeout(100);
-  assert.ok(await p.evaluate(() => fluorite.current === '형석 문법 안내.md'), first); ok('빠른 전환기 초성 검색 “ㅁㅂㅇㄴ” → ' + first);
+  assert.ok(await p.evaluate(() => fluorite.current === 'Fluorite 문법 안내.md'), first); ok('빠른 전환기 초성 검색 “ㅁㅂㅇㄴ” → ' + first);
   await p.keyboard.press('Control+E');
   assert.strictEqual(await p.$eval('#view', v => v.dataset.mode), 'read');
   await p.keyboard.press('Control+E');

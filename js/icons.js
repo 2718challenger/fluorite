@@ -1,4 +1,4 @@
-/* 형석 아이콘 – Lucide 스타일의 선 아이콘 (24×24, stroke) */
+/* Fluorite 아이콘 – Lucide 스타일의 선 아이콘 (24×24, stroke) */
 (function () {
   'use strict';
   var P = {
@@ -28,6 +28,8 @@
     'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
     'highlighter': '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
     'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+    'vault': '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6M2 9h20"/>',
+    'external': '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     'check': '<path d="M20 6 9 17l-5-5"/>'
   };
   window.FL_ICONS = P;
