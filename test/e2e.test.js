@@ -278,6 +278,58 @@ const url = require('url');
   assert.ok((await src()).endsWith('=={purple}색칠=='), await src());
   ok('Ctrl+Alt+H 형광펜 색 고르기 → =={purple}…==');
 
+  // 12-2. 회귀 테스트 – 문법 혼합 시험에서 찾은 버그
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.keyboard.press('Alt+N'); await p.waitForTimeout(150);
+  await p.keyboard.type('회귀'); await p.keyboard.press('Enter');
+  await p.evaluate(() => {
+    const v = fluorite.editor.view;
+    v.dispatch({ changes: { from: 0, insert: ['> [!todo] 할 일', '> - [ ] 콜아웃 안', '> - [x] 끝남', '>', '> ```python', '> x = 1', '> ```', '>', '> > [!note]',
+      '> > $$', '> > \\frac{1}{2}', '> > $$', '', '문단 ^b1', '', '[[#^b1]] \\U+0041 \\*별\\* [참조][r]', '', '[r]: https://commonmark.org'].join('\n') } });
+    v.contentDOM.blur();
+  });
+  await p.waitForTimeout(400);
+  const reg = await p.evaluate(() => ({
+    text: document.querySelector('.cm-content').textContent,
+    mathRaw: Array.from(document.querySelectorAll('.cm-fl-math-block')).map((m) => m.textContent).join(''),
+    ref: Array.from(document.querySelectorAll('.cm-fl-link')).map((a) => a.dataset.flUrl)
+  }));
+  assert.ok(reg.text.includes('U+0041') && !reg.text.includes('\\U+0041') && reg.text.includes('*별*'), reg.text);
+  assert.ok(!reg.mathRaw.includes('>'), '콜아웃 안 수식에 > 가 섞이면 안 된다: ' + reg.mathRaw);
+  assert.deepStrictEqual(reg.ref, ['https://commonmark.org']);
+  ok('라이브 프리뷰: \\U+ 그대로 표기, 이스케이프 글자, 콜아웃 안 수식 블록, 참조 링크');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('끝남') } }); });
+  await p.keyboard.press('Control+Enter');
+  await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('새 할 일');
+  const cl = await p.evaluate(() => fluorite.editor.getText().split('\n').slice(1, 4));
+  assert.deepStrictEqual(cl, ['> - [ ] 콜아웃 안', '> - [ ] 끝남', '> - [ ] 새 할 일']);
+  ok('콜아웃 안에서 Ctrl+Enter 할 일 전환·목록 이어쓰기');
+  await p.evaluate(() => fluorite.runCommand('view:read'));
+  await p.waitForTimeout(700);
+  await p.click('#preview .callout .task-list-item-checkbox >> nth=0');
+  await p.waitForTimeout(200);
+  assert.ok((await p.evaluate(() => fluorite.files().get('회귀.md').content)).includes('> - [x] 콜아웃 안'));
+  assert.ok(await p.$('#preview .callout .fl-code .tok-number'), '콜아웃 안 코드 색');
+  ok('읽기 보기: 콜아웃 안 체크박스 클릭, 콜아웃 안 코드 블록 색');
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.waitForTimeout(150);
+  await p.evaluate(() => { const a = Array.from(document.querySelectorAll('.cm-fl-wikilink')).find((x) => x.dataset.flHref === '#^b1'); a.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+  await p.waitForTimeout(300);
+  assert.strictEqual(await p.evaluate(() => fluorite.editor.cursorLine()), await p.evaluate(() => fluorite.editor.getText().split('\n').findIndex((l) => l.startsWith('문단 ^b1'))));
+  ok('[[#^블록]] 같은 노트 안 블록으로 이동');
+  // 긴 노트 성능: 커서 이동이 문서 길이에 비례해 느려지지 않아야 한다
+  const longDoc = Array.from({ length: 3000 }, (_, i) => (i % 10 === 0 ? '## 제목 ' + i : '줄 **' + i + '** =={red}색== [[링크]] $x^' + i + '$ {漢|한}')).join('\n');
+  await p.evaluate((d) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: d } }); }, longDoc);
+  await p.waitForTimeout(500);
+  const ms = await p.evaluate(() => {
+    const v = fluorite.editor.view; v.focus();
+    const n = v.state.doc.length; const t = performance.now();
+    for (let i = 0; i < 30; i++) v.dispatch({ selection: { anchor: Math.floor(n / 2) + i * 5 } });
+    return (performance.now() - t) / 30;
+  });
+  assert.ok(ms < 40, '3000줄 노트에서 커서 이동 ' + ms.toFixed(1) + 'ms');
+  ok('3000줄 노트에서도 커서 이동 ' + ms.toFixed(1) + 'ms');
+
   // 13. 설정
   await p.keyboard.press('Escape');
   await p.evaluate(() => fluorite.editor.view.contentDOM.blur());

@@ -601,6 +601,19 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-line.cm-fl-callout-title { border-radius: var(--radius-s) var(--radius-s) 0 0; padding-top: 12px; color: rgb(var(--callout-color)); font-weight: 600; }
 .cm-line.cm-fl-callout-end { border-radius: 0 0 var(--radius-s) var(--radius-s); padding-bottom: 12px; }
 .cm-line.cm-fl-callout-title.cm-fl-callout-end { border-radius: var(--radius-s); }
+.cm-fl-escaped, .cm-fl-escaped * { color: inherit !important; font-style: inherit; }
+/* 콜아웃 안 코드 블록 – 콜아웃 여백 안쪽에 들여 그린다 */
+.cm-line.cm-fl-callout.cm-fl-codeblock, .cm-line.cm-fl-callout-n.cm-fl-codeblock {
+  padding-left: 40px;
+  padding-right: 32px;
+  background-image: linear-gradient(var(--code-bg), var(--code-bg));
+  background-repeat: no-repeat;
+  background-position: 24px 0;
+  background-size: calc(100% - 40px) 100%;
+}
+.cm-line.cm-fl-callout.cm-fl-codeblock .cm-fl-code-lang { right: 30px; }
+.cm-line.cm-fl-callout.cm-fl-codeblock-begin { border-radius: 0; background-position: 24px 6px; padding-top: 18px; }
+.cm-line.cm-fl-callout.cm-fl-codeblock-end { border-radius: 0; background-size: calc(100% - 40px) calc(100% - 6px); padding-bottom: 18px; }
 /* 콜아웃 안의 콜아웃 · 인용문 */
 .cm-line.cm-fl-callout-n {
   padding-left: 44px;

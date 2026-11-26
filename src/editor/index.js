@@ -2,7 +2,7 @@
 // 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
 import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder } from '@codemirror/state';
 import {
-  EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection,
+  EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
   lineNumbers, highlightActiveLineGutter
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentMore, indentLess } from '@codemirror/commands';
@@ -137,13 +137,28 @@ const lineCls = (cls, attributes) => Decoration.line(attributes ? { class: cls, 
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;   // 닫는 태그가 없는 HTML 태그
 const CALLOUT_LINE = /^\s{0,3}>\s?\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*(.*)$/;
 
-function buildLivePreview(state, opts) {
+// 참조 링크 정의 [label]: url  (문서가 바뀔 때만 다시 찾는다)
+const refCache = new WeakMap();
+function linkRefs(doc) {
+  let m = refCache.get(doc);
+  if (m) return m;
+  m = new Map();
+  const re = /^ {0,3}(?:>[ \t]?)*\[([^\]\n]+)\]:[ \t]*<?([^\s>]+)>?/gm;
+  const src = doc.toString();
+  let r;
+  while ((r = re.exec(src))) { const k = r[1].trim().replace(/\s+/g, ' ').toLowerCase(); if (!m.has(k)) m.set(k, r[2]); }
+  refCache.set(doc, m);
+  return m;
+}
+
+function buildLivePreview(state, opts, range) {
   const doc = state.doc;
   const focused = state.field(focusField, false);
   const ranges = state.selection.ranges;
   const active = (from, to) => focused && ranges.some((r) => r.from <= to && r.to >= from);
   const lineActive = (pos) => { const l = doc.lineAt(pos); return active(l.from, l.to); };
-  const tree = ensureSyntaxTree(state, doc.length, 150) || syntaxTree(state);
+  const vr = range || { from: 0, to: doc.length };
+  const tree = ensureSyntaxTree(state, Math.min(doc.length, vr.to), 150) || syntaxTree(state);
 
   const deco = [];          // { from, to, value, replace }
   const add = (from, to, value, replace = false) => { if (from <= to) deco.push({ from, to, value, replace }); };
@@ -153,6 +168,8 @@ function buildLivePreview(state, opts) {
   const hideWithSpace = (m) => { const end = text(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to; hideMark(m.from, end); };
 
   tree.iterate({
+    from: vr.from,
+    to: Math.min(doc.length, vr.to),
     enter(node) {
       const { name, from, to } = node;
       const n = node.node;
@@ -206,7 +223,19 @@ function buildLivePreview(state, opts) {
         case 'Link': case 'Autolink': {
           const url = n.getChild('URL');
           const marks = n.getChildren('LinkMark');
-          if (!url) return;                                // 참조 링크·콜아웃 표시는 그대로 둔다
+          if (!url) {
+            // 참조 링크 [글][이름] / [글][] / [이름] – 정의가 있을 때만 링크로 그린다 (콜아웃 [!note] 등은 그대로)
+            if (name !== 'Link' || marks.length < 2) return;
+            const labelNode = n.getChild('LinkLabel');
+            const label = (labelNode ? text(labelNode.from + 1, labelNode.to - 1) : '') || text(marks[0].to, marks[1].from);
+            const ref = linkRefs(doc).get(label.trim().replace(/\s+/g, ' ').toLowerCase());
+            if (!ref) return;
+            if (active(from, to)) { add(marks[0].to, marks[1].from, markCls('cm-fl-link')); return; }
+            hideMark(from, marks[0].to);
+            hideMark(marks[1].from, to);
+            add(marks[0].to, marks[1].from, markCls('cm-fl-link', { 'data-fl-url': ref }));
+            return false;
+          }
           const href = text(url.from, url.to);
           if (name === 'Autolink' || marks.length < 2) {
             if (!active(from, to)) { marks.forEach((m) => hideMark(m.from, m.to)); add(url.from, url.to, markCls('cm-fl-link', { 'data-fl-url': href })); }
@@ -296,12 +325,17 @@ function buildLivePreview(state, opts) {
             for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-math-src'));
             return false;
           }
-          let tex = text(from, to).replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '');
+          let tex = text(from, to).split('\n').map((l, i) => (i ? l.replace(/^(\s{0,3}>[ \t]?)+/, '') : l)).join('\n')
+            .replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '');
           add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block', 'div') }), true);
           return false;
         }
         case 'Escape':
-          if (!active(from, to)) hideMark(from, from + 1);
+          if (!active(from, to)) { hideMark(from, from + 1); add(from + 1, to, markCls('cm-fl-escaped')); }
+          return false;
+        case 'HardBreak':
+          // 줄 끝 \ 줄바꿈의 역슬래시
+          if (text(from, from + 1) === '\\' && !lineActive(from)) hideMark(from, from + 1);
           return false;
         case 'Entity':
           if (!active(from, to)) add(from, to, Decoration.replace({ widget: new HtmlWidget(text(from, to), 'cm-fl-entity') }), true);
@@ -477,29 +511,63 @@ function buildLivePreview(state, opts) {
   let end = -1;
   for (const r of replaced) if (r.from >= end) { kept.push(r); end = r.to; }
   const keptSet = new Set(kept);
-  const inside = (d) => kept.some((r) => r.to > r.from && d.from >= r.from && d.to <= r.to);
+  // kept 는 서로 겹치지 않고 from 순으로 정렬돼 있으므로 이분 탐색으로 “pos 를 덮는 범위”를 찾는다
+  const coverAt = (pos) => {
+    let lo = 0, hi = kept.length - 1, hit = null;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (kept[mid].from <= pos) { hit = kept[mid]; lo = mid + 1; } else hi = mid - 1; }
+    return hit;
+  };
   const out = [];
   for (const d of deco) {
-    if (d.replace) { if (keptSet.has(d)) out.push(d.value.range(d.from, d.to)); }
-    else if (d.line) { if (!kept.some((r) => r.value.spec.block && d.from >= r.from && d.from <= r.to)) out.push(d.value.range(d.from)); }
+    if (d.replace) { if (keptSet.has(d)) out.push(d.value.range(d.from, d.to)); continue; }
+    const r = coverAt(d.from);
+    if (d.line) { if (!(r && r.value.spec.block && d.from <= r.to)) out.push(d.value.range(d.from)); }
     else if (d.widget) out.push(d.value.range(d.from));
-    else if (d.to > d.from && !inside(d)) out.push(d.value.range(d.from, d.to));
+    else if (d.to > d.from && !(r && r.to > r.from && d.to <= r.to)) out.push(d.value.range(d.from, d.to));
   }
   return Decoration.set(out, true);
 }
 
+// 긴 노트에서도 빠르도록 화면에 보이는 곳(앞뒤 여유 포함)만 그린다
+const setRange = StateEffect.define();
+const RANGE_MARGIN = 6000;
+const rangeField = StateField.define({
+  create: (state) => ({ from: 0, to: Math.min(state.doc.length, 20000) }),
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setRange)) return e.value;
+    if (tr.docChanged) return { from: tr.changes.mapPos(v.from, -1), to: tr.changes.mapPos(v.to, 1) };
+    return v;
+  }
+});
+const rangeTracker = ViewPlugin.fromClass(class {
+  constructor(view) { this.view = view; this.check(); }
+  update(u) { if (u.viewportChanged || u.docChanged || u.geometryChanged) this.check(); }
+  check() {
+    const view = this.view;
+    const vp = view.viewport;
+    const r = view.state.field(rangeField, false);
+    if (!r) return;
+    const inside = vp.from >= r.from && vp.to <= r.to;
+    const tooBig = (r.to - r.from) > (vp.to - vp.from) + 4 * RANGE_MARGIN;   // 문서 전체를 바꾼 뒤처럼 범위가 커진 경우
+    if (inside && !tooBig) return;
+    const next = { from: Math.max(0, vp.from - RANGE_MARGIN), to: Math.min(view.state.doc.length, vp.to + RANGE_MARGIN) };
+    Promise.resolve().then(() => { if (view.dom.isConnected) view.dispatch({ effects: setRange.of(next) }); });
+  }
+});
+
 function livePreview(opts) {
   const field = StateField.define({
-    create: (state) => buildLivePreview(state, opts),
+    create: (state) => buildLivePreview(state, opts, state.field(rangeField, false)),
     update(value, tr) {
-      if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(refresh)) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
-        return buildLivePreview(tr.state, opts);
+      if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(refresh) || e.is(setRange)) ||
+          syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+        return buildLivePreview(tr.state, opts, tr.state.field(rangeField, false));
       }
       return value;
     },
     provide: (f) => EditorView.decorations.from(f)
   });
-  return [field, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
+  return [rangeField, field, rangeTracker, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
 }
 
 /* ------------------------------------------------------------------
@@ -546,26 +614,28 @@ function mapSelectedLines(view, fn) {
 }
 
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+// > 표시(인용문·콜아웃)는 떼어 두고 나머지만 바꾼 뒤 다시 붙인다
+const keepQuote = (fn) => (line, l) => { const q = /^(\s{0,3}>[ \t]?)*/.exec(line)[0]; return q + fn(line.slice(q.length), l); };
 const commands = {
   wrap: toggleWrap,
   find: (view) => openSearchPanel(view),
   complete: (view) => startCompletion(view),
   toggleTask(view) {
-    mapSelectedLines(view, (line) => {
+    mapSelectedLines(view, keepQuote((line) => {
       const m = LIST_RE.exec(line);
       if (m && m[4]) return m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ] ' : '[x] ') + line.slice(m[0].length);
       if (m) return m[1] + m[2] + m[3] + '[ ] ' + line.slice(m[0].length);
       const ind = /^\s*/.exec(line)[0];
       return ind + '- [ ] ' + line.slice(ind.length);
-    });
+    }));
   },
   setHeading(view, n) {
-    mapSelectedLines(view, (line) => {
+    mapSelectedLines(view, keepQuote((line) => {
       const m = /^ {0,3}(#{1,6})[ \t]+/.exec(line);
       const body = m ? line.slice(m[0].length) : line;
       if (m && m[1].length === n) return body;
       return n ? '#'.repeat(n) + ' ' + body : body;
-    });
+    }));
   },
   toggleQuote(view) {
     const { state } = view;

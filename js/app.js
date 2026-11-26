@@ -167,6 +167,7 @@
   let current = null;               // 지금 탭에 열린 노트 경로
   const scrollMemo = new Map();
   const pending = new Map();        // 경로 → 저장 타이머
+  const memoMap = new Map();        // 라이브 프리뷰 위젯 렌더 결과
 
   // 탭: 탭마다 열린 노트와 뒤로/앞으로 기록을 따로 가진다
   let tabSeq = 0;
@@ -189,6 +190,7 @@
 
   function rebuildIndex() {
     nameIndex = new Map();
+    memoMap.clear();                 // 링크 색·임베드가 낡지 않게
     for (const p of files.keys()) {
       const full = normName(p);
       nameIndex.set(full, p);
@@ -204,7 +206,12 @@
     for (let n = 1; files.has(p); n++) p = prefix + name + ' ' + n + '.md';
     return p;
   }
-  const cleanName = (s) => s.replace(/[\\/:*?"<>|#^\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  // 파일 이름으로 쓸 수 없는 글자를 고친다 (Windows 의 CON·PRN 같은 예약 이름, 끝의 마침표 포함)
+  const cleanName = (s) => {
+    let n = s.replace(/[\\/:*?"<>|#^\[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+    if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n += '_';
+    return n.slice(0, 180);
+  };
 
   /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
   function resolveAsset(link) {
@@ -425,7 +432,7 @@
     const hash = target.indexOf('#');
     const note = hash < 0 ? target : target.slice(0, hash);
     const heading = hash < 0 ? null : target.slice(hash + 1);
-    if (!note) { if (heading) scrollToHeading(heading); return; }
+    if (!note) { if (heading) scrollToHeading(heading); return; }   // [[#제목]] · [[#^블록]] – 지금 노트 안
     let path = resolve(note);
     if (!path) {
       if (!newNote) return;
@@ -501,14 +508,17 @@
   function warmCode(text) {
     if (!editorLib) return Promise.resolve(false);
     const jobs = [];
-    const re = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]+)[^\n]*\n([\s\S]*?)^ {0,3}\1[ \t]*$/gm;
-    let m;
-    while ((m = re.exec(text))) {
-      const lang = m[2], code = m[3];
-      const key = lang + '\n' + code;
+    // 파서로 코드 블록을 찾는다 (인용문·콜아웃·목록 안의 코드 블록도)
+    let tokens;
+    try { tokens = mdExport.parse(text, {}); } catch (e) { return Promise.resolve(false); }
+    for (const t of tokens) {
+      if (t.type !== 'fence') continue;
+      const lang = (t.info || '').trim().split(/\s+/)[0];
+      if (!lang) continue;
+      const key = lang + '\n' + t.content;
       if (codeCache.has(key)) continue;
       codeCache.set(key, '');
-      jobs.push(editorLib.highlightCode(code, lang).then((html) => { codeCache.set(key, html || ''); }).catch(() => {}));
+      jobs.push(editorLib.highlightCode(t.content, lang).then((html) => { codeCache.set(key, html || ''); }).catch(() => {}));
     }
     if (codeCache.size > 500) codeCache.clear();
     return jobs.length ? Promise.all(jobs).then(() => true) : Promise.resolve(false);
@@ -523,10 +533,15 @@
     placeholder: '여기에 쓰기 시작하세요…',
     resolveLink: (name) => !!resolve(name),
     resolveImage: resolveAsset,
-    renderEmbed: (target, alias) => sanitize(renderEmbed(target, alias)),
-    renderMath,
-    renderInline: (src) => sanitize(md.renderInline(src, { resolve })),
-    renderBlock: (src) => sanitize(md.render(src, { resolve, embed: renderEmbed })),
+    // 라이브 프리뷰 위젯은 커서가 움직일 때마다 다시 만들어지므로, 같은 입력이면 결과를 다시 쓴다
+    renderEmbed: (target, alias) => {
+      const path = resolve(target.split('#')[0]);
+      const stamp = path && files.get(path) ? files.get(path).mtime : 0;
+      return memo('e', target + '|' + alias + '|' + stamp, () => sanitize(renderEmbed(target, alias)));
+    },
+    renderMath: (tex, display) => memo(display ? 'M' : 'm', tex, () => renderMath(tex, display)),
+    renderInline: (src) => memo('i', src, () => sanitize(md.renderInline(src, { resolve }))),
+    renderBlock: (src) => memo('b', src, () => sanitize(md.render(src, { resolve, embed: renderEmbed }))),
     highlightColor: FluoriteSyntax.highlightColor,
     calloutInfo: FluoriteSyntax.calloutInfo,
     calloutIcon: FluoriteSyntax.calloutIconSvg,
@@ -556,6 +571,15 @@
     onTag: (tag) => showTag(tag)
   });
   const run = (name, ...args) => editor.run(name, ...args);
+  // 렌더 결과 기억 (오래된 것부터 지운다)
+  function memo(kind, key, make) {
+    const k = kind + '\u0000' + key;
+    if (memoMap.has(k)) return memoMap.get(k);
+    const v = make();
+    memoMap.set(k, v);
+    if (memoMap.size > 800) memoMap.delete(memoMap.keys().next().value);
+    return v;
+  }
 
   /* 자동완성 자료 */
   function linkTargets(embed) {
@@ -713,6 +737,12 @@
     }
   }
   function scrollToHeading(text) {
+    if (text.startsWith('^') && current) {
+      const id = text.slice(1).replace(/[^\w-]/g, '');
+      const idx = files.get(current).content.split('\n').findIndex((l) => new RegExp('\\s\\^' + id + '\\s*$').test(l));
+      if (idx >= 0) scrollToLine(idx);
+      return;
+    }
     const h = outline.find((o) => normName(o.text) === normName(text));
     if (h) scrollToLine(h.line);
   }
@@ -1933,9 +1963,12 @@
       e.preventDefault();
       const line = +box.dataset.line;
       const lines = files.get(current).content.split('\n');
-      const m = LIST_RE.exec(lines[line] || '');
+      // 인용문·콜아웃 안의 할 일(> - [ ] …)도 바꿀 수 있게 > 표시를 떼고 본다
+      const quote = /^(\s{0,3}>[ \t]?)*/.exec(lines[line] || '')[0];
+      const rest = (lines[line] || '').slice(quote.length);
+      const m = LIST_RE.exec(rest);
       if (m && m[4]) {
-        lines[line] = m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ]' : '[x]') + m[4].slice(3) + lines[line].slice(m[0].length);
+        lines[line] = quote + m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ]' : '[x]') + m[4].slice(3) + rest.slice(m[0].length);
         setContent(current, lines.join('\n'));
         renderPreview();
         renderStatus();

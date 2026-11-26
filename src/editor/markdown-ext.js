@@ -167,6 +167,10 @@ export const FluoriteMarkdown = {
           const m = /^\\u\{[0-9A-Fa-f]{1,6}(?:[ ,]+[0-9A-Fa-f]{1,6})*\}/.exec(cx.slice(pos, cx.end));
           return m ? cx.addElement(cx.elt('Unicode', pos, pos + m[0].length)) : -1;
         }
+        if (next == 92 && cx.char(pos + 1) == 85 && cx.char(pos + 2) == 43) {     // \U+XXXX (글자 그대로)
+          const m = /^\\U\+[0-9A-Fa-f]{4,6}(?![0-9A-Za-z])/.exec(cx.slice(pos, cx.end));
+          return m ? cx.addElement(cx.elt('Unicode', pos, pos + m[0].length)) : -1;
+        }
         if (next != 85 || cx.char(pos + 1) != 43) return -1;                       // U+XXXX
         if (pos > cx.offset && /[0-9A-Za-z_\\]/.test(cx.slice(pos - 1, pos))) return -1;
         const m = /^U\+[0-9A-Fa-f]{4,6}(?![0-9A-Za-z])/.exec(cx.slice(pos, cx.end));

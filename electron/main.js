@@ -67,6 +67,20 @@ async function loadVault(root, assets) {
   return out;
 }
 
+// 이름 바꾸기. Windows 처럼 대소문자를 가리지 않는 디스크에서 “abc → ABC” 만 바꾸는 경우도 처리한다
+async function renameSafe(a, b, existsMsg) {
+  const sameFile = a.toLowerCase() === b.toLowerCase();
+  if (!sameFile && fs.existsSync(b)) throw new Error(existsMsg);
+  await fsp.mkdir(path.dirname(b), { recursive: true });
+  if (sameFile && a !== b) {
+    const tmp = a + '.fluorite-rename';
+    await fsp.rename(a, tmp);
+    await fsp.rename(tmp, b);
+  } else {
+    await fsp.rename(a, b);
+  }
+}
+
 /* ---------------- IPC ---------------- */
 function registerIpc() {
   ipcMain.handle('vault:initial', async () => {
@@ -128,18 +142,14 @@ function registerIpc() {
     checkNote(from); checkNote(to);
     const a = resolveInVault(root, from);
     const b = resolveInVault(root, to);
-    if (fs.existsSync(b)) throw new Error('같은 이름의 파일이 이미 있습니다.');
-    await fsp.mkdir(path.dirname(b), { recursive: true });
-    await fsp.rename(a, b);
+    await renameSafe(a, b, '같은 이름의 파일이 이미 있습니다.');
   });
 
   ipcMain.handle('vault:renameDir', async (e, root, from, to) => {
     const a = resolveInVault(root, from);
     const b = resolveInVault(root, to);
     if (a === path.resolve(root)) throw new Error('보관함 폴더 자체는 옮길 수 없습니다.');
-    if (fs.existsSync(b)) throw new Error('같은 이름의 폴더가 이미 있습니다.');
-    await fsp.mkdir(path.dirname(b), { recursive: true });
-    await fsp.rename(a, b);   // 그림 등 다른 파일도 함께 옮겨진다
+    await renameSafe(a, b, '같은 이름의 폴더가 이미 있습니다.');   // 그림 등 다른 파일도 함께 옮겨진다
   });
 
   ipcMain.handle('vault:removeDir', async (e, root, rel) => {
