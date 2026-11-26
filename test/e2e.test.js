@@ -602,6 +602,40 @@ const url = require('url');
   assert.ok(await p.evaluate(() => fluorite.files().has('숨김 a b 고침.md')), '고치던 제목이 반영되어야 한다');
   ok('제목: 금지 문자 정리 결과 표시, 앞의 점 제거, 고치던 중 다음 탭으로 가도 이름 반영');
 
+  // 수식: 고치는 중에도 원문에 색, 아래에 결과를 바로 그림 (Obsidian 처럼)
+  const mdoc = '$$E=mc^2$$\n\n$$\n\\frac{1}{2} % 주석\n$$\n\n글 $a^2$ 끝\n\n> [!note] 콜아웃\n> $$\n> \\sqrt{x}\n> $$\n';
+  await p.evaluate(async (d) => { await fluorite.createFile('수식 편집.md', d); fluorite.open('수식 편집.md'); fluorite.runCommand('view:edit'); }, mdoc);
+  await p.waitForTimeout(200);
+  const at = async (needle, off = 0) => {
+    await p.evaluate((pos) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: pos } }); }, mdoc.indexOf(needle) + off);
+    await p.waitForTimeout(120);
+    return p.evaluate(() => ({
+      prev: Array.from(document.querySelectorAll('.cm-fl-math-preview')).map((e) => (e.querySelector('annotation') || {}).textContent),
+      tex: Array.from(new Set(Array.from(document.querySelectorAll('[class^=cm-fl-tex-]')).map((e) => e.className.replace('cm-fl-tex-', '')))).sort()
+    }));
+  };
+  let mres = await at('mc');
+  assert.deepStrictEqual(mres.prev, ['E=mc^2']);
+  assert.deepStrictEqual(mres.tex, ['delim', 'num', 'op', 'script', 'var']);
+  mres = await at('frac', 1);
+  assert.deepStrictEqual(mres.prev, ['\\frac{1}{2} % 주석'.replace(' % 주석', ' % 주석')]);
+  assert.ok(['brace', 'cmd', 'comment', 'delim', 'num'].every((k) => mres.tex.includes(k)), JSON.stringify(mres));
+  mres = await at('a^2', 1);
+  assert.deepStrictEqual(mres.prev, [], '인라인 수식은 원문만 (색은 칠함)');
+  assert.ok(mres.tex.includes('var') && mres.tex.includes('delim'));
+  mres = await at('sqrt', 1);
+  assert.deepStrictEqual(mres.prev.map((x) => x.trim()), ['\\sqrt{x}'], '콜아웃 안: 줄 앞 > 는 수식에서 빠진다');
+  // 고치면 미리보기가 바로 바뀜
+  await p.keyboard.press('End'); await p.keyboard.type('+1');
+  await p.waitForTimeout(120);
+  assert.ok((await at('sqrt', 1)).prev[0].includes('\\sqrt{x}+1'));
+  // 커서가 나가면 원래처럼 수식만
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.line(7).from + 1 } }); });
+  await p.waitForTimeout(120);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-math-preview').length), 0);
+  assert.strictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-content .katex')).some((k) => />/.test(k.textContent))), false, '콜아웃 수식에 > 가 들어가지 않음');
+  ok('수식 고치는 중: LaTeX 원문 색(명령·변수·숫자·괄호·주석), 아래에 결과를 바로 그림, 콜아웃 안 수식의 > 제거');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

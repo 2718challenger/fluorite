@@ -951,3 +951,18 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .update-status { font-size: var(--font-ui-small, 13px); color: var(--text-muted); text-align: right; max-width: 280px; }
 .setting-control .control-row .text-input[type=password] { width: 200px; }
 .markdown-preview .is-flash { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 4px; transition: background .4s; }
+
+/* 수식 원문 색 (고치는 중) – Obsidian 처럼 */
+.cm-fl-tex-delim { color: var(--code-value); }
+.cm-fl-tex-cmd { color: var(--code-keyword); }
+.cm-fl-tex-var { color: var(--code-property); font-style: italic; }
+.cm-fl-tex-num { color: var(--code-value); }
+.cm-fl-tex-script { color: var(--code-keyword); }
+.cm-fl-tex-op { color: var(--code-operator); }
+.cm-fl-tex-brace { color: var(--code-attr); }
+.cm-fl-tex-comment { color: var(--code-comment); font-style: italic; }
+.cm-fl-math-src-inline { font-family: var(--font-mono); font-size: .9em; }
+/* 고치는 중인 수식 아래의 미리보기 */
+.cm-fl-math-preview { margin: 2px 0 6px; padding: .5em; border: 1px solid var(--border); border-radius: var(--radius-m, 8px); background: var(--bg-primary); }
+/* 인용문·콜아웃 안에서도 수식 색이 이기도록 (안쪽 tok-quote 색 무시) */
+[class^="cm-fl-tex-"] * { color: inherit !important; font-style: inherit; }

@@ -165,6 +165,10 @@ function footnoteDefs(doc) {
   return m;
 }
 
+// 수식(LaTeX) 원문 색칠: 명령 \frac, 변수, 숫자, ^ _, 연산자, 괄호, % 주석
+const TEX_TOKEN = /(%[^\n]*)|(\\(?:[A-Za-z]+\*?|.))|([{}])|([\^_])|(\d+(?:\.\d+)?)|([A-Za-z]+)|([=+\-*/<>|!,;:&'()[\]])/g;
+const TEX_CLASS = [null, 'comment', 'cmd', 'brace', 'script', 'num', 'var', 'op'];
+
 function buildLivePreview(state, opts, range) {
   const doc = state.doc;
   const focused = state.field(focusField, false);
@@ -178,6 +182,28 @@ function buildLivePreview(state, opts, range) {
   const add = (from, to, value, replace = false) => { if (from <= to) deco.push({ from, to, value, replace }); };
   const addLine = (pos, value) => deco.push({ from: pos, to: pos, value, line: true });
   const text = (from, to) => doc.sliceString(from, to);
+  // from~to 의 수식 원문에 색을 입힌다 (인용문·콜아웃 안이면 줄 앞의 > 는 건너뛴다)
+  const texMarks = (from, to) => {
+    let pos = from;
+    for (const raw of text(from, to).split('\n')) {
+      const q = pos === from ? 0 : (/^(\s{0,3}>[ \t]?)+/.exec(raw) || [''])[0].length;
+      const lineText = raw.slice(q);
+      TEX_TOKEN.lastIndex = 0;
+      let m;
+      while ((m = TEX_TOKEN.exec(lineText))) {
+        let k = 1;
+        while (!m[k]) k++;
+        const a = pos + q + m.index;
+        add(a, a + m[0].length, markCls('cm-fl-tex-' + TEX_CLASS[k]));
+      }
+      pos += raw.length + 1;
+    }
+  };
+  // 고치는 중인 수식을 그 아래에 그려 보여 준다 (Obsidian 처럼)
+  const mathPreview = (pos, tex) => {
+    if (!tex.trim()) return;
+    deco.push({ from: pos, to: pos, value: Decoration.widget({ widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block cm-fl-math-preview', 'div'), block: true, side: 1 }), widget: true });
+  };
   const hideMark = (from, to) => add(from, to, hide, true);
   const hideWithSpace = (m) => { const end = text(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to; hideMark(m.from, end); };
 
@@ -303,20 +329,29 @@ function buildLivePreview(state, opts, range) {
           add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-embed markdown-preview') }), true);
           return false;
         }
-        case 'Ruby': case 'Kbd': case 'Unicode': case 'InlineMath': case 'DisplayMath': {
+        case 'InlineMath': case 'DisplayMath': {
+          const display = name === 'DisplayMath';
+          const d = display ? 2 : 1;
+          // 인용문·콜아웃 안에서 여러 줄에 걸치면 줄 앞의 > 는 수식이 아니다
+          const tex = text(from + d, to - d).replace(/\n(\s{0,3}>[ \t]?)+/g, '\n');
+          if (active(from, to)) {
+            add(from, from + d, markCls('cm-fl-tex-delim'));
+            add(to - d, to, markCls('cm-fl-tex-delim'));
+            texMarks(from + d, to - d);
+            add(from, to, markCls('cm-fl-math-src-inline'));
+            if (display) mathPreview(doc.lineAt(to).to, tex);
+            return false;
+          }
+          add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderMath(tex, display), 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
+          return false;
+        }
+        case 'Ruby': case 'Kbd': case 'Unicode': {
           if (active(from, to)) {
             add(from, to, markCls('cm-fl-syntax-src'));
             for (let c = n.firstChild; c; c = c.nextSibling) if (c.name === 'FlMark') add(c.from, c.to, markCls('cm-fl-formatting'));
             return false;
           }
-          const src = text(from, to);
-          let html;
-          if (name === 'InlineMath' || name === 'DisplayMath') {
-            const display = name === 'DisplayMath';
-            html = opts.renderMath(src.slice(display ? 2 : 1, display ? -2 : -1), display);
-          } else {
-            html = opts.renderInline(src);
-          }
+          const html = opts.renderInline(text(from, to));
           add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
           return false;
         }
@@ -358,12 +393,20 @@ function buildLivePreview(state, opts, range) {
         }
         case 'MathBlock': {
           const first = doc.lineAt(from), last = doc.lineAt(to);
-          if (active(first.from, last.to)) {
-            for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-math-src'));
-            return false;
-          }
           let tex = text(from, to).split('\n').map((l, i) => (i ? l.replace(/^(\s{0,3}>[ \t]?)+/, '') : l)).join('\n')
             .replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '');
+          if (active(first.from, last.to)) {
+            for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-math-src'));
+            // 여는 $$ 와 닫는 $$
+            add(from, from + 2, markCls('cm-fl-tex-delim'));
+            const body = text(from, to);
+            const close = /\$\$[ \t]*$/.exec(body);
+            const closeAt = close && (close.index > 1) ? from + close.index : -1;
+            if (closeAt >= 0) add(closeAt, closeAt + 2, markCls('cm-fl-tex-delim'));
+            texMarks(from + 2, closeAt >= 0 ? closeAt : to);
+            mathPreview(last.to, tex);
+            return false;
+          }
           add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block', 'div') }), true);
           return false;
         }
