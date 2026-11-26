@@ -47,9 +47,24 @@ export const FluoriteMarkdown = {
     { name: 'FlCommentBlock', block: true, style: t.comment },
     { name: 'InlineMath' }, { name: 'DisplayMath' },
     { name: 'MathBlock', block: true },
-    { name: 'MathText' }
+    { name: 'MathText' },
+    { name: 'FootnoteRef', style: t.link },
+    { name: 'FootnoteLabel', style: t.labelName }
   ],
   parseInline: [
+    {
+      // 각주 [^1] (줄 맨 앞에서 : 가 붙으면 정의 [^1]: …)
+      name: 'Footnote',
+      before: 'Link',
+      parse(cx, next, pos) {
+        if (next != 91 || cx.char(pos + 1) != 94) return -1;
+        const m = /^\[\^([^\]\s]+)\]/.exec(cx.slice(pos, cx.end));
+        if (!m) return -1;
+        const end = pos + m[0].length;
+        const def = cx.char(end) == 58 && (pos == cx.offset || cx.slice(pos - 1, pos) === '\n');
+        return cx.addElement(cx.elt(def ? 'FootnoteLabel' : 'FootnoteRef', pos, end));
+      }
+    },
     pairDelim('Highlight', 61 /* = */),
     pairDelim('Underline', 43 /* + */),
     {

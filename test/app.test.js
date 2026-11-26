@@ -9,7 +9,9 @@ const path = require('path');
 
 (async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fluorite-home-'));
-  const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DOCUMENTS_DIR: path.join(home, 'Documents') });
+  const saveDir = path.join(home, '내보내기');
+  fs.mkdirSync(saveDir);
+  const env = Object.assign({}, process.env, { FLUORITE_TEST_SAVE_DIR: saveDir, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DOCUMENTS_DIR: path.join(home, 'Documents') });
   const launch = () => electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'], env });
   const ok = (m) => console.log('  ✓ ' + m);
   const shots = process.env.SHOTS;
@@ -57,6 +59,58 @@ const path = require('path');
   await win.waitForTimeout(400);
   assert.ok(!fs.existsSync(f) && fs.existsSync(path.join(root, '앱 테스트2.md')));
   ok('이름 바꾸기 → 디스크 파일 이름 변경');
+
+  // 그림 붙여넣기/끌어다 놓기 → 첨부 폴더에 저장하고 ![[...]] 넣기
+  const png = fs.readFileSync(path.join(__dirname, '..', 'build', 'icon.png')).toString('base64');
+  const att = await win.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const v = window.fluorite.editor.view;
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+    await window.fluorite.attachFiles([new File([bytes], 'image.png', { type: 'image/png' })], null, true);
+    await window.fluorite.attachFiles([new File([bytes], '결정.png', { type: 'image/png' })], null, false);
+    await new Promise((r) => setTimeout(r, 900));
+    return v.state.doc.toString();
+  }, png);
+  const pasted = fs.readdirSync(path.join(root, '첨부')).filter((n) => n.startsWith('붙여넣은 그림 '));
+  assert.strictEqual(pasted.length, 1, fs.readdirSync(path.join(root, '첨부')).join(', '));
+  assert.ok(fs.existsSync(path.join(root, '첨부', '결정 1.png')), '같은 이름은 번호를 붙임');
+  assert.strictEqual(fs.statSync(path.join(root, '첨부', pasted[0])).size, fs.statSync(path.join(__dirname, '..', 'build', 'icon.png')).size);
+  assert.ok(att.includes('![[' + pasted[0] + ']]') && att.includes('![[결정 1.png]]'), att);
+  ok('그림 붙여넣기 → 첨부/' + pasted[0] + ', 같은 이름은 “결정 1.png”, 노트에 ![[...]] 삽입');
+
+  // PDF · Word 내보내기
+  await win.evaluate(() => { const v = window.fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n# 제목\n\n| 가 | 나 |\n|---|---|\n| ==형광== | $x^2$ |\n\n각주[^1]\n\n[^1]: 각주 내용\n\n> [!tip] 팁\n> 콜아웃\n' } }); });
+  await win.waitForTimeout(900);
+  await win.evaluate(() => window.fluorite.runCommand('export:pdf'));
+  await win.waitForFunction(() => /PDF 로 저장했습니다/.test(document.body.textContent), null, { timeout: 30000 });
+  const pdf = fs.readFileSync(path.join(saveDir, '앱 테스트2.pdf'));
+  assert.strictEqual(pdf.slice(0, 5).toString(), '%PDF-');
+  assert.ok(pdf.length > 20000, 'PDF 크기 ' + pdf.length);
+  await win.evaluate(() => window.fluorite.runCommand('export:docx'));
+  await win.waitForFunction(() => /Word 문서로 저장했습니다/.test(document.body.textContent), null, { timeout: 30000 });
+  const docx = fs.readFileSync(path.join(saveDir, '앱 테스트2.docx'));
+  assert.strictEqual(docx.slice(0, 2).toString(), 'PK');
+  const docXml = require('child_process').execFileSync('unzip', ['-p', path.join(saveDir, '앱 테스트2.docx'), 'word/document.xml']).toString();
+  assert.ok(docXml.includes('제목') && docXml.includes('형광') && docXml.includes('<w:tbl>') && docXml.includes('콜아웃'), docXml.slice(0, 300));
+  ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃 포함');
+
+  // 자동 업데이트: 개발 실행에서는 확인하지 않고 이유를 알려 준다, 토큰은 화면으로 돌아오지 않는다
+  const up = await win.evaluate(async () => {
+    const st = await window.fluoriteNative.update.check();
+    await window.fluoriteNative.config.set({ githubToken: 'test-token-123', autoUpdate: false, lastVault: '/해킹' });
+    const c = await window.fluoriteNative.config.get();
+    await window.fluoriteNative.config.set({ githubToken: '' });
+    return { st, token: c.githubToken, auto: c.autoUpdate, vault: c.lastVault };
+  });
+  assert.strictEqual(up.st.state, 'unavailable');
+  assert.strictEqual(up.token, '••••');
+  assert.strictEqual(up.auto, false);
+  assert.notStrictEqual(up.vault, '/해킹', '허용하지 않은 설정은 바꾸지 않음');
+  await win.keyboard.press('Control+Comma'); await win.waitForTimeout(200);
+  const upText = await win.$eval('.settings-body, .settings', (e) => e.textContent).catch(() => win.evaluate(() => document.body.textContent));
+  assert.ok(/업데이트/.test(upText) && /개발 모드/.test(upText), upText.slice(0, 300));
+  await win.keyboard.press('Escape');
+  ok('업데이트 확인(개발 실행은 건너뜀), 설정 창 “업데이트” 항목, 토큰은 가려서 돌려줌, 허용한 설정만 저장');
 
   // 바깥 프로그램에서 고친 내용 반영
   fs.writeFileSync(path.join(root, '바깥에서 만든 노트.md'), '# 바깥\n');

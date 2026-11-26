@@ -378,6 +378,117 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => document.documentElement.style.getPropertyValue('--accent-h')), '262');
   ok('새로고침 후에도 설정 유지');
 
+  // ---------- 1.5.0 새 기능 ----------
+  await p.evaluate(async () => {
+    await fluorite.createFile('검색/검색 대상.md', '# 검색 대상\n\n첫 줄\n여기에 형석광택 이라는 낱말이 있습니다.\n#광택태그\n');
+    await fluorite.createFile('검색/다른 노트.md', '형석광택 이 아닌 형석 광택\n');
+  });
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Control+Shift+F'); await p.waitForTimeout(150);
+  assert.ok(await p.isVisible('#modal-input'), '검색 창');
+  await p.keyboard.type('형석광택'); await p.waitForTimeout(250);
+  const sres = await p.$$eval('#modal-list .suggestion', (n) => n.map((x) => x.textContent));
+  assert.strictEqual(sres.length, 2, JSON.stringify(sres));
+  assert.ok(sres.some((t) => /검색 대상/.test(t) && /4/.test(t)), JSON.stringify(sres));
+  assert.ok(await p.$('#modal-list .s-hit'), '검색어 표시');
+  // 정규식·태그·구절
+  assert.strictEqual((await p.evaluate(() => fluorite.searchVault('/형석\\s광택/'))).length, 1);
+  assert.strictEqual((await p.evaluate(() => fluorite.searchVault('tag:광택태그'))).length, 1);
+  assert.strictEqual((await p.evaluate(() => fluorite.searchVault('"아닌 형석"'))).length, 1);
+  assert.strictEqual((await p.evaluate(() => fluorite.searchVault('path:검색 형석광택'))).length, 2);
+  const hitIdx = sres.findIndex((t) => /검색 대상/.test(t));
+  await p.click('#modal-list .suggestion >> nth=' + hitIdx); await p.waitForTimeout(300);
+  assert.strictEqual(await cur(), '검색/검색 대상.md');
+  const lineNo = await p.evaluate(() => { const v = fluorite.editor.view; return v.state.doc.lineAt(v.state.selection.main.head).number; });
+  assert.strictEqual(lineNo, 4, '찾은 줄로 이동');
+  ok('보관함 전체 검색(Ctrl+Shift+F): 결과·줄 번호·강조, 정규식·tag:·"구절"·path:, 누르면 그 줄로 이동');
+
+  // 마크다운 링크 [글](노트.md) 이름 바꾸기
+  await p.evaluate(async () => {
+    await fluorite.createFile('링크/원본.md', '원본 노트\n');
+    await fluorite.createFile('링크/가리키는 노트.md', '[원본](원본.md) 과 [제목](원본.md#제목) 그리고 [밖](https://x.org/원본.md)\n');
+    await fluorite.createFile('다른 폴더 노트.md', '[원본](링크/%EC%9B%90%EB%B3%B8.md) [위키](<링크/원본.md>)\n');
+    await fluorite.rename('링크/원본.md', '링크/하위/새 이름.md');
+  });
+  assert.strictEqual(await content('링크/가리키는 노트.md'), '[원본](하위/새%20이름.md) 과 [제목](하위/새%20이름.md#제목) 그리고 [밖](https://x.org/원본.md)\n');
+  assert.strictEqual(await content('다른 폴더 노트.md'), '[원본](' + encodeURI('링크/하위/새 이름.md') + ') [위키](<링크/하위/새 이름.md>)\n', '원래 %인코딩이면 그대로 인코딩');
+  // 링크를 가진 노트 자신이 옮겨지면 상대 경로를 다시 계산
+  await p.evaluate(() => fluorite.rename('링크/가리키는 노트.md', '옮김/가리키는 노트.md'));
+  assert.strictEqual(await content('옮김/가리키는 노트.md'), '[원본](../링크/하위/새%20이름.md) 과 [제목](../링크/하위/새%20이름.md#제목) 그리고 [밖](https://x.org/원본.md)\n');
+  ok('이름 바꾸기·옮기기 때 [글](노트.md) 링크의 상대 경로 고치기 (%인코딩, <>, #조각, 외부 주소는 그대로)');
+
+  // 표와 각주 – 라이브 프리뷰와 읽기 보기
+  await p.evaluate(async () => {
+    await fluorite.createFile('표 각주.md', '머리말\n\n| 광물 | 굳기 |\n|---|:-:|\n| 형석 | ==4== |\n| 석영 | 7 |\n\n본문에 각주[^1] 와 이름 각주[^메모].\n\n[^1]: 첫 각주 **굵게**\n[^메모]: 이름 붙인 각주\n');
+    fluorite.open('표 각주.md');
+    fluorite.runCommand('view:edit');
+  });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 0 } }); v.focus(); });
+  await p.waitForTimeout(200);
+  const tl = await p.evaluate(() => ({
+    table: document.querySelectorAll('.cm-fl-table table td').length,
+    mark: document.querySelectorAll('.cm-fl-table table mark').length,
+    center: (document.querySelector('.cm-fl-table th:nth-child(2)') || {}).style ? document.querySelector('.cm-fl-table th:nth-child(2)').style.textAlign : '',
+    sup: Array.from(document.querySelectorAll('.cm-fl-footnote sup')).map((x) => x.textContent),
+    def: document.querySelectorAll('.cm-line.cm-fl-footnote-def').length
+  }));
+  assert.deepStrictEqual([tl.table, tl.mark, tl.center, tl.sup, tl.def], [4, 1, 'center', ['1', '메모'], 2], JSON.stringify(tl));
+  // 표 안에 커서를 넣으면 원문
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(5).from + 2 } }); });
+  await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-table').length), 0);
+  assert.ok(await p.evaluate(() => document.querySelectorAll('.cm-line.cm-fl-table-src').length) === 4);
+  await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(200);
+  const rd = await p.evaluate(() => ({
+    td: document.querySelectorAll('#preview table td').length,
+    refs: document.querySelectorAll('#preview sup.footnote-ref').length,
+    items: Array.from(document.querySelectorAll('#preview .footnotes li')).map((x) => x.textContent.replace(/\s*↩︎?\s*$/, '').trim()),
+    strong: !!document.querySelector('#preview .footnotes strong')
+  }));
+  assert.strictEqual(rd.td, 4); assert.strictEqual(rd.refs, 2); assert.ok(rd.strong);
+  assert.ok(/첫 각주 굵게/.test(rd.items[0]) && /이름 붙인 각주/.test(rd.items[1]), JSON.stringify(rd));
+  ok('표(정렬·안의 형광펜)와 각주[^1] [^이름] – 라이브 프리뷰 위젯, 커서를 넣으면 원문, 읽기 보기의 각주 목록');
+
+  // 표 끄기
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.toggle[data-key="tables"]'); await p.waitForTimeout(200);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('#preview table').length), 0, '표 끔');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.toggle[data-key="tables"]'); await p.waitForTimeout(200);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('#preview table').length), 1, '표 다시 켬');
+  ok('설정에서 표 끄고 켜기');
+
+  // 그래프 보기
+  const filesCount = await p.evaluate(() => fluorite.files().size);
+  await p.keyboard.press('Control+Shift+G'); await p.waitForTimeout(600);
+  const gi = await p.evaluate(() => ({ open: !!document.querySelector('.graph-view canvas'), count: document.querySelector('.graph-count').textContent, n: fluorite.graph.nodes.length }));
+  assert.ok(gi.open && gi.n === filesCount, JSON.stringify(gi));
+  await p.waitForTimeout(1500);
+  const target = await p.evaluate(() => {
+    const n = fluorite.graph.nodes.find((x) => x.p === '광물 노트/형석.md');
+    const c = document.querySelector('.graph-view canvas'), r = c.getBoundingClientRect();
+    const ev = { clientX: r.left + r.width / 2 + n.x, clientY: r.top + r.height / 2 + n.y, bubbles: true };
+    c.dispatchEvent(new MouseEvent('mousedown', ev));
+    window.dispatchEvent(new MouseEvent('mouseup', ev));
+    return n.p;
+  });
+  await p.waitForTimeout(300);
+  assert.strictEqual(await p.$('.graph-view'), null, '눌러서 닫힘');
+  assert.strictEqual(await cur(), target);
+  await p.keyboard.press('Control+Shift+G'); await p.waitForTimeout(200);
+  await p.check('.graph-local'); await p.waitForTimeout(300);
+  const local = await p.evaluate(() => fluorite.graph.nodes.map((n) => n.p).sort());
+  assert.ok(local.includes('광물 노트/형석.md') && local.includes('Fluorite에 오신 것을 환영합니다.md') && !local.includes('표 각주.md'), JSON.stringify(local));
+  await p.uncheck('.graph-local');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$('.graph-view'), null, 'Esc 로 닫힘');
+  ok('그래프 보기(Ctrl+Shift+G): 노트 ' + gi.n + '개, 점을 누르면 열림, “지금 노트 주변만”, Esc');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

@@ -92,4 +92,10 @@ assert.strictEqual(md2.renderInline('![[노트]]', { embed: (t) => '<E:' + t + '
 // 코드 블록 언어 이름
 const mc = createParser({ codeLabels: true, codeLabel: (l) => l === 'py' ? 'Python' : l });
 assert.strictEqual(mc.render('```py\nx = 1\n```'), '<div class="fl-code" data-lang="py"><span class="fl-code-lang">Python</span><pre><code class="language-py">x = 1\n</code></pre></div>\n'); n++;
+// 각주 · 표
+const fn = md2.render('본문[^1]\n\n[^1]: 각주 내용');
+assert.ok(fn.includes('class="footnote-ref"') && fn.includes('각주 내용'), fn); n++;
+const tb = md2.render('| 가 | 나 |\n|---|:-:|\n| 1 | ==2== |');
+assert.ok(tb.includes('<table>') && tb.includes('<th>가</th>') && tb.includes('<mark>2</mark>'), tb); n++;
+assert.ok(!createParser({ tables: false }).render('| 가 | 나 |\n|---|---|').includes('<table>')); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

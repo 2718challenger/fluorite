@@ -1,7 +1,7 @@
 {
   "name": "fluorite",
   "productName": "Fluorite",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Fluorite — Obsidian 감성의 마크다운 노트 앱",
   "author": "Fluorite",
   "license": "MIT",
@@ -80,6 +80,19 @@
     },
     "portable": {
       "artifactName": "Fluorite-${version}-portable.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "2718challenger",
+        "repo": "Claude",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11",
+    "html-to-docx": "1.8.0",
+    "markdown-it-footnote": "4.0.0"
   }
 }

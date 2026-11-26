@@ -11,13 +11,22 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
     load: (root) => ipcRenderer.invoke('vault:load', root),
     write: (root, rel, content) => ipcRenderer.invoke('vault:write', root, rel, content),
     writeSync: (root, rel, content) => ipcRenderer.sendSync('vault:writeSync', root, rel, content),
+    writeBinary: (root, rel, data) => ipcRenderer.invoke('vault:writeBinary', root, rel, data),
     remove: (root, rel) => ipcRenderer.invoke('vault:remove', root, rel),
     rename: (root, from, to) => ipcRenderer.invoke('vault:rename', root, from, to),
     renameDir: (root, from, to) => ipcRenderer.invoke('vault:renameDir', root, from, to),
     removeDir: (root, rel) => ipcRenderer.invoke('vault:removeDir', root, rel)
   },
-  config: { get: () => ipcRenderer.invoke('config:get') },
+  config: { get: () => ipcRenderer.invoke('config:get'), set: (patch) => ipcRenderer.invoke('config:set', patch) },
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onStatus: (cb) => ipcRenderer.on('update-status', (e, s) => cb(s))
+  },
   reveal: (root, rel) => ipcRenderer.invoke('reveal', root, rel),
   saveFile: (name, content) => ipcRenderer.invoke('save-file', name, content),
+  exportPdf: (html, name) => ipcRenderer.invoke('export-pdf', html, name),
+  exportDocx: (html, name) => ipcRenderer.invoke('export-docx', html, name),
   setTitleBar: (colors) => ipcRenderer.send('titlebar', colors)
 });

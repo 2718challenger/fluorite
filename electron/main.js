@@ -81,6 +81,32 @@ async function renameSafe(a, b, existsMsg) {
   }
 }
 
+// 저장할 곳 묻기 (자동 테스트에서는 FLUORITE_TEST_SAVE_DIR 에 바로 저장)
+async function askSavePath(win, name) {
+  if (process.env.FLUORITE_TEST_SAVE_DIR) return path.join(process.env.FLUORITE_TEST_SAVE_DIR, name);
+  const ext = path.extname(name).slice(1) || 'txt';
+  const res = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('documents'), name),
+    filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
+  });
+  return res.canceled || !res.filePath ? null : res.filePath;
+}
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp' };
+async function inlineFileImages(html) {
+  const jobs = [];
+  html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => { jobs.push(url); return m; });
+  const map = new Map();
+  for (const url of jobs) {
+    try {
+      const file = require('url').fileURLToPath(url);
+      const ext = path.extname(file).slice(1).toLowerCase();
+      if (!MIME[ext]) continue;
+      map.set(url, 'data:' + MIME[ext] + ';base64,' + (await fsp.readFile(file)).toString('base64'));
+    } catch (err) { /* 못 읽은 그림은 그대로 */ }
+  }
+  return html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => (map.has(url) ? 'src="' + map.get(url) + '"' : m));
+}
+
 /* ---------------- IPC ---------------- */
 function registerIpc() {
   ipcMain.handle('vault:initial', async () => {
@@ -119,6 +145,14 @@ function registerIpc() {
     const tmp = full + '.fluorite-tmp';
     await fsp.writeFile(tmp, content, 'utf8');
     await fsp.rename(tmp, full);
+  });
+
+  // 그림 등 첨부 파일 (붙여넣기·끌어다 놓기)
+  ipcMain.handle('vault:writeBinary', async (e, root, rel, data) => {
+    if (!ASSET_RE.test(rel)) throw new Error('그림·PDF·소리·영상 파일만 넣을 수 있습니다.');
+    const full = resolveInVault(root, rel);
+    await fsp.mkdir(path.dirname(full), { recursive: true });
+    await fsp.writeFile(full, Buffer.from(data));
   });
 
   ipcMain.on('vault:writeSync', (e, root, rel, content) => {
@@ -172,19 +206,63 @@ function registerIpc() {
     else await shell.openPath(full);
   });
 
-  ipcMain.handle('config:get', () => readConfig());
+  ipcMain.handle('config:get', () => { const c = readConfig(); return Object.assign({}, c, { githubToken: c.githubToken ? '••••' : '' }); });
+  // 화면에서 바꿀 수 있는 설정만 받는다
+  ipcMain.handle('config:set', (e, patch) => {
+    const allowed = {};
+    if ('autoUpdate' in patch) allowed.autoUpdate = !!patch.autoUpdate;
+    if ('githubToken' in patch) allowed.githubToken = String(patch.githubToken || '').trim();
+    writeConfig(allowed);
+    if ('githubToken' in allowed) applyUpdateFeed();
+    return true;
+  });
+  ipcMain.handle('update:state', () => updateState);
+  ipcMain.handle('update:check', async () => {
+    if (!updater) return updateState;
+    try { await updater.checkForUpdates(); } catch (err) { sendUpdate({ state: 'error', message: String(err.message || err).split('\n')[0] }); }
+    return updateState;
+  });
+  ipcMain.handle('update:install', () => { if (updater && updateState.state === 'ready') updater.quitAndInstall(); });
   ipcMain.handle('app:version', () => app.getVersion());
 
   ipcMain.handle('save-file', async (e, name, content) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const ext = path.extname(name).slice(1) || 'txt';
-    const res = await dialog.showSaveDialog(win, {
-      defaultPath: path.join(app.getPath('documents'), name),
-      filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
+    const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
+    if (!target) return null;
+    await fsp.writeFile(target, content, 'utf8');
+    return target;
+  });
+
+  // PDF 로 바로 저장 – 보이지 않는 창에서 내보낸 HTML 을 인쇄한다
+  ipcMain.handle('export-pdf', async (e, html, name) => {
+    const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
+    if (!target) return null;
+    const tmp = path.join(app.getPath('temp'), 'fluorite-export-' + Date.now() + '.html');
+    await fsp.writeFile(tmp, html, 'utf8');
+    const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+    try {
+      await win.loadFile(tmp);
+      const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } });
+      await fsp.writeFile(target, pdf);
+    } finally {
+      win.destroy();
+      fsp.rm(tmp, { force: true }).catch(() => {});
+    }
+    return target;
+  });
+
+  // Word(.docx) 로 저장
+  ipcMain.handle('export-docx', async (e, html, name) => {
+    const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
+    if (!target) return null;
+    // 보관함 그림(file://)은 문서 안에 넣을 수 있게 data URI 로
+    const inlined = await inlineFileImages(html);
+    const htmlToDocx = require('html-to-docx');
+    const buf = await htmlToDocx(inlined, null, {
+      title: path.basename(name, '.docx'), creator: 'Fluorite', lang: 'ko-KR',
+      font: 'Malgun Gothic', fontSize: 22, table: { row: { cantSplit: true } }, footer: false, pageNumber: false
     });
-    if (res.canceled || !res.filePath) return null;
-    await fsp.writeFile(res.filePath, content, 'utf8');
-    return res.filePath;
+    await fsp.writeFile(target, buf);
+    return target;
   });
 
   ipcMain.on('titlebar', (e, colors) => {
@@ -193,6 +271,42 @@ function registerIpc() {
     try { win.setTitleBarOverlay({ color: colors.color, symbolColor: colors.symbolColor, height: TITLEBAR_H - 1 }); } catch (err) { /* 지원 안 함 */ }
     win.setBackgroundColor(colors.color);
   });
+}
+
+/* ---------------- 자동 업데이트 (GitHub Releases) ----------------
+ * main 에 병합되면 워크플로가 Release 를 만들고, 앱은 시작할 때 새 버전을 확인한다.
+ * 저장소가 비공개면 설정에 GitHub 토큰(읽기 권한)을 넣어야 받을 수 있다. */
+const UPDATE_REPO = { provider: 'github', owner: '2718challenger', repo: 'Claude' };
+let updater = null;
+let updateState = { state: 'idle' };
+function sendUpdate(s) {
+  updateState = s;
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('update-status', s);
+}
+function setupUpdater() {
+  if (!app.isPackaged) { updateState = { state: 'unavailable', message: '개발 모드에서는 업데이트를 확인하지 않습니다.' }; return; }
+  if (process.env.PORTABLE_EXECUTABLE_DIR) { updateState = { state: 'unavailable', message: '휴대용 실행 파일은 자동 업데이트를 지원하지 않습니다. 설치판을 쓰거나 Releases 에서 새 파일을 받으세요.' }; return; }
+  try { updater = require('electron-updater').autoUpdater; } catch (e) { updateState = { state: 'unavailable', message: e.message }; return; }
+  if (typeof updater.isUpdaterActive === 'function' && !updater.isUpdaterActive()) {
+    updater = null;
+    updateState = { state: 'unavailable', message: '이 설치 방식에서는 자동 업데이트를 지원하지 않습니다.' };
+    return;
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  applyUpdateFeed();
+  updater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
+  updater.on('update-available', (i) => sendUpdate({ state: 'downloading', version: i.version, percent: 0 }));
+  updater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: updateState.version, percent: Math.round(p.percent) }));
+  updater.on('update-not-available', () => sendUpdate({ state: 'latest', version: app.getVersion() }));
+  updater.on('update-downloaded', (i) => sendUpdate({ state: 'ready', version: i.version }));
+  updater.on('error', (err) => sendUpdate({ state: 'error', message: String(err && err.message || err).split('\n')[0] }));
+  if (readConfig().autoUpdate !== false) setTimeout(() => updater.checkForUpdates().catch(() => {}), 4000);
+}
+function applyUpdateFeed() {
+  if (!updater) return;
+  const token = readConfig().githubToken;
+  updater.setFeedURL(token ? Object.assign({ private: true, token }, UPDATE_REPO) : UPDATE_REPO);
 }
 
 /* ---------------- 창 ---------------- */
@@ -268,6 +382,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     registerIpc();
     createWindow();
+    setupUpdater();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

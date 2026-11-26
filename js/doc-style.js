@@ -95,7 +95,15 @@
     '.embed.is-unresolved{color:var(--text-faint);border:1px dashed var(--border);border-radius:4px;padding:0 .4em;cursor:pointer}',
     '.markdown-preview .math-block{text-align:center;margin:0 0 1em;overflow-x:auto}',
     '.markdown-preview .math-display{display:block;text-align:center}',
-    '.markdown-preview sup,.markdown-preview sub{font-size:.75em}'
+    '.markdown-preview sup,.markdown-preview sub{font-size:.75em}',
+    /* 표 · 각주 */
+    '.markdown-preview table{border-collapse:collapse;margin:0 0 1em;display:block;overflow-x:auto;max-width:100%}',
+    '.markdown-preview th{font-weight:600;background:var(--bg-primary-alt,#fafafa)}',
+    '.markdown-preview th,.markdown-preview td{border:1px solid var(--border);padding:6px 12px;min-width:3em}',
+    '.markdown-preview .footnote-ref a{text-decoration:none}',
+    '.markdown-preview .footnotes-sep{margin:2em 0 1em}',
+    '.markdown-preview .footnotes{font-size:.9em;color:var(--text-muted)}',
+    '.markdown-preview .footnote-backref{text-decoration:none}'
   ].join('\n');
 
   // 내보낸 HTML 문서가 앱 없이도 보이도록 라이트 테마 변수를 함께 넣는다.

@@ -614,6 +614,14 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-line.cm-fl-callout.cm-fl-codeblock .cm-fl-code-lang { right: 30px; }
 .cm-line.cm-fl-callout.cm-fl-codeblock-begin { border-radius: 0; background-position: 24px 6px; padding-top: 18px; }
 .cm-line.cm-fl-callout.cm-fl-codeblock-end { border-radius: 0; background-size: calc(100% - 40px) calc(100% - 6px); padding-bottom: 18px; }
+/* 각주 · 표 */
+.cm-fl-footnote sup, .cm-fl-footnote-src { color: var(--text-accent); }
+.cm-fl-footnote sup { font-size: .75em; cursor: text; }
+.cm-fl-footnote-label { color: var(--text-faint); }
+.cm-line.cm-fl-footnote-def { color: var(--text-muted); }
+.cm-fl-table { padding: 4px 0; overflow-x: auto; white-space: normal; cursor: text; }
+.cm-fl-table table { margin: 0; }
+.cm-line.cm-fl-table-src { font-family: var(--font-mono); font-size: .9em; }
 /* 콜아웃 안의 콜아웃 · 인용문 */
 .cm-line.cm-fl-callout-n {
   padding-left: 44px;
@@ -657,6 +665,16 @@ textarea.inline-title { resize: none; overflow: hidden; }
   font-family: var(--font-interface); font-size: var(--font-ui-smaller);
   color: var(--text-muted); pointer-events: none; user-select: none;
 }
+
+/* ---------- 그래프 보기 ---------- */
+.graph-view { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bg-primary); }
+.graph-bar { flex: none; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); font-size: var(--font-ui-small); color: var(--text-muted); }
+.graph-title { display: flex; align-items: center; gap: 6px; color: var(--text-normal); font-weight: var(--bold-weight); }
+.graph-opt { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.graph-opt input { accent-color: var(--accent); }
+.graph-count { margin-left: auto; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.graph-view canvas { flex: 1; min-height: 0; width: 100%; cursor: grab; }
+.graph-hint { position: absolute; left: 16px; bottom: 10px; font-size: var(--font-ui-smaller); color: var(--text-faint); pointer-events: none; }
 
 /* ---------- 상태 표시줄 (Obsidian 처럼 오른쪽 아래에 붙는다) ---------- */
 .status-bar {
@@ -734,6 +752,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .suggestion .s-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .suggestion .s-title .s-group { color: var(--text-muted); }
 .suggestion .s-note { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggestion .s-line { color: var(--text-faint); font-variant-numeric: tabular-nums; margin-right: 2px; }
 .suggestion .s-hit { color: var(--text-accent); font-weight: var(--bold-weight); }
 .suggestion .s-aux { display: flex; gap: 2px; flex: none; align-items: center; }
 .suggestion .s-badge { font-size: var(--font-ui-smaller); color: var(--text-faint); margin-right: 6px; }
@@ -924,3 +943,10 @@ textarea.inline-title { resize: none; overflow: hidden; }
   .markdown-preview pre { white-space: pre-wrap; }
   .tab-bar, .fl-code-copy { display: none !important; }
 }
+
+/* 설정 – 업데이트 */
+.settings-group { display: contents; }
+.mod-button.mod-cta { background: var(--accent); color: var(--text-on-accent, #fff); border-color: transparent; }
+.mod-button.mod-cta:hover { filter: brightness(1.08); background: var(--accent); }
+.update-status { font-size: var(--font-ui-small, 13px); color: var(--text-muted); text-align: right; max-width: 280px; }
+.setting-control .control-row .text-input[type=password] { width: 200px; }

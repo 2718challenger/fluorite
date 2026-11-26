@@ -23,7 +23,9 @@
     <!-- 왼쪽 리본 -->
     <nav class="ribbon" aria-label="리본">
       <button class="ribbon-btn" data-cmd="app:toggle-left-sidebar" data-icon="panel-left" title="왼쪽 사이드바"></button>
-      <button class="ribbon-btn" data-cmd="switcher:open" data-icon="search" title="빠른 전환기"></button>
+      <button class="ribbon-btn" data-cmd="switcher:open" data-icon="file" title="빠른 전환기"></button>
+      <button class="ribbon-btn" data-cmd="search:vault" data-icon="search" title="보관함 전체 검색"></button>
+      <button class="ribbon-btn" data-cmd="graph:open" data-icon="graph" title="그래프 보기"></button>
       <button class="ribbon-btn" data-cmd="palette:open" data-icon="command" title="명령 팔레트"></button>
       <button class="ribbon-btn" data-cmd="note:daily" data-icon="calendar" title="오늘의 노트"></button>
       <button class="ribbon-btn" data-cmd="note:new" data-icon="file-plus" title="새 노트"></button>
@@ -124,6 +126,7 @@
   <div class="notices" id="notices" aria-live="polite"></div>
 
   <script src="js/vendor/markdown-it.min.js"></script>
+  <script src="js/vendor/markdown-it-footnote.min.js"></script>
   <script src="js/vendor/katex/katex.min.js"></script>
   <script src="js/vendor/editor.bundle.js"></script>
   <script src="js/syntax.js"></script>

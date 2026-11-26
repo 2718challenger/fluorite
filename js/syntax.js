@@ -21,11 +21,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('markdown-it'));
+    module.exports = factory(require('markdown-it'), require('markdown-it-footnote'));
   } else {
-    root.FluoriteSyntax = factory(root.markdownit);
+    root.FluoriteSyntax = factory(root.markdownit, root.markdownitFootnote);
   }
-})(typeof self !== 'undefined' ? self : this, function (markdownit) {
+})(typeof self !== 'undefined' ? self : this, function (markdownit, footnote) {
   'use strict';
 
   /* ------------------------------------------------------------------
@@ -780,6 +780,8 @@
     tags: true,        // #태그, ^블록ID
     embeds: true,      // ![[노트]], ![[그림.png]]
     math: true,        // $수식$, $$수식$$
+    footnotes: true,   // 각주 [^1]
+    tables: true,      // 표 | a | b | (GFM, 설정에서 끌 수 있음)
     sourceMap: false,
     codeLabels: false, // 코드 블록에 언어 이름 붙이기 (앱 화면용)
     codeLabel: null,   // 언어 이름 → 보일 이름
@@ -790,6 +792,8 @@
     var o = Object.assign({}, DEFAULTS, options || {});
     var md = markdownit('commonmark');
     if (o.strike) md.enable('strikethrough');
+    if (o.tables) md.enable('table');
+    if (o.footnotes && footnote) md.use(footnote);
     if (o.highlight) pairDelimiter(md, { marker: '=', name: 'mark', tag: 'mark', colors: true });
     if (o.underline) pairDelimiter(md, { marker: '+', name: 'fl_underline', tag: 'u' });
     if (o.ruby) ruby(md);

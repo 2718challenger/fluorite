@@ -12,13 +12,20 @@
 
   const native = window.fluoriteNative || null;   // 데스크톱 앱(Electron)에서만 있다
   let APP_VERSION = window.FL_VERSION || '';
+  let nativeConfig = {};                       // 메인 프로세스 설정 (토큰은 가려서 온다)
+  let updateStatus = { state: 'idle' };
   if (native) document.body.classList.add('is-native');
 
   const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
-  const md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l) });
-  md.set({ highlight: codeHighlight });
-  const mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l) });
-  mdExport.set({ highlight: codeHighlight });
+  // 마크다운 파서 (표 켜고 끄기 설정이 바뀌면 다시 만든다)
+  let md, mdExport;
+  function makeParsers() {
+    const tables = settings.tables !== false;
+    md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
+    md.set({ highlight: codeHighlight });
+    mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
+    mdExport.set({ highlight: codeHighlight });
+  }
 
   /* ------------------------------------------------------------------
    * 저장소 (localStorage 는 막혀 있을 수 있으므로 늘 try/catch)
@@ -50,10 +57,13 @@
     accent: 'green', lineHeight: 1.5, fontText: '', fontMono: '', lineNumbers: false, indent: 'tab', autocomplete: true,
     spellcheck: false, autoPair: true, newNoteLocation: 'current', newNoteFolder: '', updateLinks: true, confirmDelete: true,
     highlightColor: '',
+    attachmentLocation: 'folder',
+    attachmentFolder: '첨부',
     dailyFormat: 'YYYY-MM-DD', dailyFolder: '', dailyTemplate: '', restoreTabs: true, hotkeys: {}
   };
   const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
   const saveSettings = () => store.set('fluorite.settings', settings);
+  makeParsers();
 
   /* ------------------------------------------------------------------
    * 보관함
@@ -124,6 +134,14 @@
       const { dir, name } = await this.dirFor(path, false);
       await dir.removeEntry(name);
     }
+    async writeBinary(path, data) {
+      const { dir, name } = await this.dirFor(path, true);
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(data);
+      await w.close();
+      this.assets.set(path, URL.createObjectURL(new Blob([data])));
+    }
     async removeFolder(folder) {
       try {
         const { dir, name } = await this.dirFor(folder, false);
@@ -154,6 +172,10 @@
       await native.vault.write(this.root, to, content);
     }
     renameFolder(from, to) { return native.vault.renameDir(this.root, from, to); }
+    async writeBinary(path, data) {
+      await native.vault.writeBinary(this.root, path, data);
+      this.assets.set(path, null);
+    }
     removeFolder(folder) { return native.vault.removeDir(this.root, folder); }
   }
   const vaultKey = (v) => v.kind + ':' + (v.root || v.name);
@@ -212,6 +234,48 @@
     if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n += '_';
     return n.slice(0, 180);
   };
+
+  /* 첨부 파일 저장 – 붙여넣은 그림, 끌어다 놓은 파일 */
+  const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif', 'application/pdf': 'pdf' };
+  const ATTACH_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|mp4|webm)$/i;
+  async function attachFiles(list, pos, pasted) {
+    if (!current) { notice('먼저 노트를 여세요.'); return; }
+    if (!vault.writeBinary) {
+      notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000);
+      return;
+    }
+    const where = settings.attachmentLocation === 'note' ? folderOf(current)
+      : String(settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder).split('/').map(cleanName).filter(Boolean).join('/');
+    const inserts = [];
+    for (const f of list) {
+      let name = f.name && !/^image\.\w+$/i.test(f.name) && !pasted ? f.name : '';
+      const ext = (name && (name.match(/\.(\w+)$/) || [])[1]) || MIME_EXT[f.type] || '';
+      if (!name) {
+        const d = new Date(), z = (n) => String(n).padStart(2, '0');
+        name = '붙여넣은 그림 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '.' + ext;
+      }
+      if (!ATTACH_EXT.test(name)) { notice('“' + f.name + '”은(는) 넣을 수 없는 종류입니다. 그림·PDF·소리·영상만 됩니다.'); continue; }
+      const dot = name.lastIndexOf('.');
+      const stem = cleanName(name.slice(0, dot)) || '첨부', suffix = name.slice(dot);
+      let rel = (where ? where + '/' : '') + stem + suffix;
+      for (let i = 1; vault.assets && vault.assets.has(rel); i++) rel = (where ? where + '/' : '') + stem + ' ' + i + suffix;
+      try {
+        await vault.writeBinary(rel, new Uint8Array(await f.arrayBuffer()));
+      } catch (e) { notice('첨부 파일을 저장하지 못했습니다: ' + e.message, 6000); continue; }
+      // 같은 이름이 보관함에 하나뿐이면 이름만, 아니면 경로로
+      const base = rel.split('/').pop();
+      const dup = Array.from(vault.assets.keys()).filter((k) => k.split('/').pop() === base).length > 1;
+      inserts.push('![[' + (dup ? rel : base) + ']]');
+    }
+    if (!inserts.length) return;
+    const v = editor.view;
+    const at = Math.min(pos == null ? v.state.selection.main.head : pos, v.state.doc.length);
+    const text = inserts.join('\n');
+    v.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+    editor.focus();
+    memoMap.clear();
+    notice(inserts.length === 1 ? '첨부했습니다: ' + inserts[0] : '파일 ' + inserts.length + '개를 첨부했습니다.');
+  }
 
   /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
   function resolveAsset(link) {
@@ -291,14 +355,17 @@
     editor.rename(from, to);
     rebuildIndex();
 
-    // 다른 노트의 [[링크]] 고치기
+    // 다른 노트의 [[링크]]와 [글](노트.md) 링크 고치기
     let count = 0;
-    if (updateLinks && baseName(from) !== baseName(to)) {
+    if (updateLinks) {
       const oldN = normName(baseName(from));
       const oldFull = normName(from);
       const newName = baseName(to);
+      const nameChanged = baseName(from) !== baseName(to);
       for (const [p, file] of files) {
-        const next = file.content.replace(/(!?)\[\[([^\[\]\n]+?)\]\]/g, (m, bang, inner) => {
+        let next = rewriteMdLinks(file.content, p === to ? folderOf(from) : folderOf(p), p === to ? folderOf(to) : folderOf(p), from, to, () => count++);
+        if (!nameChanged) { if (next !== file.content) setContent(p, next); continue; }
+        next = next.replace(/(!?)\[\[([^\[\]\n]+?)\]\]/g, (m, bang, inner) => {
           const bar = inner.indexOf('|');
           const target = bar < 0 ? inner : inner.slice(0, bar);
           const hash = target.indexOf('#');
@@ -319,6 +386,46 @@
     if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
     saveTabs();
     return to;
+  }
+
+  /* [글](경로.md) 링크 – 상대 경로를 계산해 고친다 */
+  function resolveRel(dir, url) {
+    const parts = url.startsWith('/') ? [] : (dir ? dir.split('/') : []);
+    for (const seg of url.split('/')) {
+      if (seg === '..') parts.pop();
+      else if (seg && seg !== '.') parts.push(seg);
+    }
+    return parts.join('/');
+  }
+  function relPath(fromDir, toPath) {
+    const a = fromDir ? fromDir.split('/') : [];
+    const b = toPath.split('/');
+    while (a.length && b.length > 1 && a[0] === b[0]) { a.shift(); b.shift(); }
+    return '../'.repeat(a.length) + b.join('/');
+  }
+  // text 안의 마크다운 링크 중 oldPath 를 가리키는 것을 newPath 로. oldDir/newDir: 링크를 가진 노트의 옛/새 폴더
+  function rewriteMdLinks(text, oldDir, newDir, oldPath, newPath, onHit) {
+    if (!/\]\(/.test(text)) return text;
+    return text.replace(/(\]\()(<?)([^)\s>]+?)(>?)((?:\s+"[^"]*")?\))/g, (m, open, lt, url, gt, tail) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#')) return m;
+      const hashAt = url.indexOf('#');
+      const pathPart = hashAt < 0 ? url : url.slice(0, hashAt);
+      const frag = hashAt < 0 ? '' : url.slice(hashAt);
+      let dec;
+      try { dec = decodeURI(pathPart); } catch (e) { return m; }
+      const target = resolveRel(oldDir, dec);
+      let dest = null;
+      if (target === oldPath) dest = newPath;
+      else if (oldDir !== newDir && !dec.startsWith('/')) dest = target;      // 노트 자신이 옮겨졌으면 상대 경로를 다시 계산
+      if (dest == null) return m;
+      let nu = dec.startsWith('/') ? '/' + dest : relPath(newDir, dest);
+      if (nu === dec) return m;
+      // 원래 링크가 한글까지 %인코딩했으면 똑같이, 아니면 공백·괄호만 (Obsidian 과 같은 방식)
+      if (/%[89a-f][0-9a-f]/i.test(pathPart)) nu = encodeURI(nu);
+      else if (!lt) nu = nu.replace(/[ ()]/g, (c) => ({ ' ': '%20', '(': '%28', ')': '%29' })[c]);
+      onHit();
+      return open + lt + nu + frag + gt + tail;
+    });
   }
 
   async function deletePath(path) {
@@ -356,6 +463,7 @@
   }
   // 탭 내용을 화면에 보여 준다
   function activateTab(i) {
+    closeGraph();
     saveScroll();
     activeTab = Math.max(0, Math.min(tabs.length - 1, i));
     const path = tab().path && files.has(tab().path) ? tab().path : null;
@@ -556,6 +664,7 @@
     indent: settings.indent || 'tab',
     autocomplete: settings.autocomplete !== false,
     spellcheck: !!settings.spellcheck,
+    tables: settings.tables !== false,
     onChange(path, text) {
       const f = files.get(path);
       if (!f) return;
@@ -568,7 +677,8 @@
       if (type === 'internal') navigate(target, { newTab: nt });
       else openExternal(target);
     },
-    onTag: (tag) => showTag(tag)
+    onTag: (tag) => showTag(tag),
+    onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted)
   });
   const run = (name, ...args) => editor.run(name, ...args);
   // 렌더 결과 기억 (오래된 것부터 지운다)
@@ -746,6 +856,247 @@
     const h = outline.find((o) => normName(o.text) === normName(text));
     if (h) scrollToLine(h.line);
   }
+
+  /* ------------------------------------------------------------------
+   * 보관함 전체 검색 (Ctrl+Shift+F)
+   *   여러 단어 → 모두 들어 있는 노트,  "구절" → 그대로,  /정규식/,  tag:태그,  path:폴더
+   * ------------------------------------------------------------------ */
+  function parseQuery(q) {
+    const out = { terms: [], tags: [], paths: [], re: null };
+    const re = /"([^"]+)"|\/(.+?)\/([i]?)(?=\s|$)|(\S+)/g;
+    let m;
+    while ((m = re.exec(q))) {
+      if (m[1]) out.terms.push(m[1].toLowerCase());
+      else if (m[2]) { try { out.re = new RegExp(m[2], 'i'); } catch (e) { /* 잘못된 정규식은 무시 */ } }
+      else if (/^tag:/i.test(m[4])) out.tags.push(m[4].slice(4).replace(/^#/, '').toLowerCase());
+      else if (/^path:/i.test(m[4])) out.paths.push(m[4].slice(5).toLowerCase());
+      else out.terms.push(m[4].toLowerCase());
+    }
+    return out;
+  }
+  function searchVault(q, limit = 200) {
+    const pq = parseQuery(q);
+    if (!pq.terms.length && !pq.re && !pq.tags.length && !pq.paths.length) return [];
+    const hits = [];
+    const recent = new Map(recentPaths().map((p, i) => [p, i]));
+    const order = Array.from(files.keys()).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9));
+    for (const p of order) {
+      const text = files.get(p).content;
+      const low = (baseName(p) + '\n' + text).toLowerCase();
+      if (pq.paths.some((x) => !p.toLowerCase().includes(x))) continue;
+      if (pq.tags.length && pq.tags.some((t) => !notesWithTag(t).includes(p))) continue;
+      if (pq.terms.some((t) => !low.includes(t))) continue;
+      if (pq.re && !pq.re.test(text) && !pq.re.test(baseName(p))) continue;
+      // 맞는 줄 (없으면 이름만 맞은 것)
+      const lines = text.split('\n');
+      const lineHits = [];
+      lines.forEach((l, i) => {
+        const ll = l.toLowerCase();
+        if ((pq.terms.length && pq.terms.some((t) => ll.includes(t))) || (pq.re && pq.re.test(l))) lineHits.push(i);
+      });
+      if (!lineHits.length) hits.push({ path: p, line: null, text: lines.find((l) => l.trim()) || '' });
+      lineHits.slice(0, 5).forEach((i) => hits.push({ path: p, line: i, text: lines[i], more: lineHits.length > 5 && i === lineHits[4] ? lineHits.length - 5 : 0 }));
+      if (hits.length >= limit) break;
+    }
+    return hits.map((h) => Object.assign(h, { pq }));
+  }
+  function snippetHtml(line, pq) {
+    let s = line.trim();
+    if (s.length > 160) {
+      const low = s.toLowerCase();
+      const at = Math.max(0, Math.min(...pq.terms.map((t) => low.indexOf(t)).filter((i) => i >= 0), s.length) - 40);
+      s = (at > 0 ? '…' : '') + s.slice(at, at + 160) + '…';
+    }
+    let html = esc(s);
+    const marks = pq.terms.map((t) => esc(t)).filter(Boolean).sort((a, b) => b.length - a.length);
+    if (marks.length) {
+      const re = new RegExp('(' + marks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+      html = html.replace(re, '<span class="s-hit">$1</span>');
+    }
+    return html;
+  }
+  function openSearch(initial) {
+    modal.open({
+      placeholder: '보관함 전체 검색…  (여러 단어, "구절", /정규식/, tag:태그, path:폴더)',
+      value: initial || '',
+      emptyText: '찾는 내용이 있는 노트가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '열기'], ['Ctrl ↵', '새 탭'], ['esc', '닫기']],
+      items: (q) => {
+        const hits = searchVault(q);
+        return hits.map((h) => ({
+          html: esc(baseName(h.path)) + (folderOf(h.path) ? ' <span class="s-group">' + esc(folderOf(h.path)) + '</span>' : ''),
+          note: (h.line != null ? '<span class="s-line">' + (h.line + 1) + '</span> ' : '') + snippetHtml(h.text, h.pq) + (h.more ? ' <span class="s-group">… ' + h.more + '줄 더</span>' : ''),
+          icon: 'file',
+          run: (e) => open(h.path, { line: h.line, newTab: !!(e && (e.ctrlKey || e.metaKey)) })
+        }));
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------
+   * 그래프 보기 – 노트(점)와 링크(선)
+   * ------------------------------------------------------------------ */
+  const graphPos = new Map();      // 경로 → {x, y} (다시 열어도 자리를 기억)
+  let graph = null;
+  function graphData() {
+    const ids = Array.from(files.keys());
+    const edges = new Set();
+    const add = (a, b) => { if (a && b && a !== b) edges.add(a < b ? a + '\u0000' + b : b + '\u0000' + a); };
+    for (const p of ids) {
+      const text = files.get(p).content;
+      for (const m of text.matchAll(/!?\[\[([^\[\]\n|#]+)(?:[#|][^\[\]\n]*)?\]\]/g)) add(p, resolve(m[1]));
+      for (const m of text.matchAll(/\]\(<?([^)\s>]+?\.(?:md|markdown))>?(?:\s+"[^"]*")?\)/g)) {
+        let dec; try { dec = decodeURI(m[1]); } catch (e) { continue; }
+        const t = resolveRel(folderOf(p), dec);
+        if (files.has(t)) add(p, t);
+      }
+    }
+    let nodes = ids;
+    let links = Array.from(edges).map((k) => k.split('\u0000'));
+    if (settings.graphLocal && current) {
+      const keep = new Set([current]);
+      for (let depth = 0; depth < 2; depth++) for (const [a, b] of links) { if (keep.has(a)) keep.add(b); else if (keep.has(b)) keep.add(a); }
+      nodes = ids.filter((p) => keep.has(p));
+      links = links.filter(([a, b]) => keep.has(a) && keep.has(b));
+    }
+    return { nodes, links };
+  }
+  function openGraph() {
+    closeGraph();
+    const wrap = document.createElement('div');
+    wrap.className = 'graph-view';
+    wrap.innerHTML = '<div class="graph-bar"><span class="graph-title">' + flIcon('graph', 16) + ' 그래프 보기</span>' +
+      '<label class="graph-opt"><input type="checkbox" class="graph-local"' + (settings.graphLocal ? ' checked' : '') + '> 지금 노트 주변만</label>' +
+      '<span class="graph-count"></span><button class="icon-btn graph-close" title="닫기 (Esc)">' + flIcon('x', 16) + '</button></div><canvas></canvas>' +
+      '<div class="graph-hint">끌어서 움직이기 · 휠로 확대 · 누르면 열기 (Ctrl+클릭: 새 탭)</div>';
+    el.view.appendChild(wrap);
+    const canvas = wrap.querySelector('canvas');
+    const ctx = canvas.getContext('2d');
+    const { nodes, links } = graphData();
+    wrap.querySelector('.graph-count').textContent = '노트 ' + nodes.length + ' · 링크 ' + links.length;
+    const deg = new Map(nodes.map((p) => [p, 0]));
+    links.forEach(([a, b]) => { deg.set(a, deg.get(a) + 1); deg.set(b, deg.get(b) + 1); });
+    const N = nodes.map((p, i) => {
+      const saved = graphPos.get(p);
+      const ang = i * 2.399963, r = 30 * Math.sqrt(i + 1);       // 해바라기 배치로 시작
+      return { p, x: saved ? saved.x : Math.cos(ang) * r, y: saved ? saved.y : Math.sin(ang) * r, vx: 0, vy: 0, deg: deg.get(p), r: 4 + Math.sqrt(deg.get(p)) * 2 };
+    });
+    const byPath = new Map(N.map((n) => [n.p, n]));
+    const L = links.map(([a, b]) => [byPath.get(a), byPath.get(b)]);
+    const neighbors = new Map(N.map((n) => [n, new Set()]));
+    L.forEach(([a, b]) => { neighbors.get(a).add(b); neighbors.get(b).add(a); });
+    const view = { k: 1, x: 0, y: 0 };
+    let alpha = 1, hover = null, drag = null, moved = false, raf = 0;
+    const cs = getComputedStyle(document.documentElement);
+    const col = (v) => cs.getPropertyValue(v).trim();
+    const colors = { edge: col('--border-focus'), node: col('--text-faint'), cur: col('--accent'), text: col('--text-muted'), hi: col('--text-accent') };
+
+    function size() {
+      const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      canvas.width = r.width * dpr; canvas.height = r.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (!view.x && !view.y) { view.x = r.width / 2; view.y = r.height / 2; }
+    }
+    function tick() {
+      if (alpha > 0.005 || drag) {
+        const a = Math.max(alpha, drag ? 0.3 : 0);
+        for (let i = 0; i < N.length; i++) {
+          const u = N[i];
+          for (let j = i + 1; j < N.length; j++) {
+            const v = N[j];
+            let dx = u.x - v.x, dy = u.y - v.y, d2 = dx * dx + dy * dy || 0.01;
+            if (d2 > 160000) continue;
+            const f = 900 * a / d2;
+            u.vx += dx * f; u.vy += dy * f; v.vx -= dx * f; v.vy -= dy * f;
+          }
+          const g = u.deg ? 0.008 : 0.03;          // 링크 없는 노트는 더 세게 가운데로 (멀리 밀려나지 않게)
+          u.vx -= u.x * g * a; u.vy -= u.y * g * a;
+        }
+        for (const [u, v] of L) {
+          const dx = v.x - u.x, dy = v.y - u.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const f = (d - 80) * 0.05 * a / d;
+          u.vx += dx * f; u.vy += dy * f; v.vx -= dx * f; v.vy -= dy * f;
+        }
+        for (const n of N) {
+          if (n === drag) { n.vx = n.vy = 0; continue; }
+          n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy;
+        }
+        alpha *= 0.985;
+      }
+      draw();
+      raf = requestAnimationFrame(tick);
+    }
+    function draw() {
+      const w = canvas.width / (window.devicePixelRatio || 1), h = canvas.height / (window.devicePixelRatio || 1);
+      ctx.clearRect(0, 0, w, h);
+      ctx.save();
+      ctx.translate(view.x, view.y); ctx.scale(view.k, view.k);
+      const focus = hover || drag;
+      const near = focus ? neighbors.get(focus) : null;
+      ctx.lineWidth = 1 / view.k;
+      for (const [u, v] of L) {
+        const lit = focus && (u === focus || v === focus);
+        ctx.strokeStyle = lit ? colors.hi : colors.edge;
+        ctx.globalAlpha = focus && !lit ? 0.25 : 0.8;
+        ctx.beginPath(); ctx.moveTo(u.x, u.y); ctx.lineTo(v.x, v.y); ctx.stroke();
+      }
+      for (const n of N) {
+        const lit = !focus || n === focus || near.has(n);
+        ctx.globalAlpha = lit ? 1 : 0.3;
+        ctx.fillStyle = n.p === current ? colors.cur : n === focus ? colors.hi : colors.node;
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.font = 12 / view.k + 'px ' + col('--font-interface');
+      ctx.textAlign = 'center';
+      for (const n of N) {
+        const show = n === focus || (near && near.has(n)) || view.k > 1.1 || n.p === current || N.length < 40;
+        if (!show) continue;
+        ctx.globalAlpha = !focus || n === focus || near.has(n) ? 1 : 0.3;
+        ctx.fillStyle = n === focus ? colors.hi : colors.text;
+        ctx.fillText(baseName(n.p), n.x, n.y + n.r + 13 / view.k);
+      }
+      ctx.restore();
+    }
+    const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; };
+    const pick = (e) => { const q = toWorld(e); let best = null, bd = Infinity; for (const n of N) { const d = Math.hypot(n.x - q.x, n.y - q.y); if (d < n.r + 6 / view.k && d < bd) { best = n; bd = d; } } return best; };
+    let panFrom = null;
+    canvas.addEventListener('mousedown', (e) => {
+      moved = false;
+      const n = pick(e);
+      if (n) { drag = n; alpha = Math.max(alpha, 0.3); } else panFrom = { x: e.clientX - view.x, y: e.clientY - view.y };
+    });
+    window.addEventListener('mousemove', graph_move);
+    function graph_move(e) {
+      if (drag) { const q = toWorld(e); drag.x = q.x; drag.y = q.y; moved = true; }
+      else if (panFrom) { view.x = e.clientX - panFrom.x; view.y = e.clientY - panFrom.y; moved = true; }
+      else if (e.target === canvas) { hover = pick(e); canvas.style.cursor = hover ? 'pointer' : 'grab'; }
+    }
+    window.addEventListener('mouseup', graph_up);
+    function graph_up(e) {
+      if (drag && !moved) { const p = drag.p; const nt = e.ctrlKey || e.metaKey; closeGraph(); open(p, { newTab: nt }); return; }
+      drag = null; panFrom = null;
+    }
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const k2 = Math.min(4, Math.max(0.15, view.k * Math.exp(-e.deltaY * 0.0015)));
+      view.x = mx - (mx - view.x) * k2 / view.k; view.y = my - (my - view.y) * k2 / view.k; view.k = k2;
+    }, { passive: false });
+    wrap.querySelector('.graph-close').addEventListener('click', closeGraph);
+    wrap.querySelector('.graph-local').addEventListener('change', (e) => { settings.graphLocal = e.target.checked; saveSettings(); openGraph(); });
+    const ro = new ResizeObserver(size);
+    ro.observe(canvas);
+    size();
+    raf = requestAnimationFrame(tick);
+    graph = { wrap, stop() { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('mousemove', graph_move); window.removeEventListener('mouseup', graph_up); N.forEach((n) => graphPos.set(n.p, { x: n.x, y: n.y })); }, nodes: N };
+  }
+  function closeGraph() {
+    if (!graph) return;
+    graph.stop();
+    graph.wrap.remove();
+    graph = null;
+  }
+  window.addEventListener('keydown', (e) => { if (graph && e.key === 'Escape' && !modal.cfg) { e.preventDefault(); closeGraph(); } }, true);
 
   /* 태그 – 같은 태그가 있는 노트 목록 */
   function notesWithTag(tag) {
@@ -1135,6 +1486,8 @@
     C('explorer:collapse', '탐색', '파일 탐색기 모두 접기', collapseAll, { icon: 'collapse', keywords: 'collapse folders' }),
     C('explorer:reveal', '탐색', '파일 탐색기에서 현재 노트 보기', reveal, { when: () => !!current, keywords: 'reveal' }),
     C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list' }),
+    C('graph:open', '탐색', '그래프 보기', () => (graph ? closeGraph() : openGraph()), { hotkey: 'Mod+Shift+KeyG', icon: 'graph', keywords: 'graph view network links' }),
+    C('search:vault', '검색', '보관함 전체 검색', () => openSearch(editor.hasFocus() ? editor.view.state.sliceDoc(editor.view.state.selection.main.from, editor.view.state.selection.main.to).slice(0, 80) : ''), { hotkey: 'Mod+Shift+KeyF', icon: 'search', keywords: 'search find in files full text' }),
     C('editor:toggle-pair', '편집기', '괄호·기호 자동 짝 맞추기 켜기/끄기', () => {
       settings.autoPair = settings.autoPair === false;
       saveSettings();
@@ -1178,7 +1531,11 @@
     C('export:html', '내보내기', 'HTML 파일로 내보내기', exportHTML, { icon: 'download', when: () => !!current, keywords: 'export html' }),
     C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md' }),
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
-    C('export:print', '내보내기', '인쇄 / PDF로 저장', printNote, { when: () => !!current, keywords: 'print pdf' }),
+    C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current, keywords: 'export pdf save' }),
+    C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current, keywords: 'print' }),
+    C('app:update-check', '앱', '업데이트 확인', () => { openSettings('general'); native.update.check(); }, { when: () => !!(native && native.update), keywords: 'update 업데이트' }),
+    C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => native.update.install(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
 
     C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
     C('help:restore', '도움말', '안내 노트 최신판으로 바꾸기', restoreWelcome, { keywords: 'welcome restore update guide' }),
@@ -1602,15 +1959,91 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  async function htmlDocument() {
+  async function htmlDocument(opts = {}) {
     const name = baseName(current);
     const text = files.get(current).content;
     await warmCode(text);
-    const body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
-    const katexCss = /class="katex/.test(body) ? '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css">\n' : '';
+    let body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
+    if (opts.forWord) body = wordFriendly(body);
+    // PDF 는 앱 안의 KaTeX 글꼴을 쓰고(오프라인), HTML 파일은 CDN 을 쓴다
+    const katexHref = opts.localKatex ? new URL('js/vendor/katex/katex.min.css', location.href).href : 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';
+    const katexCss = /class="katex/.test(body) ? '<link rel="stylesheet" href="' + katexHref + '">\n' : '';
     return '<!doctype html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
       '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n' + katexCss + '<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
       '<h1 class="fl-title">' + esc(name) + '</h1>\n<article class="markdown-preview">\n' + body + '</article>\n</main>\n</body>\n</html>\n';
+  }
+  // Word 로 보낼 때: 수식은 TeX 원문으로, 콜아웃 아이콘(svg)은 빼고, 형광펜은 배경색으로
+  function wordFriendly(html) {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    t.content.querySelectorAll('.katex').forEach((k) => {
+      const tex = k.querySelector('annotation[encoding="application/x-tex"]');
+      const code = document.createElement('code');
+      code.textContent = tex ? tex.textContent : k.textContent;
+      k.replaceWith(code);
+    });
+    t.content.querySelectorAll('svg, .fl-code-copy, .block-id').forEach((n) => n.remove());
+    t.content.querySelectorAll('mark').forEach((m) => {
+      const span = document.createElement('span');
+      span.setAttribute('style', 'background-color: ' + (/hl-/.test(m.className) ? colorOfMark(m) : '#fff59d'));
+      span.innerHTML = m.innerHTML;
+      m.replaceWith(span);
+    });
+    t.content.querySelectorAll('details').forEach((d) => { d.setAttribute('open', ''); });
+    // Word 변환기가 모르는 요소들은 글자로 바꾼다
+    t.content.querySelectorAll('ruby').forEach((r) => {
+      const rt = Array.from(r.querySelectorAll('rt')).map((x) => x.textContent).join('');
+      r.querySelectorAll('rt, rp').forEach((x) => x.remove());
+      r.replaceWith(document.createTextNode(r.textContent + (rt ? '(' + rt + ')' : '')));
+    });
+    t.content.querySelectorAll('kbd').forEach((k) => {
+      if (k.parentElement && k.parentElement.closest('kbd')) return;
+      const c = document.createElement('code');
+      c.textContent = k.textContent;
+      k.replaceWith(c);
+    });
+    t.content.querySelectorAll('input[type=checkbox]').forEach((c) => c.replaceWith(document.createTextNode(c.checked ? '☑ ' : '☐ ')));
+    // 코드 블록: 줄마다 문단으로 (그대로 두면 줄바꿈이 사라진다)
+    t.content.querySelectorAll('pre').forEach((pre) => {
+      const box = document.createElement('div');
+      const label = pre.closest('.fl-code') && pre.closest('.fl-code').querySelector('.fl-code-lang');
+      if (label) { const p = document.createElement('p'); p.innerHTML = '<span style="color: #888888; font-size: 9pt">' + esc(label.textContent) + '</span>'; box.append(p); }
+      const lines = pre.textContent.replace(/\n$/, '').split('\n');
+      for (const line of lines) {
+        const p = document.createElement('p');
+        const span = document.createElement('span');
+        span.setAttribute('style', 'font-family: Consolas, D2Coding, monospace; font-size: 10pt; background-color: #f3f4f6');
+        span.textContent = line.replace(/\t/g, '    ').replace(/ /g, '\u00a0') || '\u00a0';
+        p.append(span);
+        box.append(p);
+      }
+      (pre.closest('.fl-code') || pre).replaceWith(box);
+    });
+    return t.innerHTML;
+  }
+  function colorOfMark(m) {
+    const name = (m.className.match(/hl-(\w+)/) || [])[1];
+    const c = name === 'custom' ? (m.getAttribute('style') || '').replace(/.*--hl-rgb:\s*/, '') : (FluoriteSyntax.HL_COLORS[name] || {}).rgb;
+    if (!c) return '#fff59d';
+    const [r, g, b] = c.split(',').map((x) => +x);
+    // 흰 종이 위에서 형광펜처럼 보이게 밝게 섞는다
+    const mix = (v) => Math.round(v * 0.45 + 255 * 0.55).toString(16).padStart(2, '0');
+    return '#' + mix(r) + mix(g) + mix(b);
+  }
+  async function exportPDF() {
+    if (!native) { printNote(); return; }
+    try {
+      const html = await htmlDocument({ localKatex: true });
+      const saved = await native.exportPdf(html, baseName(current) + '.pdf');
+      if (saved) notice('PDF 로 저장했습니다: ' + saved, 5000);
+    } catch (e) { notice('PDF 로 저장하지 못했습니다: ' + e.message, 6000); }
+  }
+  async function exportDOCX() {
+    try {
+      const html = await htmlDocument({ forWord: true });
+      const saved = await native.exportDocx(html, baseName(current) + '.docx');
+      if (saved) notice('Word 문서로 저장했습니다: ' + saved, 5000);
+    } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + e.message, 6000); }
   }
   function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
   function exportMD() { download(baseName(current) + '.md', files.get(current).content, 'text/markdown;charset=utf-8'); }
@@ -1639,7 +2072,8 @@
   function applySettings() {
     applyCss();
     if (typeof editor !== 'undefined') {
-      editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false, spellcheck: !!settings.spellcheck });
+      editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
+        spellcheck: !!settings.spellcheck, tables: settings.tables !== false });
     }
   }
   function applyCss() {
@@ -1747,8 +2181,63 @@
           openSettings('general');
           notice('설정을 처음 값으로 되돌렸습니다.');
         });
-      }, 'mod-warning'))
+      }, 'mod-warning')),
+      native && native.update ? updateSection() : null
     );
+  }
+
+  /* 자동 업데이트 – 설정은 메인 프로세스의 fluorite.json 에만 저장한다 (토큰은 화면으로 돌아오지 않는다) */
+  function updateSection() {
+    const box = h('div', { class: 'settings-group' });
+    const status = h('div', { class: 'update-status', html: updateLabel(updateStatus) });
+    const autoOn = nativeConfig.autoUpdate !== false;
+    const auto = h('button', { class: 'toggle' + (autoOn ? ' is-on' : ''), role: 'switch', 'aria-checked': String(autoOn), 'data-key': 'autoUpdate' });
+    auto.addEventListener('click', () => {
+      nativeConfig.autoUpdate = nativeConfig.autoUpdate === false;
+      auto.classList.toggle('is-on', nativeConfig.autoUpdate);
+      auto.setAttribute('aria-checked', String(nativeConfig.autoUpdate));
+      native.config.set({ autoUpdate: nativeConfig.autoUpdate });
+    });
+    const checkBtn = button('업데이트 확인', () => {
+      status.innerHTML = updateLabel({ state: 'checking' });
+      native.update.check().then((st) => { updateStatus = st || updateStatus; status.innerHTML = updateLabel(updateStatus); });
+    });
+    const installBtn = button('다시 시작해서 설치', () => native.update.install(), 'mod-cta');
+    installBtn.hidden = updateStatus.state !== 'ready';
+    const token = h('input', { type: 'password', class: 'text-input', placeholder: nativeConfig.githubToken ? '저장됨 (바꾸려면 새로 입력)' : 'github_pat_…', spellcheck: 'false', autocomplete: 'off', 'data-key': 'githubToken' });
+    const saveToken = () => {
+      native.config.set({ githubToken: token.value }).then(() => {
+        nativeConfig.githubToken = token.value ? '••••' : '';
+        token.value = '';
+        token.placeholder = nativeConfig.githubToken ? '저장됨 (바꾸려면 새로 입력)' : 'github_pat_…';
+        notice(nativeConfig.githubToken ? '토큰을 저장했습니다.' : '토큰을 지웠습니다.');
+      });
+    };
+    token.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveToken(); });
+    box.append(
+      heading('업데이트'),
+      item('새 버전 확인', '앱을 켤 때 GitHub Releases 에서 새 버전을 찾아 내려받고, 앱을 끌 때 설치합니다.', auto),
+      item('지금 버전', 'Fluorite ' + esc(APP_VERSION || ''), h('div', { class: 'control-col' }, status, h('div', { class: 'control-row' }, installBtn, checkBtn))),
+      item('GitHub 토큰', '저장소가 비공개일 때만 필요합니다. <code>Contents: Read</code> 권한만 준 토큰을 넣고 <code>Enter</code>. 토큰은 이 PC 의 설정 파일에만 저장되고 보관함이나 저장소에는 들어가지 않습니다. 비우고 <code>Enter</code> 를 누르면 지웁니다.',
+        h('div', { class: 'control-row' }, token, button('저장', saveToken)))
+    );
+    updateSection.refresh = () => {
+      if (!status.isConnected) return;
+      status.innerHTML = updateLabel(updateStatus);
+      installBtn.hidden = updateStatus.state !== 'ready';
+    };
+    return box;
+  }
+  function updateLabel(s) {
+    switch (s && s.state) {
+      case 'checking': return '확인하는 중…';
+      case 'downloading': return esc('새 버전 ' + (s.version || '') + ' 내려받는 중… ' + (s.percent || 0) + '%');
+      case 'ready': return esc('새 버전 ' + s.version + ' 준비됨 – 앱을 끄거나 다시 시작하면 설치됩니다.');
+      case 'latest': return '최신 버전입니다.';
+      case 'error': return esc('확인하지 못했습니다: ' + (s.message || '')) + (/404|401|403/.test(s.message || '') ? '<br>저장소가 비공개라면 아래에 토큰을 넣으세요.' : '');
+      case 'unavailable': return esc(s.message || '이 실행 방식에서는 업데이트를 쓸 수 없습니다.');
+      default: return '아직 확인하지 않았습니다.';
+    }
   }
 
   function editorSection(b) {
@@ -1765,6 +2254,8 @@
       item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
         dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
       item('들여쓰기', '<code>Tab</code> 키로 넣는 들여쓰기입니다.', dropdown('indent', [['tab', '탭 문자'], ['2', '공백 2칸'], ['4', '공백 4칸']], 'tab')),
+      item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
+        toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
       item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false))
     );
   }
@@ -1800,12 +2291,18 @@
 
   function filesSection(b) {
     const folderInput = textInput('newNoteFolder', '예: 받은 편지함');
+    const attachInput = textInput('attachmentFolder', '첨부');
+    attachInput.value = settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder;
+    attachInput.disabled = settings.attachmentLocation === 'note';
     folderInput.disabled = settings.newNoteLocation !== 'folder';
     b.append(
       item('새 노트 위치', '새 노트(<code>Ctrl+N</code>)를 만들 폴더입니다.', dropdown('newNoteLocation',
         [['current', '지금 노트와 같은 폴더'], ['root', '보관함 최상위'], ['folder', '아래에 지정한 폴더']], 'current',
         () => { folderInput.disabled = settings.newNoteLocation !== 'folder'; })),
       item('새 노트 폴더', '“지정한 폴더”를 골랐을 때 씁니다. 없으면 만듭니다.', folderInput),
+      item('첨부 파일 위치', '붙여 넣거나 끌어다 놓은 그림을 저장할 곳입니다.', dropdown('attachmentLocation',
+        [['folder', '아래에 지정한 폴더'], ['note', '지금 노트와 같은 폴더']], 'folder', () => { attachInput.disabled = settings.attachmentLocation === 'note'; })),
+      item('첨부 폴더', '비워 두면 보관함 최상위에 저장합니다.', attachInput),
       item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
       item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true))
     );
@@ -2105,11 +2602,11 @@
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
         try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
-        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { updateLinks: false, skipDisk: true });
+        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true });
         renderAll();
         return;
       }
-      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { updateLinks: false });
+      for (const p of moving) await renamePath(p, to + p.slice(folder.length));
       if (vault.removeFolder) await vault.removeFolder(folder);
       renderAll();
     });
@@ -2209,6 +2706,15 @@
 
   async function start() {
     if (native && native.version) { try { APP_VERSION = await native.version(); } catch (e) { /* 그대로 */ } }
+    if (native && native.update) {
+      try { nativeConfig = (await native.config.get()) || {}; updateStatus = (await native.update.state()) || updateStatus; } catch (e) { /* 그대로 */ }
+      native.update.onStatus((st) => {
+        const was = updateStatus.state;
+        updateStatus = st;
+        if (updateSection.refresh) updateSection.refresh();
+        if (st.state === 'ready' && was !== 'ready') notice('새 버전 ' + st.version + ' 을 내려받았습니다. 앱을 끄면 설치됩니다. (명령: 업데이트 설치)', 8000);
+      });
+    }
     if (!native) { await switchVault(vault); return; }
     // 데스크톱: 마지막 보관함 → 없으면 문서\Fluorite 를 만들고 안내 노트를 넣는다
     try {
@@ -2227,7 +2733,7 @@
 
   // 디버그·테스트용
   window.fluorite = {
-    commands, runCommand, open, navigate, editor, files: () => files, fuzzy,
+    commands, runCommand, open, navigate, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
     get current() { return current; }, get tabs() { return tabs.map((t) => t.path); }, get activeTab() { return activeTab; }
   };
 })();

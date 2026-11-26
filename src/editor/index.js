@@ -14,7 +14,7 @@ import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
-import { Strikethrough, TaskList } from '@lezer/markdown';
+import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
 
@@ -304,6 +304,27 @@ function buildLivePreview(state, opts, range) {
             html = opts.renderInline(src);
           }
           add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
+          return false;
+        }
+        case 'FootnoteRef': {
+          if (active(from, to)) { add(from, to, markCls('cm-fl-footnote-src')); return false; }
+          const label = text(from + 2, to - 1);
+          add(from, to, Decoration.replace({ widget: new HtmlWidget('<sup class="footnote-ref">' + escHtml(label) + '</sup>', 'cm-fl-inline-widget cm-fl-footnote') }), true);
+          return false;
+        }
+        case 'FootnoteLabel':
+          addLine(doc.lineAt(from).from, lineCls('cm-fl-footnote-def'));
+          add(from, to + 1, markCls('cm-fl-footnote-label'));
+          return false;
+        case 'Table': {
+          // 표 – 커서가 없으면 표로 그린다
+          const first = doc.lineAt(from), last = doc.lineAt(to);
+          if (n.parent && n.parent.name !== 'Document') return false;
+          if (active(first.from, last.to)) {
+            for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-table-src'));
+            return false;
+          }
+          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-table markdown-preview', 'div') }), true);
           return false;
         }
         case 'Tag':
@@ -741,6 +762,12 @@ export function create(opts) {
     return true;
   });
   const pairCompartment = new Compartment();
+  const langCompartment = new Compartment();
+  const markdownLang = () => markdown({
+    base: commonmarkLanguage,
+    extensions: [Strikethrough, TaskList, FluoriteMarkdown].concat(o.tables === false ? [] : [Table]),
+    codeLanguages: languages
+  });
   // 설정 창에서 바꾸는 편집기 옵션
   const optCompartment = new Compartment();
   const optionExtensions = () => [
@@ -764,7 +791,7 @@ export function create(opts) {
     EditorView.lineWrapping,
     optCompartment.of(optionExtensions()),
     phrases,
-    markdown({ base: commonmarkLanguage, extensions: [Strikethrough, TaskList, FluoriteMarkdown], codeLanguages: languages }),
+    langCompartment.of(markdownLang()),
     syntaxHighlighting(highlightStyle),
     search({ top: true }),
     highlightSelectionMatches(),
@@ -785,6 +812,23 @@ export function create(opts) {
       if (u.docChanged && !silent && currentPath != null) o.onChange(currentPath, u.state.doc.toString());
     }),
     EditorView.domEventHandlers({
+      // 그림 붙여넣기 · 파일 끌어다 놓기 → 앱이 보관함에 저장하고 ![[…]] 를 넣는다
+      paste(e, view) {
+        const list = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
+        if (!list.length || !o.onFiles) return false;
+        e.preventDefault();
+        o.onFiles(list, view.state.selection.main.head, true);
+        return true;
+      },
+      drop(e, view) {
+        const list = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter((f) => !/\.(md|markdown|txt)$/i.test(f.name));
+        if (!list.length || !o.onFiles) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+        o.onFiles(list, pos == null ? view.state.selection.main.head : pos, false);
+        return true;
+      },
       mousedown(e, view) {
         const el = e.target.closest && e.target.closest('[data-fl-href],[data-fl-url],[data-fl-tag]');
         if (!el || (e.button !== 0 && e.button !== 1)) return false;
@@ -816,6 +860,8 @@ export function create(opts) {
       } else {
         view.setState(EditorState.create({ doc: text, extensions: extensions() }));
       }
+      // 새 상태는 포커스를 모른다 – 편집기에 포커스가 있는 채로 노트를 바꾸면(링크 클릭 등) 알려 줘야 커서 줄이 원문으로 보인다
+      if (view.state.field(focusField, false) !== view.hasFocus) view.dispatch({ effects: setFocus.of(view.hasFocus) });
       silent = false;
     },
     // 바깥에서 내용이 바뀌었을 때 (다른 프로그램, 링크 이름 바꾸기 등)
@@ -847,12 +893,13 @@ export function create(opts) {
       for (const [p, st] of states) states.set(p, st.update({ effects: liveCompartment.reconfigure(on ? livePreview(o) : []) }).state);
     },
     refresh() { view.dispatch({ effects: refresh.of(null) }); },
-    // { lineNumbers, indent: 'tab'|'2'|'4', autocomplete, spellcheck }
+    // { lineNumbers, indent: 'tab'|'2'|'4', autocomplete, spellcheck, tables }
     setOptions(next) {
+      const langChanged = 'tables' in next && (next.tables !== false) !== (o.tables !== false);
       Object.assign(o, next);
-      const eff = optCompartment.reconfigure(optionExtensions());
-      view.dispatch({ effects: eff });
-      for (const [p, st] of states) states.set(p, st.update({ effects: optCompartment.reconfigure(optionExtensions()) }).state);
+      const effs = () => [optCompartment.reconfigure(optionExtensions())].concat(langChanged ? [langCompartment.reconfigure(markdownLang())] : []);
+      view.dispatch({ effects: effs() });
+      for (const [p, st] of states) states.set(p, st.update({ effects: effs() }).state);
     },
     setAutoPair(on) {
       o.autoPair = on;
