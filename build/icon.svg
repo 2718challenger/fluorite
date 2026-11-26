@@ -1,37 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Fluorite 아이콘: 형석의 정팔면체 결정을 비스듬히 깎은 모양 (초록 계열만 사용) -->
+  <!-- Fluorite 아이콘: 형석이 쪼개질 때 생기는 정팔면체 결정 -->
   <defs>
-    <linearGradient id="a1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a9efcb"/><stop offset="1" stop-color="#6fdcaa"/></linearGradient>
-    <linearGradient id="a2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6ad6a2"/><stop offset="1" stop-color="#43c086"/></linearGradient>
-    <linearGradient id="b1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3fbd83"/><stop offset="1" stop-color="#27a06a"/></linearGradient>
-    <linearGradient id="b2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a9c68"/><stop offset="1" stop-color="#1c7f53"/></linearGradient>
-    <linearGradient id="c1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#239264"/><stop offset="1" stop-color="#17704a"/></linearGradient>
-    <linearGradient id="c2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a7a51"/><stop offset="1" stop-color="#0f5236"/></linearGradient>
-    <linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#136240"/><stop offset="1" stop-color="#093a26"/></linearGradient>
+    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8f5d6"/><stop offset="1" stop-color="#7fe0b0"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5fd49c"/><stop offset="1" stop-color="#3dba80"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#33b077"/><stop offset="1" stop-color="#22915f"/>
+    </linearGradient>
+    <linearGradient id="g4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d8556"/><stop offset="1" stop-color="#11553a"/>
+    </linearGradient>
+    <linearGradient id="g5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16704a"/><stop offset="1" stop-color="#0b3d2a"/>
+    </linearGradient>
   </defs>
   <g stroke-linejoin="round">
-    <!-- 위 (꼭짓점을 비스듬히 깎은 작은 면) -->
-    <path d="M232 46 268 24 292 58Z" fill="#c9f7de"/>
-    <!-- 왼쪽 위: 두 면으로 쪼개짐 -->
-    <path d="M232 46 80 252 156 268Z" fill="url(#a1)"/>
-    <path d="M232 46 156 268 222 306Z" fill="url(#a2)"/>
-    <!-- 오른쪽 위 -->
-    <path d="M232 46 292 58 334 262 222 306Z" fill="url(#b1)"/>
-    <path d="M292 58 432 224 334 262Z" fill="url(#b2)"/>
-    <!-- 왼쪽 아래 -->
-    <path d="M80 252 176 372 222 306 156 268Z" fill="url(#c1)"/>
-    <path d="M176 372 268 482 222 306Z" fill="url(#c2)"/>
-    <!-- 오른쪽 아래 -->
-    <path d="M222 306 268 482 432 224 334 262Z" fill="url(#d)"/>
+    <path d="M256 36 92 238 300 186Z" fill="url(#g1)"/>
+    <path d="M256 36 300 186 420 238Z" fill="#a6efcb"/>
+    <path d="M256 36 92 238 232 304Z" fill="url(#g2)"/>
+    <path d="M256 36 232 304 420 238Z" fill="url(#g3)"/>
+    <path d="M92 238 256 476 232 304Z" fill="url(#g4)"/>
+    <path d="M232 304 256 476 420 238Z" fill="url(#g5)"/>
   </g>
-  <!-- 모서리 빛 (밝은 초록) -->
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M232 46 80 252" stroke="#e3fcef" stroke-width="5" stroke-opacity=".75"/>
-    <path d="M232 46 222 306 268 482" stroke="#c9f7de" stroke-width="3" stroke-opacity=".45"/>
-    <path d="M80 252 156 268 222 306 334 262 432 224" stroke="#c9f7de" stroke-width="3" stroke-opacity=".4"/>
-    <path d="M232 46 156 268M292 58 334 262M222 306 176 372" stroke="#c9f7de" stroke-width="2" stroke-opacity=".28"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 36 232 304 256 476" stroke-opacity=".28" stroke-width="3"/>
+    <path d="M92 238 232 304 420 238" stroke-opacity=".22" stroke-width="3"/>
+    <path d="M256 36 92 238" stroke-opacity=".5" stroke-width="3"/>
   </g>
-  <!-- 안쪽 반사 -->
-  <path d="M214 92 124 236 150 244Z" fill="#effdf5" opacity=".45"/>
-  <path d="M300 120 322 226 312 230Z" fill="#c9f7de" opacity=".35"/>
 </svg>
