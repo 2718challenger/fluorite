@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>형석 Fluorite</title>
+  <meta name="description" content="형석(Fluorite) — 형광펜이 태어난 광물의 이름을 딴 마크다운 노트 앱">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1.5 3.5 11 10.5 14Z' fill='%2363e6be'/%3E%3Cpath d='M12 1.5 10.5 14 20.5 11Z' fill='%232bab85'/%3E%3Cpath d='M3.5 11 12 22.5 10.5 14Z' fill='%23177a5e'/%3E%3Cpath d='M10.5 14 12 22.5 20.5 11Z' fill='%237b5cd6'/%3E%3C/svg%3E">
+  <!-- Pretendard 웹폰트(온라인일 때만). 오프라인이면 맑은 고딕 등 시스템 글꼴로 대체된다. -->
+  <link rel="stylesheet" data-optional href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/fluorite.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 왼쪽 리본 -->
+    <nav class="ribbon" aria-label="리본">
+      <div class="ribbon-logo" title="형석 Fluorite">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 1.5 3.5 11 10.5 14Z" class="f1"/>
+          <path d="M12 1.5 10.5 14 20.5 11Z" class="f2"/>
+          <path d="M3.5 11 12 22.5 10.5 14Z" class="f3"/>
+          <path d="M10.5 14 12 22.5 20.5 11Z" class="f4"/>
+        </svg>
+      </div>
+      <button class="ribbon-btn" data-cmd="app:toggle-left-sidebar" data-icon="panel-left" title="왼쪽 사이드바"></button>
+      <button class="ribbon-btn" data-cmd="switcher:open" data-icon="search" title="빠른 전환기 (Ctrl+O)"></button>
+      <button class="ribbon-btn" data-cmd="palette:open" data-icon="command" title="명령 팔레트 (Ctrl+P)"></button>
+      <button class="ribbon-btn" data-cmd="note:daily" data-icon="calendar" title="오늘의 노트"></button>
+      <button class="ribbon-btn" data-cmd="note:new" data-icon="file-plus" title="새 노트 (Alt+N)"></button>
+      <div class="ribbon-spacer"></div>
+      <button class="ribbon-btn" data-cmd="help:syntax" data-icon="help" title="형석 문법 안내"></button>
+      <button class="ribbon-btn" data-cmd="app:toggle-theme" data-icon="theme" title="테마 전환"></button>
+    </nav>
+
+    <!-- 왼쪽 사이드바: 파일 탐색기 -->
+    <aside class="sidebar sidebar-left" id="left">
+      <div class="sidebar-header">
+        <button class="vault-switch" id="vault-name" data-cmd="vault:menu" title="보관함 전환"></button>
+        <div class="sidebar-actions">
+          <button class="icon-btn" data-cmd="note:new" data-icon="file-plus" title="새 노트"></button>
+          <button class="icon-btn" data-cmd="folder:new" data-icon="folder-plus" title="새 폴더"></button>
+          <button class="icon-btn" data-cmd="explorer:collapse" data-icon="collapse" title="모두 접기"></button>
+        </div>
+      </div>
+      <div class="file-tree" id="tree" role="tree"></div>
+      <div class="drop-hint">.md 파일을 끌어다 놓으면 보관함으로 가져옵니다</div>
+    </aside>
+
+    <!-- 본문 -->
+    <main class="workspace">
+      <header class="view-header">
+        <div class="nav-btns">
+          <button class="icon-btn" data-cmd="nav:back" data-icon="arrow-left" title="뒤로 (Alt+←)"></button>
+          <button class="icon-btn" data-cmd="nav:forward" data-icon="arrow-right" title="앞으로 (Alt+→)"></button>
+        </div>
+        <div class="breadcrumb" id="crumb"></div>
+        <div class="mode-switch" role="tablist" aria-label="보기 방식">
+          <button data-mode="edit" data-icon="pencil" title="편집 보기"></button>
+          <button data-mode="split" data-icon="columns" title="분할 보기"></button>
+          <button data-mode="read" data-icon="book" title="읽기 보기"></button>
+        </div>
+        <button class="icon-btn" data-cmd="app:toggle-right-sidebar" data-icon="panel-right" title="오른쪽 사이드바"></button>
+      </header>
+
+      <div class="view-content" id="view" data-mode="split">
+        <section class="pane pane-editor" id="editor-pane">
+          <div class="sizer">
+            <textarea class="inline-title" id="title" rows="1" spellcheck="false" aria-label="노트 제목"></textarea>
+            <div class="editor-wrap">
+              <div class="editor-hl" id="hl" aria-hidden="true"></div>
+              <textarea class="editor-input" id="src" spellcheck="false" autocapitalize="off"
+                        aria-label="마크다운 원문" placeholder="여기에 쓰기 시작하세요…  ( Ctrl+P 명령 팔레트 )"></textarea>
+            </div>
+          </div>
+        </section>
+        <section class="pane pane-preview" id="preview-pane">
+          <div class="sizer">
+            <h1 class="inline-title is-static" id="title-read"></h1>
+            <article class="markdown-preview" id="preview"></article>
+          </div>
+        </section>
+        <div class="empty-state" id="empty">
+          <div class="empty-gem">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 1.5 3.5 11 10.5 14Z" class="f1"/><path d="M12 1.5 10.5 14 20.5 11Z" class="f2"/>
+              <path d="M3.5 11 12 22.5 10.5 14Z" class="f3"/><path d="M10.5 14 12 22.5 20.5 11Z" class="f4"/>
+            </svg>
+          </div>
+          <p class="empty-title">열린 노트가 없습니다</p>
+          <button class="link-btn" data-cmd="note:new">새 노트 만들기 <kbd>Alt</kbd><kbd>N</kbd></button>
+          <button class="link-btn" data-cmd="switcher:open">노트로 이동 <kbd>Ctrl</kbd><kbd>O</kbd></button>
+          <button class="link-btn" data-cmd="palette:open">명령 팔레트 <kbd>Ctrl</kbd><kbd>P</kbd></button>
+        </div>
+      </div>
+
+      <footer class="status-bar" id="status"></footer>
+    </main>
+
+    <!-- 오른쪽 사이드바: 개요 / 백링크 -->
+    <aside class="sidebar sidebar-right" id="right">
+      <div class="sidebar-tabs" role="tablist">
+        <button data-rtab="outline" data-icon="list" title="개요"></button>
+        <button data-rtab="backlinks" data-icon="link" title="백링크"></button>
+      </div>
+      <div class="sidebar-pane" id="rpane"></div>
+    </aside>
+  </div>
+
+  <!-- 모달 / 메뉴 / 알림 -->
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="prompt" role="dialog" aria-modal="true">
+      <div class="prompt-input-wrap">
+        <input class="prompt-input" id="modal-input" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="prompt-results" id="modal-list" role="listbox"></div>
+      <div class="prompt-instructions" id="modal-help"></div>
+    </div>
+  </div>
+  <div class="menu" id="menu" hidden></div>
+  <div class="notices" id="notices" aria-live="polite"></div>
+
+  <script src="js/vendor/markdown-it.min.js"></script>
+  <script src="js/syntax.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/doc-style.js"></script>
+  <script src="js/welcome.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

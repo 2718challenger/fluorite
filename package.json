@@ -1,0 +1,16 @@
+{
+  "name": "fluorite",
+  "version": "1.0.0",
+  "description": "형석(Fluorite) — Obsidian 감성의 한국어 마크다운 노트 앱",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node test/commonmark.test.js && node test/syntax.test.js",
+    "build": "node tools/build-single.js",
+    "test:e2e": "node test/e2e.test.js"
+  },
+  "devDependencies": {
+    "commonmark-spec": "0.31.2",
+    "markdown-it": "14.3.3"
+  }
+}
