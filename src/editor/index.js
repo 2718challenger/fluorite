@@ -1,0 +1,715 @@
+// Fluorite 편집기 – CodeMirror 6 + Obsidian 식 라이브 프리뷰
+// 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
+import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder } from '@codemirror/state';
+import {
+  EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection
+} from '@codemirror/view';
+import { history, historyKeymap, defaultKeymap, indentMore, indentLess } from '@codemirror/commands';
+import {
+  syntaxTree, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, indentUnit, LanguageDescription
+} from '@codemirror/language';
+import { markdown, commonmarkLanguage } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
+import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
+import { fluoriteCompletions } from './complete.js';
+import { Strikethrough, TaskList } from '@lezer/markdown';
+import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
+import { FluoriteMarkdown } from './markdown-ext.js';
+
+/* ------------------------------------------------------------------
+ * 구문 강조 – Obsidian 코드 색 체계 (CSS 의 --code-* 변수로 칠한다)
+ * ------------------------------------------------------------------ */
+export const highlightStyle = HighlightStyle.define([
+  // 마크다운
+  { tag: t.heading, class: 'tok-heading' },
+  { tag: t.emphasis, class: 'tok-em' },
+  { tag: t.strong, class: 'tok-strong' },
+  { tag: t.strikethrough, class: 'tok-strike' },
+  { tag: t.link, class: 'tok-link' },
+  { tag: t.url, class: 'tok-url' },
+  { tag: t.monospace, class: 'tok-mono' },
+  { tag: t.quote, class: 'tok-quote' },
+  { tag: t.contentSeparator, class: 'tok-hr' },
+  { tag: t.labelName, class: 'tok-tag' },
+  { tag: t.list, class: 'tok-list' },
+  { tag: t.special(t.content), class: 'tok-mark' },
+  // 코드
+  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword, t.modifier, t.self], class: 'tok-keyword' },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character, t.docString, t.attributeValue], class: 'tok-string' },
+  { tag: [t.number, t.integer, t.float, t.bool, t.null, t.atom, t.unit, t.color], class: 'tok-number' },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], class: 'tok-comment' },
+  { tag: [t.typeName, t.className, t.standard(t.typeName)], class: 'tok-type' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: 'tok-function' },
+  { tag: [t.definition(t.variableName), t.propertyName, t.namespace, t.labelName], class: 'tok-property' },
+  { tag: [t.operator, t.derefOperator, t.arithmeticOperator, t.logicOperator, t.bitwiseOperator, t.compareOperator, t.updateOperator, t.definitionOperator, t.controlOperator], class: 'tok-operator' },
+  { tag: [t.tagName], class: 'tok-tagname' },
+  { tag: [t.attributeName], class: 'tok-attr' },
+  { tag: [t.processingInstruction, t.meta, t.annotation, t.documentMeta], class: 'tok-meta' },
+  { tag: [t.punctuation, t.separator, t.bracket, t.angleBracket, t.squareBracket, t.paren, t.brace], class: 'tok-punct' },
+  { tag: [t.escape, t.special(t.variableName)], class: 'tok-escape' },
+  { tag: t.invalid, class: 'tok-invalid' }
+]);
+
+const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// 코드 블록 언어 이름 → 보일 이름 (python → Python, cpp → C++)
+export function languageLabel(name) {
+  if (!name) return '';
+  const d = LanguageDescription.matchLanguageName(languages, name, true);
+  return d ? d.name : name;
+}
+
+// 읽기 보기용: 코드 문자열을 강조된 HTML 로
+export async function highlightCode(code, lang) {
+  const desc = LanguageDescription.matchLanguageName(languages, lang, true);
+  if (!desc) return null;
+  const support = desc.support || await desc.load();
+  const tree = support.language.parser.parse(code);
+  let html = '';
+  lezerHighlight(code, tree, highlightStyle,
+    (text, classes) => { html += classes ? '<span class="' + classes + '">' + escHtml(text) + '</span>' : escHtml(text); },
+    () => { html += '\n'; });
+  return html;
+}
+
+/* ------------------------------------------------------------------
+ * 위젯
+ * ------------------------------------------------------------------ */
+class HtmlWidget extends WidgetType {
+  constructor(html, cls, tag = 'span', clickable = true) { super(); this.html = html; this.cls = cls; this.tag = tag; this.clickable = clickable; }
+  eq(o) { return o.html === this.html && o.cls === this.cls && o.tag === this.tag; }
+  toDOM() {
+    const el = document.createElement(this.tag);
+    el.className = this.cls;
+    el.innerHTML = this.html;
+    return el;
+  }
+  ignoreEvent() { return false; }        // 누르면 커서가 들어가 원문이 보인다
+}
+class CheckboxWidget extends WidgetType {
+  constructor(checked, pos) { super(); this.checked = checked; this.pos = pos; }
+  eq(o) { return o.checked === this.checked && o.pos === this.pos; }
+  toDOM(view) {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'task-list-item-checkbox cm-fl-checkbox';
+    box.checked = this.checked;
+    box.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      view.dispatch({ changes: { from: this.pos + 1, to: this.pos + 2, insert: this.checked ? ' ' : 'x' } });
+    });
+    return box;
+  }
+  ignoreEvent() { return true; }
+}
+class BulletWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() { const s = document.createElement('span'); s.className = 'cm-fl-bullet'; s.textContent = '•'; return s; }
+}
+class HrWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() { const s = document.createElement('span'); s.className = 'cm-fl-hr'; return s; }
+  ignoreEvent() { return false; }
+}
+class LabelWidget extends WidgetType {
+  constructor(text) { super(); this.text = text; }
+  eq(o) { return o.text === this.text; }
+  toDOM() { const s = document.createElement('span'); s.className = 'cm-fl-code-lang'; s.textContent = this.text; return s; }
+}
+
+/* ------------------------------------------------------------------
+ * 라이브 프리뷰
+ * ------------------------------------------------------------------ */
+const setFocus = StateEffect.define();
+const refresh = StateEffect.define();
+const focusField = StateField.define({
+  create: () => false,
+  update(v, tr) { for (const e of tr.effects) if (e.is(setFocus)) v = e.value; return v; }
+});
+
+const hide = Decoration.replace({});
+const hiddenLine = Decoration.replace({ block: true });
+const markCls = (cls, attributes) => Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
+const lineCls = (cls, attributes) => Decoration.line(attributes ? { class: cls, attributes } : { class: cls });
+const CALLOUT_LINE = /^\s{0,3}>\s?\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*(.*)$/;
+
+function buildLivePreview(state, opts) {
+  const doc = state.doc;
+  const focused = state.field(focusField, false);
+  const ranges = state.selection.ranges;
+  const active = (from, to) => focused && ranges.some((r) => r.from <= to && r.to >= from);
+  const lineActive = (pos) => { const l = doc.lineAt(pos); return active(l.from, l.to); };
+  const tree = ensureSyntaxTree(state, doc.length, 150) || syntaxTree(state);
+
+  const deco = [];          // { from, to, value, replace }
+  const add = (from, to, value, replace = false) => { if (from <= to) deco.push({ from, to, value, replace }); };
+  const addLine = (pos, value) => deco.push({ from: pos, to: pos, value, line: true });
+  const text = (from, to) => doc.sliceString(from, to);
+  const hideMark = (from, to) => add(from, to, hide, true);
+  const hideWithSpace = (m) => { const end = text(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to; hideMark(m.from, end); };
+
+  tree.iterate({
+    enter(node) {
+      const { name, from, to } = node;
+      const n = node.node;
+
+      // 제목
+      let h = /^ATXHeading(\d)$/.exec(name);
+      if (h) {
+        addLine(doc.lineAt(from).from, lineCls('cm-fl-h cm-fl-h' + h[1]));
+        if (!lineActive(from)) {
+          for (let c = n.firstChild; c; c = c.nextSibling) {
+            if (c.name !== 'HeaderMark') continue;
+            if (c.from === from) hideWithSpace(c);
+            else hideMark(text(c.from - 1, c.from) === ' ' ? c.from - 1 : c.from, c.to);
+          }
+        }
+        return;
+      }
+      h = /^SetextHeading(\d)$/.exec(name);
+      if (h) {
+        const first = doc.lineAt(from), last = doc.lineAt(to);
+        for (let l = first.number; l < last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-h cm-fl-h' + h[1]));
+        if (!active(from, to) && last.number > first.number) add(last.from, last.to, hiddenLine, true);
+        return false;
+      }
+
+      switch (name) {
+        case 'Emphasis': case 'StrongEmphasis': case 'Strikethrough': case 'Highlight': case 'Underline':
+        case 'InlineCode': case 'Superscript': case 'Subscript': {
+          const cls = { Emphasis: 'cm-fl-em', StrongEmphasis: 'cm-fl-strong', Strikethrough: 'cm-fl-strike', Highlight: 'cm-fl-mark',
+            Underline: 'cm-fl-u', InlineCode: 'cm-fl-code', Superscript: 'cm-fl-sup', Subscript: 'cm-fl-sub' }[name];
+          add(from, to, markCls(cls));
+          const isActive = active(from, to);
+          for (let c = n.firstChild; c; c = c.nextSibling) {
+            if (/Mark$/.test(c.name) && (c.name !== 'CodeMark' || name === 'InlineCode')) {
+              if (isActive) add(c.from, c.to, markCls('cm-fl-formatting'));
+              else hideMark(c.from, c.to);
+            }
+          }
+          return;
+        }
+        case 'Link': case 'Autolink': {
+          const url = n.getChild('URL');
+          const marks = n.getChildren('LinkMark');
+          if (!url) return;                                // 참조 링크·콜아웃 표시는 그대로 둔다
+          const href = text(url.from, url.to);
+          if (name === 'Autolink' || marks.length < 2) {
+            if (!active(from, to)) { marks.forEach((m) => hideMark(m.from, m.to)); add(url.from, url.to, markCls('cm-fl-link', { 'data-fl-url': href })); }
+            return false;
+          }
+          const labelFrom = marks[0].to, labelTo = marks[1].from;
+          if (active(from, to)) {
+            add(labelFrom, labelTo, markCls('cm-fl-link'));
+            add(labelTo, to, markCls('cm-fl-url'));
+            return;
+          }
+          hideMark(from, labelFrom);
+          hideMark(labelTo, to);
+          add(labelFrom, labelTo, markCls('cm-fl-link', { 'data-fl-url': href }));
+          return;
+        }
+        case 'Image': {
+          const url = n.getChild('URL');
+          if (!url || active(from, to)) return;
+          const marks = n.getChildren('LinkMark');
+          const alt = marks.length >= 2 ? text(marks[0].to, marks[1].from) : '';
+          const src = opts.resolveImage(text(url.from, url.to));
+          add(from, to, Decoration.replace({ widget: new HtmlWidget('<img src="' + escHtml(src) + '" alt="' + escHtml(alt) + '">', 'cm-fl-image') }), true);
+          return false;
+        }
+        case 'WikiLink': {
+          const inner = text(from + 2, to - 2);
+          const bar = inner.indexOf('|');
+          const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
+          const note = target.split('#')[0];
+          const unresolved = note && !opts.resolveLink(note);
+          if (active(from, to)) {
+            add(from, from + 2, markCls('cm-fl-formatting'));
+            add(to - 2, to, markCls('cm-fl-formatting'));
+            add(from + 2, to - 2, markCls('cm-fl-wikilink-src'));
+            return false;
+          }
+          const attrs = { 'data-fl-href': target };
+          if (bar >= 0) { hideMark(from, from + 2 + bar + 1); }
+          else hideMark(from, from + 2);
+          hideMark(to - 2, to);
+          add(bar >= 0 ? from + 2 + bar + 1 : from + 2, to - 2, markCls('cm-fl-wikilink' + (unresolved ? ' is-unresolved' : ''), attrs));
+          return false;
+        }
+        case 'Embed': {
+          if (active(from, to)) { add(from, to, markCls('cm-fl-wikilink-src')); return false; }
+          const inner = text(from + 3, to - 2);
+          const bar = inner.indexOf('|');
+          const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
+          const html = opts.renderEmbed(target, bar < 0 ? '' : inner.slice(bar + 1).trim());
+          add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-embed markdown-preview') }), true);
+          return false;
+        }
+        case 'Ruby': case 'Kbd': case 'Unicode': case 'InlineMath': case 'DisplayMath': {
+          if (active(from, to)) {
+            add(from, to, markCls('cm-fl-syntax-src'));
+            for (let c = n.firstChild; c; c = c.nextSibling) if (c.name === 'FlMark') add(c.from, c.to, markCls('cm-fl-formatting'));
+            return false;
+          }
+          const src = text(from, to);
+          let html;
+          if (name === 'InlineMath' || name === 'DisplayMath') {
+            const display = name === 'DisplayMath';
+            html = opts.renderMath(src.slice(display ? 2 : 1, display ? -2 : -1), display);
+          } else {
+            html = opts.renderInline(src);
+          }
+          add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
+          return false;
+        }
+        case 'Tag':
+          add(from, to, markCls('cm-fl-tag', active(from, to) ? undefined : { 'data-fl-tag': text(from + 1, to) }));
+          return false;
+        case 'BlockId':
+          add(from, to, markCls('cm-fl-block-id'));
+          return false;
+        case 'FlComment':
+          add(from, to, markCls('cm-fl-comment'));
+          return false;
+        case 'FlCommentBlock': {
+          for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) addLine(doc.line(l).from, lineCls('cm-fl-comment-line'));
+          return false;
+        }
+        case 'MathBlock': {
+          const first = doc.lineAt(from), last = doc.lineAt(to);
+          if (active(first.from, last.to)) {
+            for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-math-src'));
+            return false;
+          }
+          let tex = text(from, to).replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '');
+          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block', 'div') }), true);
+          return false;
+        }
+        case 'Escape':
+          if (!active(from, to)) hideMark(from, from + 1);
+          return false;
+        case 'Entity':
+          if (!active(from, to)) add(from, to, Decoration.replace({ widget: new HtmlWidget(text(from, to), 'cm-fl-entity') }), true);
+          return false;
+        case 'HorizontalRule': {
+          const line = doc.lineAt(from);
+          addLine(line.from, lineCls('cm-fl-hr-line'));
+          if (!lineActive(from)) add(from, to, Decoration.replace({ widget: new HrWidget() }), true);
+          return false;
+        }
+        case 'Blockquote':
+          quote(n);
+          return;
+        case 'ListMark': {
+          const parent = n.parent;
+          const task = parent && parent.getChild('Task');
+          const ordered = parent && parent.parent && parent.parent.name === 'OrderedList';
+          if (ordered) { add(from, to, markCls('cm-fl-list-number')); return false; }
+          if (lineActive(from)) { add(from, to, markCls('cm-fl-list-mark')); return false; }
+          if (task) hideWithSpace(n);
+          else add(from, to, Decoration.replace({ widget: new BulletWidget() }), true);
+          return false;
+        }
+        case 'TaskMarker': {
+          const checked = /x/i.test(text(from, to));
+          const task = n.parent;
+          if (checked && task) add(to, task.to, markCls('cm-fl-task-done'));
+          const r = ranges.some((s) => focused && s.from > from && s.from < to);
+          if (!r) add(from, to, Decoration.replace({ widget: new CheckboxWidget(checked, from) }), true);
+          return false;
+        }
+        case 'FencedCode':
+          fenced(n);
+          return false;
+        case 'CodeBlock': {
+          const first = doc.lineAt(from), last = doc.lineAt(to);
+          for (let l = first.number; l <= last.number; l++) {
+            addLine(doc.line(l).from, lineCls('cm-fl-codeblock' + (l === first.number ? ' cm-fl-codeblock-begin' : '') + (l === last.number ? ' cm-fl-codeblock-end' : '')));
+          }
+          return false;
+        }
+        case 'HTMLBlock': case 'CommentBlock':
+          return false;
+      }
+    }
+  });
+
+  function quote(n) {
+    const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
+    const m = CALLOUT_LINE.exec(first.text);
+    const isActive = active(first.from, last.to);
+    if (m) {
+      const info = opts.calloutInfo(m[1]);
+      const style = '--callout-color: ' + info.color;
+      for (let l = first.number; l <= last.number; l++) {
+        const line = doc.line(l);
+        addLine(line.from, lineCls('cm-fl-callout' + (l === first.number ? ' cm-fl-callout-title' : '') + (l === last.number ? ' cm-fl-callout-end' : ''), { style }));
+      }
+      if (!lineActive(first.from)) {
+        const title = m[3] || (m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase());
+        add(first.from, first.to, Decoration.replace({
+          widget: new HtmlWidget('<span class="callout-icon">' + opts.calloutIcon(m[1]) + '</span><span class="callout-title-inner">' +
+            opts.renderInline(title) + '</span>', 'cm-fl-callout-title-widget')
+        }), true);
+      }
+    } else {
+      for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-quote'));
+    }
+    void isActive;
+    // > 표시 숨기기 (커서가 없는 줄만)
+    for (let l = first.number; l <= last.number; l++) {
+      const line = doc.line(l);
+      if (lineActive(line.from)) continue;
+      const mm = /^(\s{0,3}>[ \t]?)+/.exec(line.text);
+      if (mm) hideMark(line.from, line.from + mm[0].length);
+    }
+  }
+
+  function fenced(n) {
+    const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
+    const info = n.getChild('CodeInfo');
+    const lang = info ? text(info.from, info.to).split(/\s+/)[0] : '';
+    const marks = n.getChildren('CodeMark');
+    const closed = marks.length >= 2 && last.number > first.number;
+    const isActive = active(first.from, last.to) || !closed;
+    const label = lang ? languageLabel(lang) : '';
+    const innerFirst = first.number + 1, innerLast = closed ? last.number - 1 : last.number;
+    const showFences = isActive || innerLast < innerFirst;
+    for (let l = first.number; l <= last.number; l++) {
+      const line = doc.line(l);
+      const isFence = l === first.number || (closed && l === last.number);
+      if (isFence && !showFences) { add(line.from, line.to, hiddenLine, true); continue; }
+      const top = showFences ? l === first.number : l === innerFirst;
+      const bottom = showFences ? l === last.number : l === innerLast;
+      addLine(line.from, lineCls('cm-fl-codeblock' + (isFence ? ' cm-fl-codeblock-fence' : '') + (top ? ' cm-fl-codeblock-begin' : '') + (bottom ? ' cm-fl-codeblock-end' : '')));
+      if (top && label) deco.push({ from: line.from, to: line.from, value: Decoration.widget({ widget: new LabelWidget(label), side: -1 }), widget: true });
+    }
+  }
+
+  // 바뀌는(replace) 범위끼리 겹치면 바깥 것만 남기고, 그 안의 다른 장식은 버린다
+  const replaced = deco.filter((d) => d.replace).sort((a, b) => a.from - b.from || (b.to - b.from) - (a.to - a.from));
+  const kept = [];
+  let end = -1;
+  for (const r of replaced) if (r.from >= end) { kept.push(r); end = r.to; }
+  const keptSet = new Set(kept);
+  const inside = (d) => kept.some((r) => r.to > r.from && d.from >= r.from && d.to <= r.to);
+  const out = [];
+  for (const d of deco) {
+    if (d.replace) { if (keptSet.has(d)) out.push(d.value.range(d.from, d.to)); }
+    else if (d.line) { if (!kept.some((r) => r.value.spec.block && d.from >= r.from && d.from <= r.to)) out.push(d.value.range(d.from)); }
+    else if (d.widget) out.push(d.value.range(d.from));
+    else if (d.to > d.from && !inside(d)) out.push(d.value.range(d.from, d.to));
+  }
+  return Decoration.set(out, true);
+}
+
+function livePreview(opts) {
+  const field = StateField.define({
+    create: (state) => buildLivePreview(state, opts),
+    update(value, tr) {
+      if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setFocus) || e.is(refresh)) || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
+        return buildLivePreview(tr.state, opts);
+      }
+      return value;
+    },
+    provide: (f) => EditorView.decorations.from(f)
+  });
+  return [field, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
+}
+
+/* ------------------------------------------------------------------
+ * 편집 명령
+ * ------------------------------------------------------------------ */
+function toggleWrap(view, before, after = before) {
+  const { state } = view;
+  view.dispatch(state.changeByRange((range) => {
+    const { from, to } = range;
+    const sel = state.sliceDoc(from, to);
+    if (state.sliceDoc(from - before.length, from) === before && state.sliceDoc(to, to + after.length) === after) {
+      return {
+        changes: [{ from: from - before.length, to: from }, { from: to, to: to + after.length }],
+        range: EditorSelection.range(from - before.length, to - before.length)
+      };
+    }
+    if (sel.length >= before.length + after.length && sel.startsWith(before) && sel.endsWith(after)) {
+      const inner = sel.slice(before.length, sel.length - after.length);
+      return { changes: { from, to, insert: inner }, range: EditorSelection.range(from, from + inner.length) };
+    }
+    return {
+      changes: { from, to, insert: before + sel + after },
+      range: EditorSelection.range(from + before.length, to + before.length)
+    };
+  }));
+}
+
+function mapSelectedLines(view, fn) {
+  const { state } = view;
+  const changes = [];
+  const seen = new Set();
+  for (const r of state.selection.ranges) {
+    const a = state.doc.lineAt(r.from).number;
+    const b = state.doc.lineAt(r.to > r.from && state.doc.lineAt(r.to).from === r.to ? r.to - 1 : r.to).number;
+    for (let l = a; l <= b; l++) {
+      if (seen.has(l)) continue;
+      seen.add(l);
+      const line = state.doc.line(l);
+      const next = fn(line.text, l);
+      if (next !== line.text) changes.push({ from: line.from, to: line.to, insert: next });
+    }
+  }
+  if (changes.length) view.dispatch({ changes });
+}
+
+const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+const commands = {
+  wrap: toggleWrap,
+  find: (view) => openSearchPanel(view),
+  complete: (view) => startCompletion(view),
+  toggleTask(view) {
+    mapSelectedLines(view, (line) => {
+      const m = LIST_RE.exec(line);
+      if (m && m[4]) return m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ] ' : '[x] ') + line.slice(m[0].length);
+      if (m) return m[1] + m[2] + m[3] + '[ ] ' + line.slice(m[0].length);
+      const ind = /^\s*/.exec(line)[0];
+      return ind + '- [ ] ' + line.slice(ind.length);
+    });
+  },
+  setHeading(view, n) {
+    mapSelectedLines(view, (line) => {
+      const m = /^ {0,3}(#{1,6})[ \t]+/.exec(line);
+      const body = m ? line.slice(m[0].length) : line;
+      if (m && m[1].length === n) return body;
+      return n ? '#'.repeat(n) + ' ' + body : body;
+    });
+  },
+  toggleQuote(view) {
+    const { state } = view;
+    const lines = [];
+    for (const r of state.selection.ranges) for (let l = state.doc.lineAt(r.from).number; l <= state.doc.lineAt(r.to).number; l++) lines.push(state.doc.line(l).text);
+    const all = lines.every((l) => /^ {0,3}>/.test(l) || !l.trim());
+    mapSelectedLines(view, (l) => (all ? l.replace(/^( {0,3})> ?/, '$1') : '> ' + l));
+  },
+  insert(view, text, cursorOffset) {
+    const { from, to } = view.state.selection.main;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + (cursorOffset == null ? text.length : cursorOffset) } });
+  },
+  insertLink(view) {
+    const { from, to } = view.state.selection.main;
+    const sel = view.state.sliceDoc(from, to);
+    if (/^(https?:\/\/|www\.)\S+$/.test(sel)) commands.insert(view, '[](' + sel + ')', 1);
+    else commands.insert(view, '[' + sel + ']()', sel.length + 3);
+  },
+  insertRuby(view) {
+    const { from, to } = view.state.selection.main;
+    const sel = view.state.sliceDoc(from, to);
+    commands.insert(view, '{' + sel + '|}', sel ? sel.length + 2 : 1);
+  },
+  insertCodeBlock(view) {
+    const { from, to } = view.state.selection.main;
+    const sel = view.state.sliceDoc(from, to);
+    const atStart = from === view.state.doc.lineAt(from).from;
+    const pre = (atStart ? '' : '\n') + '```\n';
+    commands.insert(view, pre + sel + (sel && !sel.endsWith('\n') ? '\n' : '') + '```\n', pre.length - 1);
+  },
+  insertCallout(view, type) {
+    const { from, to } = view.state.selection.main;
+    const sel = view.state.sliceDoc(from, to);
+    const body = sel ? sel.split('\n').map((l) => '> ' + l).join('\n') : '> ';
+    const atStart = from === view.state.doc.lineAt(from).from;
+    const text = (atStart ? '' : '\n') + '> [!' + (type || 'note') + ']\n' + body;
+    commands.insert(view, text);
+  },
+  insertMathBlock(view) {
+    const { from, to } = view.state.selection.main;
+    const sel = view.state.sliceDoc(from, to);
+    const atStart = from === view.state.doc.lineAt(from).from;
+    const pre = (atStart ? '' : '\n') + '$$\n';
+    commands.insert(view, pre + sel + '\n$$\n', pre.length + sel.length);
+  }
+};
+
+/* ------------------------------------------------------------------
+ * 한국어 문구 (찾기 상자 등)
+ * ------------------------------------------------------------------ */
+const phrases = EditorState.phrases.of({
+  'Find': '찾기', 'Replace': '바꿀 내용', 'next': '다음', 'previous': '이전', 'all': '모두 선택',
+  'match case': '대소문자 구분', 'regexp': '정규식', 'by word': '단어 단위', 'replace': '바꾸기',
+  'replace all': '모두 바꾸기', 'close': '닫기', 'current match': '현재 항목', 'on line': '줄',
+  'Go to line': '줄로 이동', 'go': '이동'
+});
+
+/* ------------------------------------------------------------------
+ * 편집기 만들기
+ * ------------------------------------------------------------------ */
+export function create(opts) {
+  const o = Object.assign({
+    livePreview: true,
+    resolveLink: () => true,
+    resolveImage: (url) => url,
+    renderEmbed: (target) => escHtml(target),
+    renderMath: (tex) => escHtml(tex),
+    renderInline: (src) => escHtml(src),
+    calloutInfo: () => ({ color: '2, 122, 255' }),
+    calloutIcon: () => '',
+    noteNames: () => [],
+    linkTargets: () => [],
+    noteHeadings: () => [],
+    noteBlocks: () => [],
+    tags: () => [],
+    fuzzy: null,
+    autoPair: true,
+    onChange: () => {},
+    onLink: () => {},
+    onTag: () => {}
+  }, opts);
+
+  const liveCompartment = new Compartment();
+  const states = new Map();   // 경로 → EditorState (노트마다 되돌리기 기록을 따로 가진다)
+  let currentPath = null;
+  let silent = false;
+
+  const completionSources = fluoriteCompletions(o);
+
+  // 글자를 고른 채로 * = ~ ` 등을 치면 감싼다 (Obsidian 의 "마크다운 기호 짝 맞추기")
+  const WRAP = { '*': '*', '_': '_', '=': '=', '~': '~', '`': '`', '+': '+', '$': '$', '%': '%', '^': '^', '"': '"', '(': ')', '[': ']', '{': '}' };
+  const wrapSelection = EditorView.inputHandler.of((view, from, to, text) => {
+    if (!o.autoPair || !WRAP[text] || view.state.selection.ranges.every((r) => r.empty)) return false;
+    view.dispatch(view.state.changeByRange((r) => {
+      if (r.empty) return { changes: { from: r.from, insert: text }, range: EditorSelection.cursor(r.from + 1) };
+      return {
+        changes: [{ from: r.from, insert: text }, { from: r.to, insert: WRAP[text] }],
+        range: EditorSelection.range(r.from + 1, r.to + 1)
+      };
+    }));
+    return true;
+  });
+  const pairCompartment = new Compartment();
+  const pairing = () => (o.autoPair ? [
+    closeBrackets(),
+    EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }]),
+    keymap.of(closeBracketsKeymap)
+  ] : []);
+
+  const extensions = () => [
+    history(),
+    drawSelection(),
+    dropCursor(),
+    rectangularSelection(),
+    EditorView.lineWrapping,
+    EditorState.tabSize.of(4),
+    indentUnit.of('\t'),
+    phrases,
+    markdown({ base: commonmarkLanguage, extensions: [Strikethrough, TaskList, FluoriteMarkdown], codeLanguages: languages }),
+    syntaxHighlighting(highlightStyle),
+    search({ top: true }),
+    highlightSelectionMatches(),
+    autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
+    wrapSelection,
+    pairCompartment.of(pairing()),
+    placeholder(o.placeholder || ''),
+    focusField,
+    EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
+    liveCompartment.of(o.livePreview ? livePreview(o) : []),
+    keymap.of([
+      { key: 'Tab', run: indentMore, shift: indentLess },
+      ...completionKeymap,
+      ...searchKeymap,
+      ...historyKeymap,
+      ...defaultKeymap.filter((k) => !['Mod-i', 'Mod-Enter', 'Mod-[', 'Mod-]'].includes(k.key))
+    ]),
+    EditorView.updateListener.of((u) => {
+      if (u.docChanged && !silent && currentPath != null) o.onChange(currentPath, u.state.doc.toString());
+    }),
+    EditorView.domEventHandlers({
+      mousedown(e, view) {
+        const el = e.target.closest && e.target.closest('[data-fl-href],[data-fl-url],[data-fl-tag]');
+        if (!el || (e.button !== 0 && e.button !== 1)) return false;
+        e.preventDefault();
+        const newTab = e.ctrlKey || e.metaKey || e.button === 1;
+        if (el.dataset.flHref != null) o.onLink({ type: 'internal', target: el.dataset.flHref, newTab });
+        else if (el.dataset.flUrl != null) o.onLink({ type: 'external', target: el.dataset.flUrl, newTab });
+        else o.onTag(el.dataset.flTag);
+        return true;
+      }
+    })
+  ];
+
+  const view = new EditorView({ parent: o.parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
+
+  const api = {
+    view,
+    commands,
+    get path() { return currentPath; },
+    // 노트 열기: 이전에 열었던 노트면 되돌리기 기록과 커서를 그대로 살린다
+    open(path, text) {
+      if (currentPath != null) states.set(currentPath, view.state);
+      currentPath = path;
+      let st = states.get(path);
+      silent = true;
+      if (st) {
+        view.setState(st);
+        if (st.doc.toString() !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      } else {
+        view.setState(EditorState.create({ doc: text, extensions: extensions() }));
+      }
+      silent = false;
+    },
+    // 바깥에서 내용이 바뀌었을 때 (다른 프로그램, 링크 이름 바꾸기 등)
+    replaceText(path, text) {
+      if (path === currentPath) {
+        if (view.state.doc.toString() === text) return;
+        silent = true;
+        const sel = view.state.selection.main;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: Math.min(sel.anchor, text.length) } });
+        silent = false;
+      } else if (states.has(path)) {
+        const st = states.get(path);
+        states.set(path, st.update({ changes: { from: 0, to: st.doc.length, insert: text } }).state);
+      }
+    },
+    rename(from, to) {
+      if (states.has(from)) { states.set(to, states.get(from)); states.delete(from); }
+      if (currentPath === from) currentPath = to;
+    },
+    forget(path) { states.delete(path); if (currentPath === path) currentPath = null; },
+    close() { if (currentPath != null) states.set(currentPath, view.state); currentPath = null; },
+    getText() { return view.state.doc.toString(); },
+    focus() { view.focus(); },
+    hasFocus() { return view.hasFocus; },
+    setLivePreview(on) {
+      o.livePreview = on;
+      view.dispatch({ effects: liveCompartment.reconfigure(on ? livePreview(o) : []) });
+      // 저장된 다른 노트 상태는 다음에 열 때 새 설정으로 바뀐다
+      for (const [p, st] of states) states.set(p, st.update({ effects: liveCompartment.reconfigure(on ? livePreview(o) : []) }).state);
+    },
+    refresh() { view.dispatch({ effects: refresh.of(null) }); },
+    setAutoPair(on) {
+      o.autoPair = on;
+      view.dispatch({ effects: pairCompartment.reconfigure(pairing()) });
+      for (const [p, st] of states) states.set(p, st.update({ effects: pairCompartment.reconfigure(pairing()) }).state);
+    },
+    // 줄 번호 (0부터) 기준 스크롤
+    lineAtTop(scroller) {
+      const top = scroller.getBoundingClientRect().top;
+      const block = view.lineBlockAtHeight(Math.max(0, top - view.documentTop));
+      return view.state.doc.lineAt(block.from).number - 1;
+    },
+    lineTop(line, scroller) {
+      const l = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line + 1)));
+      const block = view.lineBlockAt(l.from);
+      return block.top + view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    },
+    scrollToLine(line, select) {
+      const l = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line + 1)));
+      view.dispatch({
+        effects: EditorView.scrollIntoView(l.from, { y: 'start', yMargin: 24 }),
+        selection: select ? { anchor: l.from } : undefined
+      });
+    },
+    cursorLine() { return view.state.doc.lineAt(view.state.selection.main.head).number - 1; },
+    run(name, ...args) { return commands[name](view, ...args); }
+  };
+  return api;
+}

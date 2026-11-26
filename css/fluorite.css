@@ -58,6 +58,8 @@
   --green: #44cf6e;
   --cyan: #53dfdd;
   --purple: #a882ff;
+  --yellow: #e0de71;
+  --pink: #fa99cd;
   --accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
   --accent-hover: hsl(var(--accent-h), var(--accent-s), calc(var(--accent-l) + 6%));
   --text-accent: hsl(var(--accent-h), 60%, 56%);
@@ -87,6 +89,8 @@
   --green: #08b94e;
   --cyan: #00bfbc;
   --purple: #7852ee;
+  --yellow: #e0ac00;
+  --pink: #d53984;
   --accent-l: 38%;
   --text-accent: hsl(var(--accent-h), 62%, 34%);
   --shadow-s: 0 1px 2px rgba(0, 0, 0, .03), 0 3.4px 6.7px rgba(0, 0, 0, .05), 0 15px 30px rgba(0, 0, 0, .08);
@@ -114,6 +118,17 @@
   --link: var(--text-accent);
   --sel: hsla(var(--accent-h), 70%, 50%, 0.25);
   --scroll: rgba(var(--mono-rgb), 0.1);
+  /* 코드 색 – 언어와 상관없이 같은 역할에 같은 색 (Obsidian 기본 체계) */
+  --code-comment: var(--text-faint);
+  --code-function: var(--yellow);
+  --code-keyword: var(--pink);
+  --code-operator: var(--red);
+  --code-property: var(--cyan);
+  --code-punctuation: var(--text-muted);
+  --code-string: var(--green);
+  --code-tag: var(--red);
+  --code-value: var(--purple);
+  --code-attr: var(--orange);
   --scroll-hover: rgba(var(--mono-rgb), 0.2);
 }
 
@@ -419,71 +434,193 @@ body.is-native button, body.is-native input, body.is-native textarea { -webkit-a
 }
 textarea.inline-title { resize: none; overflow: hidden; }
 
-/* ---------- 편집기 (투명 textarea + 강조 레이어) ---------- */
-.editor-wrap { position: relative; }
-.editor-hl, .editor-input {
-  font-family: var(--font-text);
-  font-size: var(--font-size);
-  line-height: var(--line-height);
-  letter-spacing: normal;
-  tab-size: 4;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: normal;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  font-variant-ligatures: none;
-  font-kerning: none;
-  text-rendering: optimizeSpeed;
-}
-.editor-hl { color: var(--text-normal); pointer-events: none; min-height: 50vh; }
-.editor-hl .ln { min-height: calc(var(--font-size) * var(--line-height)); }
-.editor-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  resize: none;
-  outline: 0;
+/* ---------- 탭 (Obsidian 탭 머리) ---------- */
+.tab-bar {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 40px;
+  padding: 6px 8px 0;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
   overflow: hidden;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--text-normal);
-  -webkit-text-fill-color: transparent;
 }
-.editor-input::placeholder { color: var(--text-faint); -webkit-text-fill-color: var(--text-faint); }
-.editor-input::selection { background: var(--sel); -webkit-text-fill-color: transparent; }
+.tab {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 60px;
+  height: 33px;
+  margin-bottom: -1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-m) var(--radius-m) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  cursor: default;
+  user-select: none;
+}
+.tab:hover:not(.is-active) { background: var(--bg-hover); color: var(--text-normal); }
+.tab.is-active { background: var(--bg-primary); border-color: var(--border); color: var(--text-normal); }
+.tab.is-active::before {
+  content: "";
+  position: absolute;
+  left: 10px; right: 10px; top: -1px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--accent);
+}
+.tab-icon { color: var(--text-faint); display: grid; }
+.tab.is-active .tab-icon { color: var(--text-accent); }
+.tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-close {
+  display: grid; place-items: center;
+  width: 20px; height: 20px;
+  border: 0; border-radius: var(--radius-s);
+  background: transparent; color: var(--text-faint);
+  opacity: 0; cursor: pointer;
+}
+.tab:hover .tab-close, .tab.is-active .tab-close { opacity: 1; }
+.tab-close:hover { background: var(--bg-active); color: var(--text-normal); }
+.tab-new { margin: 0 0 4px 2px; flex: none; }
+.tab-new .svg-icon { width: 16px; height: 16px; }
 
-/* 원문 강조 – 글자 폭이 바뀌지 않도록 색·그림자만 쓴다 (Obsidian 소스 모드 색) */
-.cm-fm { color: var(--text-faint); }
-.cm-h { color: var(--heading); text-shadow: .5px 0 0 currentColor; }
-.cm-h .cm-fm { color: var(--text-faint); text-shadow: none; }
-.cm-strong { color: var(--text-normal); text-shadow: .5px 0 0 currentColor; }
-.cm-em { color: var(--text-normal); text-decoration: underline dotted var(--text-faint); text-underline-offset: 4px; }
-.cm-code { color: var(--text-normal); background: var(--code-bg); border-radius: var(--radius-s); }
-.cm-mark { background: var(--hl); }
-.cm-u { text-decoration: underline var(--ul) 1.5px; text-underline-offset: 3px; }
-.cm-s { text-decoration: line-through; color: var(--text-muted); }
-.cm-link, .cm-wiki { color: var(--text-accent); }
-.cm-url { color: var(--text-faint); }
-.cm-ruby { color: var(--purple); }
-.cm-uni { color: var(--purple); }
-.cm-quote { color: var(--text-normal); }
-.cm-quote > .cm-fm:first-child { color: var(--text-accent); }
-.cm-list { color: var(--text-faint); }
-.cm-task-done { color: var(--text-muted); text-decoration: line-through; }
-.cm-fence { color: var(--text-faint); }
-.cm-codeblock { color: var(--text-normal); background: var(--code-bg); }
-.cm-hr { color: var(--text-faint); }
-.cm-ref { color: var(--text-faint); }
-/* HTML 강조 */
-.cm-html-b { color: var(--text-faint); }
-.cm-tag { color: var(--red); }
-.cm-attr { color: var(--orange); }
-.cm-str { color: var(--green); }
-.cm-entity { color: var(--purple); }
-.cm-comment { color: var(--text-faint); }
+/* ---------- 편집기 (CodeMirror 6) ---------- */
+.editor-host { min-height: 50vh; }
+.editor-host .cm-editor { background: transparent; font-size: var(--font-size); color: var(--text-normal); }
+.editor-host .cm-editor.cm-focused { outline: none; }
+.editor-host .cm-scroller { font-family: var(--font-text); line-height: var(--line-height); overflow: visible; }
+.editor-host .cm-content { padding: 0; caret-color: var(--text-normal); }
+.editor-host .cm-line { padding: 0; }
+.editor-host .cm-cursor { border-left: 2px solid var(--text-normal); }
+.editor-host .cm-selectionBackground { background: var(--sel) !important; }
+.editor-host .cm-placeholder { color: var(--text-faint); }
+.editor-host .cm-searchMatch { background: rgba(var(--yellow-rgb), .3); outline: 1px solid rgba(var(--yellow-rgb), .6); }
+.editor-host .cm-searchMatch-selected { background: rgba(var(--yellow-rgb), .6); }
+.editor-host .cm-selectionMatch { background: var(--bg-active); }
+.editor-host .cm-panels { background: var(--bg-secondary); color: var(--text-normal); border-color: var(--border); position: sticky; top: 0; z-index: 3; border-radius: var(--radius-m); }
+.editor-host .cm-panels-top { border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.editor-host .cm-search { font-family: var(--font-interface); font-size: var(--font-ui-small); padding: 8px 10px; }
+.editor-host .cm-search input.cm-textfield {
+  background: var(--bg-primary); color: var(--text-normal); border: 1px solid var(--border); border-radius: var(--radius-s);
+  padding: 4px 8px; font: inherit; outline: none;
+}
+.editor-host .cm-search input.cm-textfield:focus { border-color: var(--accent); }
+.editor-host .cm-search .cm-button {
+  background: var(--bg-primary); background-image: none; color: var(--text-normal); border: 1px solid var(--border);
+  border-radius: var(--radius-s); padding: 3px 10px; font: inherit;
+}
+.editor-host .cm-search .cm-button:hover { background: var(--bg-hover); }
+.editor-host .cm-search label { color: var(--text-muted); }
+.editor-host .cm-search button[name=close] { color: var(--text-muted); font-size: 18px; }
+.cm-tooltip { background: var(--bg-secondary) !important; border: 1px solid var(--border-focus) !important; border-radius: var(--radius-m); box-shadow: var(--shadow-s); overflow: hidden; }
+.cm-tooltip-autocomplete ul { font-family: var(--font-interface) !important; font-size: var(--font-ui-small); max-height: 260px !important; }
+.cm-tooltip-autocomplete ul li { padding: 4px 10px !important; color: var(--text-normal); }
+.cm-tooltip-autocomplete ul li[aria-selected] { background: var(--bg-active) !important; color: var(--text-normal) !important; }
+.cm-completionMatchedText { color: var(--text-accent); text-decoration: none !important; font-weight: var(--bold-weight); }
+
+/* 소스 모드(라이브 프리뷰 끔)에서 보이는 마크다운 색 */
+.tok-heading { color: var(--heading); font-weight: 700; }
+.tok-em { font-style: italic; }
+.tok-strong { font-weight: var(--bold-weight); }
+.tok-strike { text-decoration: line-through; }
+.tok-link { color: var(--text-accent); }
+.tok-url { color: var(--text-faint); }
+.tok-mono { font-family: var(--font-mono); }
+.tok-hr { color: var(--text-faint); }
+.tok-tag { color: var(--text-accent); }
+
+/* ---------- 라이브 프리뷰 (줄마다 바로 그려지는 편집) ---------- */
+.cm-line.cm-fl-h { color: var(--heading); font-weight: 700; line-height: 1.2; padding-top: .45em; padding-bottom: .1em; }
+.cm-line.cm-fl-h2, .cm-line.cm-fl-h3, .cm-line.cm-fl-h4, .cm-line.cm-fl-h5, .cm-line.cm-fl-h6 { font-weight: 600; }
+.cm-line.cm-fl-h1 { font-size: var(--h1-size); }
+.cm-line.cm-fl-h2 { font-size: var(--h2-size); }
+.cm-line.cm-fl-h3 { font-size: var(--h3-size); }
+.cm-line.cm-fl-h4 { font-size: var(--h4-size); }
+.cm-line.cm-fl-h5 { font-size: var(--h5-size); }
+.cm-line.cm-fl-h6 { font-size: var(--h6-size); color: var(--text-muted); }
+.cm-fl-h .tok-heading { font-weight: inherit; }
+.cm-fl-formatting, .cm-fl-formatting * { color: var(--text-faint) !important; font-weight: normal; font-style: normal; }
+.cm-fl-em { font-style: italic; }
+.cm-fl-strong { font-weight: var(--bold-weight); }
+.cm-fl-strike { text-decoration: line-through; color: var(--text-muted); }
+.cm-fl-mark { background: var(--hl); }
+.cm-fl-u { text-decoration: underline; text-decoration-color: var(--ul); text-decoration-thickness: .1em; text-underline-offset: .2em; }
+.cm-fl-code { font-family: var(--font-mono); font-size: .875em; background: var(--code-bg); border-radius: var(--radius-s); padding: .1em .25em; }
+.cm-fl-sup { vertical-align: super; font-size: .75em; }
+.cm-fl-sub { vertical-align: sub; font-size: .75em; }
+.cm-fl-link, .cm-fl-wikilink { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.cm-fl-link *, .cm-fl-wikilink * { color: inherit !important; }
+.cm-fl-wikilink.is-unresolved { opacity: .7; }
+.cm-fl-url { color: var(--text-faint); }
+.cm-fl-wikilink-src { color: var(--text-accent); }
+.cm-fl-syntax-src { color: var(--text-normal); }
+.cm-fl-tag, .markdown-preview a.tag {
+  background: hsla(var(--accent-h), 60%, 46%, .15);
+  color: var(--text-accent);
+  border-radius: 2em;
+  padding: .1em .55em;
+  font-size: .875em;
+  text-decoration: none;
+  cursor: pointer;
+}
+.cm-fl-block-id { color: var(--text-faint); font-size: .875em; }
+.cm-fl-comment, .cm-line.cm-fl-comment-line { color: var(--text-faint); }
+.cm-fl-list-mark, .cm-fl-list-number { color: var(--text-faint); }
+.cm-fl-bullet { display: inline-block; color: var(--text-faint); font-weight: 700; width: .7em; text-align: center; }
+.cm-fl-checkbox {
+  appearance: none; -webkit-appearance: none;
+  width: 15px; height: 15px; margin: 0 .45em 0 0; vertical-align: -2px;
+  border: 1px solid var(--text-faint); border-radius: var(--radius-s);
+  position: relative; cursor: pointer; background: transparent;
+}
+.cm-fl-checkbox:hover { border-color: var(--text-muted); }
+.cm-fl-checkbox:checked { background: var(--accent); border-color: var(--accent); }
+.cm-fl-checkbox:checked::after {
+  content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px;
+  border: solid var(--text-on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.cm-fl-task-done { color: var(--text-muted); text-decoration: line-through; }
+.cm-line.cm-fl-hr-line { line-height: 2; }
+.cm-fl-hr { display: inline-block; width: 100%; height: 0; border-top: 2px solid var(--border); vertical-align: middle; }
+.cm-line.cm-fl-quote { border-left: 2px solid var(--accent); padding-left: 24px; }
+.cm-fl-image img { max-width: 100%; display: inline-block; vertical-align: bottom; border-radius: var(--radius-s); }
+.cm-fl-embed { display: inline-block; width: 100%; }
+.cm-fl-embed, .cm-fl-inline-widget, .cm-fl-math-block, .cm-fl-callout-title-widget, .cm-fl-image { white-space: normal; }
+.cm-fl-embed .markdown-embed { margin: 4px 0; }
+.cm-fl-inline-widget { cursor: text; }
+.cm-fl-entity { cursor: text; }
+.cm-fl-math-block { text-align: center; padding: .4em 0; cursor: text; overflow-x: auto; }
+.cm-line.cm-fl-math-src { font-family: var(--font-mono); font-size: .875em; background: var(--code-bg); }
+/* 콜아웃 */
+.cm-line.cm-fl-callout { background: rgba(var(--callout-color), .1); padding: 0 16px 0 24px; }
+.cm-line.cm-fl-callout-title { border-radius: var(--radius-s) var(--radius-s) 0 0; padding-top: 12px; color: rgb(var(--callout-color)); font-weight: 600; }
+.cm-line.cm-fl-callout-end { border-radius: 0 0 var(--radius-s) var(--radius-s); padding-bottom: 12px; }
+.cm-line.cm-fl-callout-title.cm-fl-callout-end { border-radius: var(--radius-s); }
+.cm-fl-callout-title-widget { display: inline-flex; align-items: center; gap: 6px; color: rgb(var(--callout-color)); font-weight: 600; }
+.cm-fl-callout-title-widget .callout-icon { display: grid; }
+/* 코드 블록 */
+.cm-line.cm-fl-codeblock {
+  position: relative;
+  background: var(--code-bg);
+  font-family: var(--font-mono);
+  font-size: .875em;
+  padding: 0 16px;
+  line-height: 1.6;
+}
+.cm-line.cm-fl-codeblock-begin { border-radius: var(--radius-s) var(--radius-s) 0 0; padding-top: 12px; }
+.cm-line.cm-fl-codeblock-end { border-radius: 0 0 var(--radius-s) var(--radius-s); padding-bottom: 12px; }
+.cm-line.cm-fl-codeblock-begin.cm-fl-codeblock-end { border-radius: var(--radius-s); }
+.cm-line.cm-fl-codeblock-fence { color: var(--text-faint); }
+.cm-fl-code-lang {
+  position: absolute; right: 14px; top: 10px;
+  font-family: var(--font-interface); font-size: var(--font-ui-smaller);
+  color: var(--text-muted); pointer-events: none; user-select: none;
+}
 
 /* ---------- 상태 표시줄 (Obsidian 처럼 오른쪽 아래에 붙는다) ---------- */
 .status-bar {
@@ -655,4 +792,5 @@ textarea.inline-title { resize: none; overflow: hidden; }
   .view-content, .pane { display: block !important; overflow: visible; }
   .pane .sizer { max-width: none; padding: 0; }
   .markdown-preview pre { white-space: pre-wrap; }
+  .tab-bar, .fl-code-copy { display: none !important; }
 }

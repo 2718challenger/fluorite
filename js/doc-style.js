@@ -46,14 +46,60 @@
     '.markdown-preview kbd{font-family:var(--font-mono);font-size:.85em;padding:.1em .4em;border:1px solid var(--border);border-bottom-width:2px;border-radius:var(--radius-s);background:var(--bg-primary-alt)}',
     '.markdown-preview details{border:1px solid var(--border);border-radius:var(--radius-s);padding:.5em 1em}',
     '.markdown-preview summary{cursor:pointer;font-weight:var(--bold-weight)}',
-    '.markdown-preview .fl-block>pre{margin:0}'
+    '.markdown-preview .fl-block>pre{margin:0}',
+    /* 코드 블록: 오른쪽 위 언어 이름, 복사 단추 */
+    '.markdown-preview .fl-code{position:relative;margin:0 0 1em}',
+    '.markdown-preview .fl-code>pre{margin:0}',
+    '.markdown-preview .fl-code-lang{position:absolute;top:10px;right:14px;font-family:var(--font-text);font-size:12px;color:var(--text-muted);pointer-events:none}',
+    '.markdown-preview .fl-code-copy{position:absolute;top:6px;right:8px;opacity:0;border:1px solid var(--border);background:var(--bg-primary,#fff);color:var(--text-muted);border-radius:4px;font-size:12px;padding:2px 8px;cursor:pointer}',
+    '.markdown-preview .fl-code:hover .fl-code-copy{opacity:1}',
+    '.markdown-preview .fl-code:hover .fl-code-lang{opacity:0}',
+    /* 구문 강조 색 (편집기와 같다) */
+    '.tok-comment{color:var(--code-comment);font-style:italic}',
+    '.tok-keyword{color:var(--code-keyword)}',
+    '.tok-string{color:var(--code-string)}',
+    '.tok-number{color:var(--code-value)}',
+    '.tok-type,.tok-function{color:var(--code-function)}',
+    '.tok-property{color:var(--code-property)}',
+    '.tok-operator{color:var(--code-operator)}',
+    '.tok-tagname{color:var(--code-tag)}',
+    '.tok-attr{color:var(--code-attr)}',
+    '.tok-meta{color:var(--code-comment)}',
+    '.tok-punct{color:var(--code-punctuation)}',
+    '.tok-escape{color:var(--code-value)}',
+    '.tok-invalid{color:var(--code-operator)}',
+    /* 콜아웃 */
+    '.markdown-preview .callout{--callout-color:2,122,255;background:rgba(var(--callout-color),.1);border-radius:4px;padding:12px 12px 12px 24px;margin:0 0 1em;overflow:hidden}',
+    '.markdown-preview .callout-title{display:flex;align-items:center;gap:6px;color:rgb(var(--callout-color));font-weight:600;line-height:1.3}',
+    '.markdown-preview .callout-icon{display:grid;flex:none}',
+    '.markdown-preview .callout-content{margin-top:.5em}',
+    '.markdown-preview .callout-content>:last-child{margin-bottom:0}',
+    '.markdown-preview .callout-content:empty{display:none}',
+    '.markdown-preview details.callout>summary{list-style:none;cursor:pointer}',
+    '.markdown-preview details.callout>summary::-webkit-details-marker{display:none}',
+    '.markdown-preview details.callout>summary::after{content:"";margin-left:auto;width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .1s}',
+    '.markdown-preview details.callout[open]>summary::after{transform:rotate(45deg)}',
+    '.markdown-preview details.callout:not([open]) .callout-content{display:none}',
+    '.callout-chip{display:inline-grid;color:rgb(var(--callout-color));margin-right:6px;vertical-align:-3px}',
+    /* 태그 · 블록 ID · 임베드 · 수식 */
+    '.markdown-preview a.tag{background:hsla(152,60%,46%,.15);color:var(--text-accent,var(--link));border-radius:2em;padding:.1em .55em;font-size:.875em;text-decoration:none}',
+    '.markdown-preview .block-id{display:none}',
+    '.markdown-embed{border-left:2px solid var(--accent);padding:2px 0 2px 16px;margin:0 0 1em}',
+    '.markdown-embed-title{font-weight:600;color:var(--text-muted);font-size:.9em;margin-bottom:.4em;cursor:pointer}',
+    '.markdown-embed-content>:last-child{margin-bottom:0}',
+    '.embed.is-unresolved{color:var(--text-faint);border:1px dashed var(--border);border-radius:4px;padding:0 .4em;cursor:pointer}',
+    '.markdown-preview .math-block{text-align:center;margin:0 0 1em;overflow-x:auto}',
+    '.markdown-preview .math-display{display:block;text-align:center}',
+    '.markdown-preview sup,.markdown-preview sub{font-size:.75em}'
   ].join('\n');
 
   // 내보낸 HTML 문서가 앱 없이도 보이도록 라이트 테마 변수를 함께 넣는다.
   var EXPORT_VARS = ':root{--accent:hsl(152,58%,38%);--accent-hover:hsl(152,58%,44%);--font-text:"Segoe UI",-apple-system,"Apple SD Gothic Neo","Malgun Gothic","맑은 고딕",sans-serif;' +
     '--font-mono:ui-monospace,Consolas,monospace;--font-size:16px;--line-height:1.5;--h1-size:1.802em;--h2-size:1.602em;--h3-size:1.424em;--h4-size:1.266em;--h5-size:1.125em;--h6-size:1em;' +
     '--bold-weight:600;--radius-s:4px;--text-normal:#222;--text-muted:#5c5c5c;--text-faint:#ababab;--heading:#222;--border:#e0e0e0;--code-bg:#fafafa;--bg-primary-alt:#fafafa;' +
-    '--hl:rgba(224,172,0,.4);--ul:hsl(152,62%,34%);--link:hsl(152,62%,34%);--text-on-accent:#fff}' +
+    '--hl:rgba(224,172,0,.4);--ul:hsl(152,62%,34%);--link:hsl(152,62%,34%);--text-accent:hsl(152,62%,34%);--text-on-accent:#fff;--bg-primary:#fff;' +
+    '--code-comment:#ababab;--code-function:#e0ac00;--code-keyword:#d53984;--code-operator:#e93147;--code-property:#00bfbc;--code-punctuation:#5c5c5c;' +
+    '--code-string:#08b94e;--code-tag:#e93147;--code-value:#7852ee;--code-attr:#ec7500}' +
     'body{margin:0;background:#fff}main{max-width:700px;margin:0 auto;padding:48px 24px 96px}' +
     'h1.fl-title{font:700 calc(16px*1.802)/1.2 var(--font-text);color:var(--heading);margin:0 0 .5em}';
 

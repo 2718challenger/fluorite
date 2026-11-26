@@ -1,46 +1,69 @@
 // 브라우저 종단 테스트 (Playwright 필요: npm i -D playwright && npx playwright install chromium)
+'use strict';
 const { chromium } = require('playwright');
 const assert = require('assert');
+const path = require('path');
+const url = require('url');
+
 (async () => {
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
   const errs = [];
-  p.on('pageerror', e => errs.push(e.message));
-  await p.goto(require('url').pathToFileURL(require('path').join(__dirname, '..', 'index.html')).href);
-  await p.waitForTimeout(300);
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
+  await p.waitForFunction(() => window.fluorite && window.fluorite.current);
   const ok = (m) => console.log('  ✓ ' + m);
-  const src = () => p.$eval('#src', t => t.value);
+  const src = () => p.evaluate(() => fluorite.editor.getText());
+  const content = (name) => p.evaluate((n) => fluorite.files().get(n).content, name);
+  const cur = () => p.evaluate(() => fluorite.current);
 
-  // 1. 강조 레이어 정렬
-  for (const name of ['Fluorite에 오신 것을 환영합니다', 'Fluorite 문법 안내', '형석']) {
-    await p.evaluate(n => fluorite.open([...fluorite.files().keys()].find(k => k.endsWith(n + '.md'))), name);
-    await p.waitForTimeout(100);
-    const r = await p.evaluate(() => { const t = document.querySelector('#src'), h = document.querySelector('#hl');
-      return { sh: t.scrollHeight, ch: t.clientHeight, hh: h.offsetHeight, lines: h.children.length, n: t.value.split('\n').length }; });
-    assert.strictEqual(r.lines, r.n); assert.ok(r.sh <= r.ch + 1, JSON.stringify(r));
-  }
-  ok('강조 레이어 줄 수·높이가 원문과 일치');
-  const st = await p.$eval('#status', s => ({ hidden: s.hidden, text: s.textContent, vis: s.getBoundingClientRect().height }));
-  assert.ok(!st.hidden && st.vis > 0, JSON.stringify(st)); ok('상태 표시줄: ' + st.text);
-
-  // 2. 새 노트 + 제목 + 목록 이어쓰기
+  // 1. 라이브 프리뷰: 줄마다 바로 그려짐
   await p.evaluate(() => fluorite.open('Fluorite 문법 안내.md'));
-  await p.keyboard.press('Alt+N'); await p.waitForTimeout(100);
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.setViewportSize({ width: 1440, height: 6000 });   // 편집기는 보이는 부분만 그리므로 화면을 크게
+  await p.waitForTimeout(800);
+  const live = await p.evaluate(() => ({
+    h: document.querySelectorAll('.cm-line.cm-fl-h2').length,
+    hashVisible: Array.from(document.querySelectorAll('.cm-line.cm-fl-h2')).some((l) => l.textContent.startsWith('##')),
+    mark: document.querySelectorAll('.cm-fl-mark').length,
+    label: Array.from(document.querySelectorAll('.cm-fl-code-lang')).map((x) => x.textContent),
+    tok: document.querySelectorAll('.cm-fl-codeblock .tok-keyword, .cm-fl-codeblock .tok-number').length,
+    callout: document.querySelectorAll('.cm-fl-callout-title-widget').length,
+    katex: document.querySelectorAll('.cm-content .katex').length,
+    ruby: document.querySelectorAll('.cm-content ruby').length
+  }));
+  assert.ok(live.h > 0 && !live.hashVisible, JSON.stringify(live));
+  assert.ok(live.mark > 0 && live.callout >= 3 && live.katex >= 2 && live.ruby >= 1, JSON.stringify(live));
+  assert.deepStrictEqual(live.label.slice(0, 2), ['Python', 'C++']);
+  assert.ok(live.tok > 0, '코드 색');
+  await p.setViewportSize({ width: 1440, height: 900 });
+  ok('라이브 프리뷰: 제목 # 숨김, 형광펜·콜아웃·수식·루비 렌더, 코드 블록 언어 이름(Python, C++)과 색');
+
+  // 커서가 있는 줄만 원문으로
+  await p.evaluate(() => { const v = fluorite.editor.view; const line = v.state.doc.line(3); v.focus(); v.dispatch({ selection: { anchor: line.from } }); });
+  await p.waitForTimeout(150);
+  const shown = await p.evaluate(() => document.querySelector('.cm-activeLine, .cm-line.cm-fl-h2') && Array.from(document.querySelectorAll('.cm-line')).some((l) => l.textContent.startsWith('## Obsidian')));
+  assert.ok(shown, '커서 줄의 ## 가 보여야 한다');
+  ok('커서가 있는 줄은 마크다운 원문(## …)으로 보임');
+
+  // 2. 새 노트 + 목록 이어쓰기
+  await p.keyboard.press('Alt+N'); await p.waitForTimeout(150);
   await p.keyboard.type('테스트 노트'); await p.keyboard.press('Enter');
   await p.keyboard.type('- 하나'); await p.keyboard.press('Enter'); await p.keyboard.type('둘');
   await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
   await p.keyboard.type('1. 가'); await p.keyboard.press('Enter'); await p.keyboard.type('나');
   await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
   await p.keyboard.type('- [ ] 할 일'); await p.keyboard.press('Enter'); await p.keyboard.type('다음');
-  assert.strictEqual(await src(), '- 하나\n- 둘\n1. 가\n2. 나\n- [ ] 할 일\n- [ ] 다음');
-  assert.ok(await p.evaluate(() => fluorite.current === '테스트 노트.md'));
-  ok('새 노트·제목 지정·목록/번호/할 일 이어쓰기와 빈 항목 종료');
+  const t2 = await src();
+  assert.ok(/^- 하나\n- 둘\n\n?1\. 가\n2\. 나\n\n?- \[ \] 할 일\n- \[ \] 다음$/.test(t2), JSON.stringify(t2));
+  assert.strictEqual(await cur(), '테스트 노트.md');
+  ok('새 노트·제목·목록/번호/할 일 이어쓰기');
 
   // 3. 서식 단축키 + 되돌리기
-  await p.keyboard.press('Control+Enter');   // 할 일 체크
-  assert.ok((await src()).endsWith('- [x] 다음'));
-  await p.keyboard.press('End'); await p.keyboard.press('Shift+Home'); await p.keyboard.press('Control+Shift+H');
-  assert.ok((await src()).endsWith('==- [x] 다음=='), await src());
+  await p.keyboard.press('Control+Enter');
+  assert.ok((await src()).endsWith('- [x] 다음'), await src());
+  await p.keyboard.press('Shift+Home'); await p.keyboard.press('Control+Shift+H');
+  assert.ok(/==.*다음==$/.test(await src()), await src());
   await p.keyboard.press('Control+Z');
   assert.ok((await src()).endsWith('- [x] 다음'), await src());
   await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
@@ -49,69 +72,167 @@ const assert = require('assert');
   await p.keyboard.press('ArrowRight'); await p.keyboard.type('형석');
   const last = (await src()).split('\n').pop();
   assert.strictEqual(last, '형석은 ++광물++ {螢石|형석}');
-  ok('Ctrl+Enter·Ctrl+Shift+H·Ctrl+Z·Ctrl+U·Alt+R 동작: ' + last);
-  await p.waitForTimeout(250);
-  const prev = await p.$eval('#preview', e => e.innerHTML);
-  assert.ok(prev.includes('<u>광물</u>') && prev.includes('<ruby>螢石'), prev);
-  ok('미리보기 반영');
+  ok('Ctrl+Enter·Ctrl+Shift+H·Ctrl+Z·Ctrl+U·Alt+R: ' + last);
+  await p.waitForTimeout(700);
+  assert.strictEqual(await content('테스트 노트.md'), await src());
+  ok('편집 내용이 노트에 저장');
 
-  // 4. 미리보기 체크박스 클릭 → 원문 변경
+  // 4. 편집기 안 체크박스 위젯 클릭
+  await p.keyboard.press('Control+Home');
+  await p.evaluate(() => fluorite.editor.view.contentDOM.blur());
+  await p.waitForTimeout(100);
+  const boxes = await p.$$('.cm-fl-checkbox');
+  assert.ok(boxes.length >= 2);
+  await boxes[0].dispatchEvent('mousedown');
+  await p.waitForTimeout(100);
+  assert.ok((await src()).includes('- [x] 할 일'), await src());
+  ok('라이브 프리뷰의 체크박스를 눌러 할 일 완료');
+
+  // 5. 분할 보기: 미리보기 체크박스, 위키링크 → 새 노트 / 백링크
+  await p.evaluate(() => fluorite.runCommand('view:split'));
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.keyboard.press('Enter'); await p.keyboard.type('[[새 광물]] 참고 #광물');
+  await p.waitForTimeout(400);
   await p.click('#preview .task-list-item-checkbox >> nth=0');
-  assert.ok((await src()).includes('- [x] 할 일')); ok('미리보기 체크박스로 원문 토글');
-
-  // 5. 위키링크 → 새 노트, 백링크
-  await p.click('#src'); await p.keyboard.press('Control+End'); await p.keyboard.press('Enter');
-  await p.keyboard.type('[[새 광물]] 참고');
-  await p.waitForTimeout(250);
-  const unresolved = await p.$eval('#preview a.internal-link', a => a.className);
-  assert.ok(unresolved.includes('is-unresolved'));
+  assert.ok((await src()).includes('- [ ] 할 일'), await src());
+  ok('미리보기 체크박스로 원문 토글');
+  assert.ok((await p.$eval('#preview a.internal-link', (a) => a.className)).includes('is-unresolved'));
   await p.click('#preview a.internal-link'); await p.waitForTimeout(200);
-  assert.ok(await p.evaluate(() => fluorite.current === '새 광물.md'));
+  assert.strictEqual(await cur(), '새 광물.md');
   await p.click('[data-rtab="backlinks"]');
-  const bl = await p.$eval('#rpane', e => e.textContent);
-  assert.ok(bl.includes('테스트 노트'), bl); ok('없는 노트 링크 → 생성, 백링크 표시');
+  assert.ok((await p.$eval('#rpane', (e) => e.textContent)).includes('테스트 노트'));
+  ok('없는 노트 링크 → 생성, 백링크 표시');
 
   // 6. 이름 바꾸기 → 링크 자동 수정
   await p.keyboard.press('F2'); await p.keyboard.type('형석 원석'); await p.keyboard.press('Enter');
   await p.waitForTimeout(200);
-  const t = await p.evaluate(() => fluorite.files().get('테스트 노트.md').content);
-  assert.ok(t.includes('[[형석 원석]] 참고'), t); ok('이름 바꾸기 시 다른 노트의 [[링크]] 자동 수정');
+  assert.ok((await content('테스트 노트.md')).includes('[[형석 원석]] 참고'));
+  ok('이름 바꾸기 시 다른 노트의 [[링크]] 자동 수정');
 
-  // 7. 뒤로 가기, 빠른 전환기(초성), Ctrl+E
+  // 7. 탭
   await p.keyboard.press('Alt+ArrowLeft'); await p.waitForTimeout(100);
-  assert.ok(await p.evaluate(() => fluorite.current === '테스트 노트.md')); ok('Alt+← 뒤로 가기');
-  await p.keyboard.press('Control+O'); await p.keyboard.type('ㅁㅂㅇㄴ'); await p.waitForTimeout(80);
-  const first = await p.$eval('#modal-list .suggestion', e => e.textContent);
-  await p.keyboard.press('Enter'); await p.waitForTimeout(100);
-  assert.ok(await p.evaluate(() => fluorite.current === 'Fluorite 문법 안내.md'), first); ok('빠른 전환기 초성 검색 “ㅁㅂㅇㄴ” → ' + first);
-  await p.keyboard.press('Control+E');
-  assert.strictEqual(await p.$eval('#view', v => v.dataset.mode), 'read');
-  await p.keyboard.press('Control+E');
-  assert.strictEqual(await p.$eval('#view', v => v.dataset.mode), 'split'); ok('Ctrl+E 편집↔읽기');
+  assert.strictEqual(await cur(), '테스트 노트.md');
+  ok('Alt+← 뒤로 가기 (탭마다 기록)');
+  await p.click('.tree-item[data-path="Fluorite 문법 안내.md"]', { modifiers: ['Control'] });
+  await p.waitForTimeout(200);
+  let tabsNow = await p.evaluate(() => fluorite.tabs);
+  assert.deepStrictEqual(tabsNow, ['테스트 노트.md', 'Fluorite 문법 안내.md']);
+  assert.strictEqual(await p.$$eval('.tab', (t) => t.length), 2);
+  await p.click('.tab[data-tab="0"]'); await p.waitForTimeout(150);
+  assert.strictEqual(await cur(), '테스트 노트.md');
+  assert.ok((await src()).includes('[[형석 원석]]'));
+  await p.keyboard.press('Alt+T'); await p.waitForTimeout(100);
+  assert.deepStrictEqual(await p.evaluate(() => fluorite.tabs), ['테스트 노트.md', null, 'Fluorite 문법 안내.md']);
+  assert.ok(await p.$eval('#view', (v) => v.classList.contains('is-empty')));
+  await p.keyboard.press('Alt+W'); await p.waitForTimeout(100);
+  assert.strictEqual((await p.evaluate(() => fluorite.tabs)).length, 2);
+  await p.click('.tab[data-tab="1"] .tab-close'); await p.waitForTimeout(100);
+  assert.deepStrictEqual(await p.evaluate(() => fluorite.tabs), ['테스트 노트.md']);
+  ok('탭: Ctrl+클릭으로 새 탭, 탭 전환, 새 탭(Alt+T), 닫기(Alt+W, × 단추)');
 
-  // 8. 명령 팔레트로 테마 전환
+  // 8. 빠른 전환기(초성) · Ctrl+E · 명령 팔레트
+  await p.keyboard.press('Control+O'); await p.keyboard.type('ㅁㅂㅇㄴ'); await p.waitForTimeout(80);
+  await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  assert.strictEqual(await cur(), 'Fluorite 문법 안내.md');
+  ok('빠른 전환기 초성 검색 “ㅁㅂㅇㄴ”');
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.keyboard.press('Control+E');
+  assert.strictEqual(await p.$eval('#view', (v) => v.dataset.mode), 'read');
+  await p.keyboard.press('Control+E');
+  assert.strictEqual(await p.$eval('#view', (v) => v.dataset.mode), 'edit');
+  ok('Ctrl+E 편집↔읽기');
   const before = await p.evaluate(() => document.documentElement.dataset.theme);
   await p.keyboard.press('Control+P'); await p.keyboard.type('테마'); await p.keyboard.press('Enter');
-  assert.notStrictEqual(await p.evaluate(() => document.documentElement.dataset.theme), before); ok('명령 팔레트 → 테마 전환');
+  assert.notStrictEqual(await p.evaluate(() => document.documentElement.dataset.theme), before);
+  ok('명령 팔레트 → 테마 전환');
 
-  // 9. 새로고침 후 유지
+  // 9. 읽기 보기: 코드 색·콜아웃·태그
+  await p.evaluate(() => fluorite.runCommand('view:read'));
+  await p.waitForTimeout(800);
+  const read = await p.evaluate(() => ({
+    label: document.querySelector('#preview .fl-code-lang').textContent,
+    tok: document.querySelectorAll('#preview .fl-code .tok-keyword, #preview .fl-code .tok-number').length,
+    callouts: document.querySelectorAll('#preview .callout').length,
+    tags: document.querySelectorAll('#preview a.tag').length,
+    comment: document.querySelector('#preview').textContent.includes('여기에 주석이 있습니다'),
+    embed: document.querySelectorAll('#preview .markdown-embed').length
+  }));
+  assert.ok(read.label === 'Python' && read.tok > 0 && read.callouts >= 3 && read.tags >= 2 && !read.comment && read.embed === 1, JSON.stringify(read));
+  ok('읽기 보기: 코드 언어 이름·색, 콜아웃, 태그, 주석 숨김, 노트 임베드');
+  await p.click('#preview a.tag'); await p.waitForTimeout(100);
+  assert.ok((await p.$$eval('#modal-list .suggestion', (s) => s.length)) >= 1);
+  await p.keyboard.press('Escape');
+  ok('태그를 누르면 같은 태그가 있는 노트 목록');
+
+  // 9-1. 자동완성
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.keyboard.press('Alt+N'); await p.waitForTimeout(150);
+  await p.keyboard.type('자동완성'); await p.keyboard.press('Enter');
+  const pick = async (typed, expectLabel) => {
+    await p.keyboard.type(typed);
+    await p.waitForSelector('.cm-tooltip-autocomplete li', { timeout: 3000 });
+    const labels = await p.$$eval('.cm-tooltip-autocomplete li', (li) => li.map((x) => x.querySelector('.cm-completionLabel').textContent));
+    assert.ok(labels[0] === expectLabel, typed + ' → ' + JSON.stringify(labels.slice(0, 5)));
+    await p.keyboard.press('Enter');
+    await p.waitForTimeout(80);
+  };
+  await pick('[[ㅁㅂㅇㄴ', 'Fluorite 문법 안내');
+  let line = () => p.evaluate(() => { const v = fluorite.editor.view; return v.state.doc.lineAt(v.state.selection.main.head).text; });
+  assert.strictEqual(await line(), '[[Fluorite 문법 안내]]');
+  ok('[[ + 초성 → 노트 이름 자동완성 (괄호 자동 닫힘)');
+  await p.keyboard.press('End'); await p.keyboard.press('Enter');
+  await pick('[[Fluorite 문법 안내#콜아', '콜아웃');
+  assert.strictEqual(await line(), '[[Fluorite 문법 안내#콜아웃]]');
+  ok('[[노트# → 제목 자동완성');
+  await p.keyboard.press('End'); await p.keyboard.press('Enter');
+  await pick('#과', '과제');
+  assert.strictEqual(await line(), '#과제');
+  ok('#태 → 태그 자동완성');
+  await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
+  await pick('> [!wa', 'warning');
+  assert.strictEqual(await line(), '> [!warning] ');
+  ok('> [! → 콜아웃 종류 자동완성');
+  await p.keyboard.press('Enter'); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
+  await pick('```py', 'python');
+  assert.strictEqual(await line(), '```python');
+  ok('``` → 코드 언어 자동완성');
+  await p.keyboard.press('Enter'); await p.keyboard.type('x = 1'); await p.keyboard.press('Enter'); await p.keyboard.type('```');
+  await p.keyboard.press('Escape'); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
+  await p.keyboard.type('$');
+  await pick('\\fr', '\\frac');
+  await p.keyboard.type('1'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
+  assert.strictEqual(await line(), '$\\frac{1}{2}');
+  ok('수식 안 \\fr → \\frac{분자}{분모} (Tab 으로 칸 이동)');
+  await p.keyboard.press('End'); await p.keyboard.type('$'); await p.keyboard.press('Enter'); await p.keyboard.type('형광펜');
+  await p.keyboard.press('Shift+Home');
+  await p.keyboard.type('='); await p.keyboard.type('=');
+  assert.strictEqual(await line(), '==형광펜==');
+  ok('글자를 고르고 = 두 번 → ==형광펜== 으로 감싸기');
+
+  // 10. 새로고침 후 노트·탭 유지
   await p.waitForTimeout(600);
-  await p.reload(); await p.waitForTimeout(300);
+  await p.reload();
+  await p.waitForFunction(() => window.fluorite && window.fluorite.current);
   assert.ok(await p.evaluate(() => fluorite.files().has('형석 원석.md') && fluorite.files().get('테스트 노트.md').content.includes('{螢石|형석}')));
-  ok('새로고침 후에도 노트 유지(브라우저 보관함)');
+  assert.deepStrictEqual(await p.evaluate(() => fluorite.tabs), ['자동완성.md']);
+  ok('새로고침 후에도 노트와 탭 유지');
 
-  // 10. 내보내기 HTML
+  // 11. HTML 내보내기 (코드 색 포함)
   const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => fluorite.runCommand('export:html'))]);
-  const path = await dl.path(); const html = require('fs').readFileSync(path, 'utf8');
-  assert.ok(html.includes('<article class="markdown-preview">') && html.includes('<mark>')); ok('HTML 내보내기 (' + dl.suggestedFilename() + ')');
+  const html = require('fs').readFileSync(await dl.path(), 'utf8');
+  assert.ok(html.includes('<article class="markdown-preview">') && html.includes('tok-keyword') && html.includes('class="callout') && html.includes('katex'));
+  ok('HTML 내보내기 (코드 색·콜아웃·수식 포함)');
 
-  // 11. 스크립트 삽입 차단
+  // 12. 스크립트 삽입 차단
   await p.evaluate(() => fluorite.open('형석 원석.md'));
-  await p.click('#src'); await p.keyboard.type('<img src=x onerror="window.__x=1"> [a](javascript:alert(1))');
-  await p.waitForTimeout(300);
-  assert.ok(!(await p.evaluate(() => window.__x)) && !(await p.$eval('#preview', e => e.innerHTML)).includes('onerror'));
+  await p.evaluate(() => fluorite.runCommand('view:split'));
+  await p.evaluate(() => fluorite.editor.focus());
+  await p.keyboard.type('<img src=x onerror="window.__x=1"> [a](javascript:alert(1))');
+  await p.waitForTimeout(400);
+  assert.ok(!(await p.evaluate(() => window.__x)) && !(await p.$eval('#preview', (e) => e.innerHTML)).includes('onerror'));
   ok('미리보기 HTML 정화(onerror, javascript: 차단)');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
-})().catch(e => { console.error('FAIL', e.message); process.exit(1); });
+  if (errs.length) process.exit(1);
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });

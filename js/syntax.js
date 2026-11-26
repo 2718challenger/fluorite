@@ -337,6 +337,395 @@
     });
   }
 
+
+  /* ------------------------------------------------------------------
+   * 7. 콜아웃  > [!note] 제목   (Obsidian)
+   *    > [!tip]- 접힌 콜아웃 / > [!tip]+ 펼쳐진 접이식 콜아웃
+   * ------------------------------------------------------------------ */
+  var CALLOUTS = {
+    note: { color: '2, 122, 255', icon: 'pencil' },
+    abstract: { color: '83, 223, 221', icon: 'clipboard', alias: ['summary', 'tldr'] },
+    info: { color: '2, 122, 255', icon: 'info' },
+    todo: { color: '2, 122, 255', icon: 'check-circle' },
+    tip: { color: '83, 223, 221', icon: 'flame', alias: ['hint', 'important'] },
+    success: { color: '68, 207, 110', icon: 'check', alias: ['check', 'done'] },
+    question: { color: '236, 117, 0', icon: 'help', alias: ['help', 'faq'] },
+    warning: { color: '236, 117, 0', icon: 'alert', alias: ['caution', 'attention'] },
+    failure: { color: '233, 49, 71', icon: 'x', alias: ['fail', 'missing'] },
+    danger: { color: '233, 49, 71', icon: 'zap', alias: ['error'] },
+    bug: { color: '233, 49, 71', icon: 'bug' },
+    example: { color: '120, 82, 238', icon: 'list' },
+    quote: { color: '158, 158, 158', icon: 'quote', alias: ['cite'] }
+  };
+  var CALLOUT_ICONS = {
+    pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
+    clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+    'check-circle': '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+    flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3M12 17h.01"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3ZM12 9v4M12 17h.01"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+    bug: '<path d="m8 2 1.88 1.88M14.12 3.88 16 2M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6M12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    quote: '<path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .01-1 1.03V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/>'
+  };
+  function calloutInfo(type) {
+    var t = String(type).toLowerCase();
+    if (CALLOUTS[t]) return { type: t, color: CALLOUTS[t].color, icon: CALLOUTS[t].icon };
+    for (var k in CALLOUTS) {
+      if (CALLOUTS[k].alias && CALLOUTS[k].alias.indexOf(t) >= 0) return { type: k, color: CALLOUTS[k].color, icon: CALLOUTS[k].icon };
+    }
+    return { type: 'note', color: CALLOUTS.note.color, icon: CALLOUTS.note.icon };
+  }
+  function calloutIconSvg(type) {
+    return '<svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round">' + CALLOUT_ICONS[calloutInfo(type).icon] + '</svg>';
+  }
+  var CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*/;
+
+  function callouts(md) {
+    md.core.ruler.after('inline', 'fl_callout', function (state) {
+      var tokens = state.tokens;
+      for (var i = 0; i < tokens.length; i++) {
+        if (tokens[i].type !== 'blockquote_open') continue;
+        var p = tokens[i + 1], inl = tokens[i + 2];
+        if (!p || p.type !== 'paragraph_open' || !inl || inl.type !== 'inline') continue;
+        var kids = inl.children || [];
+        var m = CALLOUT_RE.exec(inl.content);
+        if (!m || !kids[0] || kids[0].type !== 'text' || kids[0].content.indexOf(m[0].replace(/[ \t]+$/, '')) !== 0) continue;
+
+        var depth = 0, close = -1;
+        for (var j = i; j < tokens.length; j++) {
+          if (tokens[j].type === 'blockquote_open') depth++;
+          else if (tokens[j].type === 'blockquote_close' && --depth === 0) { close = j; break; }
+        }
+        if (close < 0) continue;
+
+        kids[0].content = kids[0].content.slice(m[0].length).replace(/^[ \t]+/, '');
+        var br = -1;
+        for (var k = 0; k < kids.length; k++) if (kids[k].type === 'softbreak' || kids[k].type === 'hardbreak') { br = k; break; }
+        var title = br < 0 ? kids : kids.slice(0, br);
+        var body = br < 0 ? [] : kids.slice(br + 1);
+
+        var open = tokens[i];
+        open.type = 'fl_callout_open';
+        open.meta = { type: m[1].toLowerCase(), fold: m[2], title: title };
+        tokens[close].type = 'fl_callout_close';
+        tokens[close].meta = open.meta;
+        if (!body.length) tokens.splice(i + 1, 3);
+        else inl.children = body;
+      }
+    });
+    md.renderer.rules.fl_callout_open = function (tokens, idx, options, env, self) {
+      var t = tokens[idx], m = t.meta, info = calloutInfo(m.type);
+      var line = t.attrGet('data-line');
+      var titleHtml = m.title.length && m.title.some(function (c) { return c.content || c.type !== 'text'; })
+        ? self.renderInline(m.title, options, env)
+        : md.utils.escapeHtml(m.type.charAt(0).toUpperCase() + m.type.slice(1));
+      var tag = m.fold ? 'details' : 'div';
+      return '<' + tag + ' class="callout' + (m.fold ? ' is-collapsible' : '') + '" data-callout="' + md.utils.escapeHtml(info.type) + '"' +
+        ' style="--callout-color: ' + info.color + '"' + (m.fold === '+' ? ' open' : '') + (line != null ? ' data-line="' + line + '"' : '') + '>' +
+        '<' + (m.fold ? 'summary' : 'div') + ' class="callout-title"><span class="callout-icon">' + calloutIconSvg(m.type) + '</span>' +
+        '<span class="callout-title-inner">' + titleHtml + '</span></' + (m.fold ? 'summary' : 'div') + '>' +
+        '<div class="callout-content">\n';
+    };
+    md.renderer.rules.fl_callout_close = function (tokens, idx) {
+      return '</div></' + (tokens[idx].meta.fold ? 'details' : 'div') + '>\n';
+    };
+  }
+
+  /* ------------------------------------------------------------------
+   * 8. 주석 %%보이지 않는 글%%   (Obsidian) – 읽기 보기·내보내기에서 숨김
+   * ------------------------------------------------------------------ */
+  function comments(md) {
+    md.inline.ruler.before('emphasis', 'fl_comment', function (state, silent) {
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x25 || src.charCodeAt(pos + 1) !== 0x25) return false;
+      var end = src.indexOf('%%', pos + 2);
+      if (end < 0 || end >= state.posMax) return false;
+      if (!silent) state.push('fl_comment', '', 0).content = src.slice(pos + 2, end);
+      state.pos = end + 2;
+      return true;
+    });
+    md.renderer.rules.fl_comment = function () { return ''; };
+
+    // %% 로 시작하는 줄부터 %% 로 끝나는 줄까지 (빈 줄을 건너도 된다)
+    md.block.ruler.before('paragraph', 'fl_comment_block', function (state, startLine, endLine, silent) {
+      var pos = state.bMarks[startLine] + state.tShift[startLine];
+      var max = state.eMarks[startLine];
+      if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+      if (state.src.slice(pos, pos + 2) !== '%%') return false;
+      var first = state.src.slice(pos + 2, max);
+      var line = startLine;
+      if (first.indexOf('%%') < 0) {
+        for (line = startLine + 1; line < endLine; line++) {
+          if (state.sCount[line] < state.blkIndent) { line = endLine; break; }
+          var text = state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
+          if (text.indexOf('%%') >= 0) break;
+        }
+        if (line >= endLine) line = endLine - 1;
+      } else if (!/%%[ \t]*$/.test(first)) {
+        return false;              // 줄 중간에서 끝나면 문단 안의 인라인 주석으로 다룬다
+      }
+      if (silent) return true;
+      var token = state.push('fl_comment', '', 0);
+      token.map = [startLine, line + 1];
+      token.block = true;
+      state.line = line + 1;
+      return true;
+    });
+
+    // 주석만 남은 문단은 지운다
+    md.core.ruler.after('inline', 'fl_comment_clean', function (state) {
+      var t = state.tokens;
+      for (var i = t.length - 3; i >= 0; i--) {
+        if (t[i].type !== 'paragraph_open' || t[i + 1].type !== 'inline' || t[i + 2].type !== 'paragraph_close') continue;
+        var kids = t[i + 1].children || [];
+        var onlyComment = kids.length && kids.some(function (c) { return c.type === 'fl_comment'; }) && kids.every(function (c) {
+          return c.type === 'fl_comment' || c.type === 'softbreak' || (c.type === 'text' && !c.content.trim());
+        });
+        if (onlyComment) t.splice(i, 3);
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------
+   * 9. 태그 #태그 · 블록 ID ^id   (Obsidian)
+   * ------------------------------------------------------------------ */
+  var TAG_RE = /^#([\p{L}\p{N}_\/-]+)/u;
+  function tags(md) {
+    md.inline.ruler.before('emphasis', 'fl_tag', function (state, silent) {
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x23) return false;
+      if (pos > 0 && !/\s/.test(src[pos - 1])) return false;
+      var m = TAG_RE.exec(src.slice(pos, state.posMax));
+      if (!m || /^\d+$/.test(m[1])) return false;
+      if (!silent) { var t = state.push('fl_tag', 'a', 0); t.content = m[1]; }
+      state.pos += m[0].length;
+      return true;
+    });
+    md.renderer.rules.fl_tag = function (tokens, idx) {
+      var tag = md.utils.escapeHtml(tokens[idx].content);
+      return '<a href="#" class="tag" data-tag="' + tag + '">#' + tag + '</a>';
+    };
+
+    md.inline.ruler.before('emphasis', 'fl_block_id', function (state, silent) {
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x5E || (pos > 0 && !/[ \t]/.test(src[pos - 1]))) return false;
+      var m = /^\^([A-Za-z0-9-]+)[ \t]*(?=\n|$)/.exec(src.slice(pos, state.posMax));
+      if (!m) return false;
+      if (!silent) state.push('fl_block_id', '', 0).content = m[1];
+      state.pos += m[0].length;
+      return true;
+    });
+    md.renderer.rules.fl_block_id = function (tokens, idx) {
+      var id = md.utils.escapeHtml(tokens[idx].content);
+      return '<span class="block-id" id="^' + id + '" data-block-id="' + id + '"></span>';
+    };
+  }
+
+  /* ------------------------------------------------------------------
+   * 10. 위첨자 ^x^ · 아래첨자 ~x~ · 키 {{Ctrl+C}}   (Fluorite 고유)
+   * ------------------------------------------------------------------ */
+  function scripts(md) {
+    function make(name, code, tag) {
+      return function (state, silent) {
+        var src = state.src, pos = state.pos, max = state.posMax;
+        if (src.charCodeAt(pos) !== code) return false;
+        if (code === 0x7E && (src.charCodeAt(pos + 1) === 0x7E || (pos > 0 && src.charCodeAt(pos - 1) === 0x7E))) return false;
+        if (pos + 2 >= max) return false;
+        var end = -1;
+        for (var i = pos + 1; i < max; i++) {
+          var c = src.charCodeAt(i);
+          if (c === 0x5C) { i++; continue; }
+          if (c === code) { end = i; break; }
+          if (c === 0x20 || c === 0x09 || c === 0x0A) return false;   // 공백이 있으면 첨자가 아니다
+        }
+        if (end < 0 || end === pos + 1) return false;
+        if (code === 0x7E && src.charCodeAt(end + 1) === 0x7E) return false;
+        if (!silent) {
+          state.push(name + '_open', tag, 1).markup = src[pos];
+          state.push('text', '', 0).content = src.slice(pos + 1, end).replace(/\\([ \\!"#$%&'()*+,.\/:;<=>?@[\]^_`{|}~-])/g, '$1');
+          state.push(name + '_close', tag, -1).markup = src[pos];
+        }
+        state.pos = end + 1;
+        return true;
+      };
+    }
+    md.inline.ruler.after('emphasis', 'fl_sup', make('fl_sup', 0x5E, 'sup'));
+    md.inline.ruler.after('strikethrough', 'fl_sub', make('fl_sub', 0x7E, 'sub'));
+
+    md.inline.ruler.before('emphasis', 'fl_kbd', function (state, silent) {
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x7B || src.charCodeAt(pos + 1) !== 0x7B) return false;
+      var end = src.indexOf('}}', pos + 2);
+      if (end < 0 || end >= state.posMax) return false;
+      var inner = src.slice(pos + 2, end);
+      if (!inner.trim() || /[\n{}]/.test(inner)) return false;
+      if (!silent) state.push('fl_kbd', 'kbd', 0).content = inner.trim();
+      state.pos = end + 2;
+      return true;
+    });
+    md.renderer.rules.fl_kbd = function (tokens, idx) {
+      return splitKeys(tokens[idx].content).map(function (k) {
+        return '<kbd>' + md.utils.escapeHtml(k) + '</kbd>';
+      }).join('+');
+    };
+  }
+  // "Ctrl+Shift+P" → [Ctrl, Shift, P],  "Ctrl++" → [Ctrl, +]
+  function splitKeys(text) {
+    var parts = text.split('+'), keys = [];
+    for (var i = 0; i < parts.length; i++) {
+      var k = parts[i].trim();
+      if (k) keys.push(k);
+      else if (i + 1 < parts.length && !parts[i + 1].trim()) { keys.push('+'); i++; }
+    }
+    return keys.length ? keys : [text];
+  }
+
+  /* ------------------------------------------------------------------
+   * 11. 임베드 ![[노트]] ![[그림.png]]   (Obsidian)
+   * ------------------------------------------------------------------ */
+  var IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+  function embeds(md) {
+    md.inline.ruler.before('image', 'fl_embed', function (state, silent) {
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x21 || src.charCodeAt(pos + 1) !== 0x5B || src.charCodeAt(pos + 2) !== 0x5B) return false;
+      var close = src.indexOf(']]', pos + 3);
+      if (close < 0 || close >= state.posMax) return false;
+      var inner = src.slice(pos + 3, close);
+      if (!inner.trim() || /[\[\]\n]/.test(inner)) return false;
+      var refs = state.env && state.env.references;
+      if (refs && refs[md.utils.normalizeReference('[' + inner + ']')]) return false;
+      var bar = inner.indexOf('|');
+      if (!silent) {
+        var t = state.push('fl_embed', '', 0);
+        t.meta = { target: (bar < 0 ? inner : inner.slice(0, bar)).trim(), alias: bar < 0 ? '' : inner.slice(bar + 1).trim() };
+      }
+      state.pos = close + 2;
+      return true;
+    });
+    md.renderer.rules.fl_embed = function (tokens, idx, options, env) {
+      var m = tokens[idx].meta, esc = md.utils.escapeHtml;
+      if (env && typeof env.embed === 'function') {
+        var html = env.embed(m.target, m.alias);
+        if (html != null) return html;
+      }
+      if (IMAGE_EXT.test(m.target)) {
+        var size = /^\d+(x\d+)?$/.test(m.alias) ? m.alias.split('x') : null;
+        return '<img src="' + esc(encodeURI(m.target)) + '" alt="' + esc(size ? m.target : (m.alias || m.target)) + '"' +
+          (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
+      }
+      return '<span class="embed is-unresolved" data-href="' + esc(m.target) + '">' + esc(m.target) + '</span>';
+    };
+  }
+
+  /* ------------------------------------------------------------------
+   * 12. 수식 $x^2$ · $$ … $$   (Obsidian, KaTeX)
+   * ------------------------------------------------------------------ */
+  function math(md, katex) {
+    function render(tex, display) {
+      var k = katex || (typeof window !== 'undefined' && window.katex);
+      if (k) {
+        try {
+          return k.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'htmlAndMathml' });
+        } catch (e) { /* 아래로 */ }
+      }
+      return '<code class="math-source">' + md.utils.escapeHtml(tex) + '</code>';
+    }
+    md.inline.ruler.after('escape', 'fl_math', function (state, silent) {
+      var src = state.src, pos = state.pos, max = state.posMax;
+      if (src.charCodeAt(pos) !== 0x24) return false;
+      var display = src.charCodeAt(pos + 1) === 0x24;
+      var start = pos + (display ? 2 : 1), end = -1;
+      if (display) {
+        end = src.indexOf('$$', start);
+        if (end < 0 || end >= max || !src.slice(start, end).trim()) return false;
+      } else {
+        var c0 = src.charCodeAt(start);
+        if (isNaN(c0) || c0 === 0x20 || c0 === 0x09 || c0 === 0x0A || c0 === 0x24) return false;
+        for (var i = start; i < max; i++) {
+          var c = src.charCodeAt(i);
+          if (c === 0x5C) { i++; continue; }
+          if (c === 0x24) {
+            var prev = src.charCodeAt(i - 1), next = src.charCodeAt(i + 1);
+            if (prev === 0x20 || prev === 0x09 || prev === 0x0A) return false;
+            if (next >= 0x30 && next <= 0x39) return false;   // $5 와 $10 같은 금액은 수식이 아니다
+            end = i;
+            break;
+          }
+        }
+        if (end < 0) return false;
+      }
+      if (!silent) {
+        var t = state.push('fl_math', 'math', 0);
+        t.content = src.slice(start, end);
+        t.meta = { display: display };
+      }
+      state.pos = end + (display ? 2 : 1);
+      return true;
+    });
+    md.renderer.rules.fl_math = function (tokens, idx) {
+      var t = tokens[idx];
+      return t.meta.display ? '<span class="math math-display">' + render(t.content, true) + '</span>'
+                            : '<span class="math math-inline">' + render(t.content, false) + '</span>';
+    };
+
+    md.block.ruler.before('paragraph', 'fl_math_block', function (state, startLine, endLine, silent) {
+      if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+      var pos = state.bMarks[startLine] + state.tShift[startLine], max = state.eMarks[startLine];
+      if (state.src.slice(pos, pos + 2) !== '$$') return false;
+      var first = state.src.slice(pos + 2, max);
+      var content, last = startLine;
+      if (/\$\$[ \t]*$/.test(first) && first.replace(/\$\$[ \t]*$/, '').trim()) {
+        content = first.replace(/\$\$[ \t]*$/, '');
+      } else if (first.indexOf('$$') >= 0) {
+        return false;
+      } else {
+        var lines = [first];
+        for (last = startLine + 1; last < endLine; last++) {
+          if (state.sCount[last] < state.blkIndent && state.src.slice(state.bMarks[last], state.eMarks[last]).trim()) { last = endLine; break; }
+          var text = state.src.slice(state.bMarks[last] + state.tShift[last], state.eMarks[last]);
+          if (/\$\$[ \t]*$/.test(text)) { lines.push(text.replace(/\$\$[ \t]*$/, '')); break; }
+          lines.push(state.src.slice(state.bMarks[last] + Math.min(state.tShift[last], state.blkIndent), state.eMarks[last]));
+        }
+        if (last >= endLine) last = endLine - 1;
+        content = lines.join('\n');
+      }
+      if (silent) return true;
+      var t = state.push('fl_math_block', 'div', 0);
+      t.content = content.trim();
+      t.map = [startLine, last + 1];
+      t.block = true;
+      state.line = last + 1;
+      return true;
+    });
+    md.renderer.rules.fl_math_block = function (tokens, idx) {
+      var t = tokens[idx], line = t.attrGet('data-line');
+      return '<div class="math math-block"' + (line != null ? ' data-line="' + line + '"' : '') + '>' + render(t.content, true) + '</div>\n';
+    };
+  }
+
+  /* ------------------------------------------------------------------
+   * 13. 코드 블록 – 오른쪽 위 언어 이름, 구문 강조용 표시
+   * ------------------------------------------------------------------ */
+  function codeLabels(md, labelOf) {
+    md.renderer.rules.fence = function (tokens, idx, options, env, self) {
+      var t = tokens[idx], esc = md.utils.escapeHtml;
+      var info = t.info ? md.utils.unescapeAll(t.info).trim() : '';
+      var lang = info.split(/\s+/)[0] || '';
+      var label = lang ? (labelOf && labelOf(lang)) || lang : '';
+      var line = t.attrGet('data-line');
+      return '<div class="fl-code"' + (line != null ? ' data-line="' + line + '"' : '') + (lang ? ' data-lang="' + esc(lang) + '"' : '') + '>' +
+        (label ? '<span class="fl-code-lang">' + esc(label) + '</span>' : '') +
+        '<pre><code' + (lang ? ' class="language-' + esc(lang) + '"' : '') + '>' +
+        ((lang && options.highlight && options.highlight(t.content, lang, '')) || esc(t.content)) + '</code></pre></div>\n';
+    };
+  }
+
   /* ------------------------------------------------------------------
    * 파서 만들기
    * ------------------------------------------------------------------ */
@@ -348,7 +737,16 @@
     underline: true,   // ++밑줄++   (Fluorite 고유)
     ruby: true,        // {漢字|한자} (Fluorite 고유)
     unicode: true,     // U+1F48E, \u{1F48E} (Fluorite 고유)
-    sourceMap: false
+    scripts: true,     // ^위첨자^ ~아래첨자~ {{Ctrl+C}} (Fluorite 고유)
+    callouts: true,    // > [!note]
+    comments: true,    // %%주석%%
+    tags: true,        // #태그, ^블록ID
+    embeds: true,      // ![[노트]], ![[그림.png]]
+    math: true,        // $수식$, $$수식$$
+    sourceMap: false,
+    codeLabels: false, // 코드 블록에 언어 이름 붙이기 (앱 화면용)
+    codeLabel: null,   // 언어 이름 → 보일 이름
+    katex: null        // KaTeX 객체 (브라우저에서는 window.katex)
   };
 
   function createParser(options) {
@@ -361,9 +759,19 @@
     if (o.wikilink) wikilink(md);
     if (o.tasklist) tasklist(md);
     if (o.unicode) unicode(md);
+    if (o.callouts) callouts(md);
+    if (o.comments) comments(md);
+    if (o.tags) tags(md);
+    if (o.scripts) scripts(md);
+    if (o.embeds) embeds(md);
+    if (o.math) math(md, o.katex);
+    if (o.codeLabels) codeLabels(md, o.codeLabel);
     if (o.sourceMap) sourceMap(md);
     return md;
   }
 
-  return { createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode };
+  return {
+    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode,
+    calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT
+  };
 });

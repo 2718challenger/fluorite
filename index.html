@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; font-src 'self' data:; connect-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob: file:; media-src * data: blob:; font-src 'self' data:; connect-src 'self'">
   <title>Fluorite</title>
   <meta name="description" content="Fluorite — 형광펜이 태어난 광물 형석의 이름을 딴 마크다운 노트 앱">
   <link rel="icon" href="build/icon.svg">
+  <link rel="stylesheet" href="js/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="css/fluorite.css">
 </head>
 <body>
@@ -48,6 +49,7 @@
 
     <!-- 본문 -->
     <main class="workspace">
+      <div class="tab-bar" id="tabs" role="tablist" aria-label="탭"></div>
       <header class="view-header">
         <div class="nav-btns">
           <button class="icon-btn" data-cmd="nav:back" data-icon="arrow-left" title="뒤로"></button>
@@ -66,11 +68,7 @@
         <section class="pane pane-editor" id="editor-pane">
           <div class="sizer">
             <textarea class="inline-title" id="title" rows="1" spellcheck="false" aria-label="노트 제목"></textarea>
-            <div class="editor-wrap">
-              <div class="editor-hl" id="hl" aria-hidden="true"></div>
-              <textarea class="editor-input" id="src" spellcheck="false" autocapitalize="off"
-                        aria-label="마크다운 원문" placeholder="여기에 쓰기 시작하세요…"></textarea>
-            </div>
+            <div class="editor-host" id="editor"></div>
           </div>
         </section>
         <section class="pane pane-preview" id="preview-pane">
@@ -116,6 +114,8 @@
   <div class="notices" id="notices" aria-live="polite"></div>
 
   <script src="js/vendor/markdown-it.min.js"></script>
+  <script src="js/vendor/katex/katex.min.js"></script>
+  <script src="js/vendor/editor.bundle.js"></script>
   <script src="js/syntax.js"></script>
   <script src="js/icons.js"></script>
   <script src="js/doc-style.js"></script>

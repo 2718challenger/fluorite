@@ -30,6 +30,10 @@
     'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
     'vault': '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6M2 9h20"/>',
     'external': '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    'plus': '<path d="M12 5v14M5 12h14"/>',
+    'x': '<path d="M18 6 6 18M6 6l12 12"/>',
+    'hash': '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+    'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
     'check': '<path d="M20 6 9 17l-5-5"/>'
   };
   window.FL_ICONS = P;

@@ -46,7 +46,8 @@ function rememberVault(root) {
   writeConfig({ lastVault: root, recentVaults: recent });
 }
 
-async function loadVault(root) {
+const ASSET_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|mp4|webm)$/i;
+async function loadVault(root, assets) {
   const out = [];
   async function walk(dir, prefix) {
     let entries;
@@ -55,6 +56,7 @@ async function loadVault(root) {
       if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) await walk(full, prefix + ent.name + '/');
+      else if (assets && ent.isFile() && ASSET_RE.test(ent.name)) assets.push(prefix + ent.name);
       else if (ent.isFile() && /\.(md|markdown)$/i.test(ent.name)) {
         const [content, st] = await Promise.all([fsp.readFile(full, 'utf8'), fsp.stat(full)]);
         out.push({ path: prefix + ent.name, content, mtime: st.mtimeMs });
@@ -89,9 +91,10 @@ function registerIpc() {
 
   ipcMain.handle('vault:load', async (e, root) => {
     const r = resolveInVault(root, '');
-    const list = await loadVault(r);
+    const assets = [];
+    const notes = await loadVault(r, assets);
     rememberVault(r);
-    return list;
+    return { notes, assets };
   });
 
   ipcMain.handle('vault:write', async (e, root, rel, content) => {

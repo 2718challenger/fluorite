@@ -13,8 +13,11 @@
   const native = window.fluoriteNative || null;   // 데스크톱 앱(Electron)에서만 있다
   if (native) document.body.classList.add('is-native');
 
-  const md = FluoriteSyntax.createParser({ sourceMap: true });
-  const mdExport = FluoriteSyntax.createParser();
+  const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
+  const md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l) });
+  md.set({ highlight: codeHighlight });
+  const mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l) });
+  mdExport.set({ highlight: codeHighlight });
 
   /* ------------------------------------------------------------------
    * 저장소 (localStorage 는 막혀 있을 수 있으므로 늘 try/catch)
@@ -40,7 +43,8 @@
     collapsed: [],
     recentCmds: [],
     recentFiles: [],
-    lastOpen: null
+    lastOpen: null,
+    livePreview: true
   }, store.get('fluorite.settings', {}));
   const saveSettings = () => store.set('fluorite.settings', settings);
 
@@ -77,10 +81,14 @@
     constructor(handle) { this.kind = 'fs'; this.handle = handle; this.name = handle.name; }
     async load() {
       const files = new Map();
+      this.assets = this.assets || new Map();
       const walk = async (dir, prefix) => {
         for await (const [name, h] of dir.entries()) {
           if (name.startsWith('.') || name === 'node_modules') continue;
           if (h.kind === 'directory') await walk(h, prefix + name + '/');
+          else if (/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name)) {
+            if (!this.assets.has(prefix + name)) this.assets.set(prefix + name, URL.createObjectURL(await h.getFile()));
+          }
           else if (/\.(md|markdown)$/i.test(name)) {
             const file = await h.getFile();
             files.set(prefix + name, { content: await file.text(), mtime: file.lastModified });
@@ -125,9 +133,10 @@
       this.name = root.split(/[\\/]/).filter(Boolean).pop() || root;
     }
     async load() {
-      const list = await native.vault.load(this.root);
+      const { notes, assets } = await native.vault.load(this.root);
       const files = new Map();
-      list.forEach((f) => files.set(f.path, { content: f.content, mtime: f.mtime }));
+      notes.forEach((f) => files.set(f.path, { content: f.content, mtime: f.mtime }));
+      this.assets = new Map(assets.map((p) => [p, null]));
       this.files = files;
       return files;
     }
@@ -148,14 +157,20 @@
   let vault = new LocalVault();
   let files = new Map();
   let nameIndex = new Map();        // 정규화한 이름 → 경로
-  let current = null;               // 열린 노트 경로
-  const history = { stack: [], i: -1 };
+  let current = null;               // 지금 탭에 열린 노트 경로
   const scrollMemo = new Map();
   const pending = new Map();        // 경로 → 저장 타이머
 
+  // 탭: 탭마다 열린 노트와 뒤로/앞으로 기록을 따로 가진다
+  let tabSeq = 0;
+  const newTabObj = (path = null) => ({ id: ++tabSeq, path, history: { stack: path ? [path] : [], i: path ? 0 : -1 } });
+  let tabs = [newTabObj()];
+  let activeTab = 0;
+  const tab = () => tabs[activeTab];
+
   const el = {
     app: $('#app'), tree: $('#tree'), view: $('#view'), title: $('#title'), titleRead: $('#title-read'),
-    src: $('#src'), hl: $('#hl'), preview: $('#preview'), editorPane: $('#editor-pane'),
+    editorHost: $('#editor'), preview: $('#preview'), editorPane: $('#editor-pane'), tabBar: $('#tabs'),
     previewPane: $('#preview-pane'), crumb: $('#crumb'), status: $('#status'), rpane: $('#rpane'),
     vaultName: $('#vault-name'), modal: $('#modal'), modalInput: $('#modal-input'),
     modalList: $('#modal-list'), modalHelp: $('#modal-help'), menu: $('#menu'), notices: $('#notices')
@@ -184,6 +199,30 @@
   }
   const cleanName = (s) => s.replace(/[\\/:*?"<>|#^\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
 
+  /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
+  function resolveAsset(link) {
+    if (!link) return '';
+    if (/^(https?:|data:|blob:|file:)/i.test(link)) return link;
+    let rel = decodeURI(link).replace(/^\.\//, '');
+    const assets = vault.assets || new Map();
+    let hit = null;
+    if (current) {
+      const near = (folderOf(current) ? folderOf(current) + '/' : '') + rel;
+      if (assets.has(near)) hit = near;
+    }
+    if (!hit && assets.has(rel)) hit = rel;
+    if (!hit) {
+      const name = rel.split('/').pop().toLowerCase();
+      for (const p of assets.keys()) if (p.split('/').pop().toLowerCase() === name) { hit = p; break; }
+    }
+    if (!hit) return link;
+    const v = assets.get(hit);
+    if (typeof v === 'string') return v;   // 브라우저 폴더: blob URL
+    const root = vault.root.replace(/\\/g, '/').replace(/\/+$/, '');
+    return 'file://' + (root.startsWith('/') ? '' : '/') + root.split('/').map(encodeURIComponent).join('/').replace(/^\/?([A-Za-z])%3A/, '/$1:') +
+      '/' + hit.split('/').map(encodeURIComponent).join('/');
+  }
+
   /* ------------------------------------------------------------------
    * 저장
    * ------------------------------------------------------------------ */
@@ -210,6 +249,16 @@
     return path;
   }
 
+  // 노트 내용이 앱 안에서 바뀌었을 때 (링크 고치기, 체크박스 등)
+  function setContent(path, text) {
+    const f = files.get(path);
+    if (!f || f.content === text) return;
+    f.content = text;
+    f.mtime = Date.now();
+    editor.replaceText(path, text);
+    scheduleSave(path, 50);
+  }
+
   async function renamePath(from, to, { updateLinks = true, skipDisk = false } = {}) {
     if (from === to) return to;
     if (files.has(to)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
@@ -219,8 +268,13 @@
     files.set(to, f);
     f.mtime = Date.now();
     settings.recentFiles = settings.recentFiles.map((p) => (p === from ? to : p));
-    history.stack = history.stack.map((p) => (p === from ? to : p));
+    tabs.forEach((tb) => {
+      if (tb.path === from) tb.path = to;
+      tb.history.stack = tb.history.stack.map((p) => (p === from ? to : p));
+    });
+    if (scrollMemo.has(from)) { scrollMemo.set(to, scrollMemo.get(from)); scrollMemo.delete(from); }
     if (current === from) current = to;
+    editor.rename(from, to);
     rebuildIndex();
 
     // 다른 노트의 [[링크]] 고치기
@@ -230,20 +284,16 @@
       const oldFull = normName(from);
       const newName = baseName(to);
       for (const [p, file] of files) {
-        const next = file.content.replace(/\[\[([^\[\]\n]+?)\]\]/g, (m, inner) => {
+        const next = file.content.replace(/(!?)\[\[([^\[\]\n]+?)\]\]/g, (m, bang, inner) => {
           const bar = inner.indexOf('|');
           const target = bar < 0 ? inner : inner.slice(0, bar);
           const hash = target.indexOf('#');
           const note = hash < 0 ? target : target.slice(0, hash);
           if (!note || (normName(note) !== oldN && normName(note) !== oldFull)) return m;
           count++;
-          return '[[' + newName + (hash < 0 ? '' : target.slice(hash)) + (bar < 0 ? '' : inner.slice(bar)) + ']]';
+          return bang + '[[' + newName + (hash < 0 ? '' : target.slice(hash)) + (bar < 0 ? '' : inner.slice(bar)) + ']]';
         });
-        if (next !== file.content) {
-          file.content = next;
-          scheduleSave(p, 50);
-          if (p === current) setEditorValue(next, true);
-        }
+        if (next !== file.content) setContent(p, next);
       }
     }
     if (!skipDisk) {
@@ -253,6 +303,7 @@
       } catch (e) { notice('이름을 바꾸지 못했습니다: ' + e.message, 6000); }
     }
     if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
+    saveTabs();
     return to;
   }
 
@@ -261,48 +312,109 @@
     files.delete(path);
     try { await vault.remove(path); } catch (e) { notice('삭제하지 못했습니다: ' + e.message); }
     rebuildIndex();
-    history.stack = history.stack.filter((p) => p !== path);
-    history.i = Math.min(history.i, history.stack.length - 1);
+    editor.forget(path);
     settings.recentFiles = settings.recentFiles.filter((p) => p !== path);
-    if (current === path) {
-      current = null;
-      const next = recentPaths()[0];
-      if (next) open(next, { push: false }); else renderAll();
-    } else renderAll();
+    tabs.forEach((tb) => {
+      const h = tb.history;
+      h.stack = h.stack.filter((p) => p !== path);
+      h.i = Math.min(h.i, h.stack.length - 1);
+      if (tb.path === path) tb.path = h.stack[h.i] || null;
+    });
+    activateTab(activeTab);
+  }
+
+  /* ------------------------------------------------------------------
+   * 탭
+   * ------------------------------------------------------------------ */
+  function saveScroll() {
+    if (current) scrollMemo.set(current, { e: el.editorPane.scrollTop, p: el.previewPane.scrollTop });
+  }
+  function restoreScroll(path) {
+    const memo = scrollMemo.get(path);
+    el.editorPane.scrollTop = memo ? memo.e : 0;
+    el.previewPane.scrollTop = memo ? memo.p : 0;
+  }
+  function saveTabs() {
+    settings.tabsByVault = Object.assign({}, settings.tabsByVault, {
+      [vaultKey(vault)]: { paths: tabs.map((tb) => tb.path), active: activeTab }
+    });
+    saveSettings();
+  }
+  // 탭 내용을 화면에 보여 준다
+  function activateTab(i) {
+    saveScroll();
+    activeTab = Math.max(0, Math.min(tabs.length - 1, i));
+    const path = tab().path && files.has(tab().path) ? tab().path : null;
+    tab().path = path;
+    current = path;
+    if (path) {
+      editor.open(path, files.get(path).content);
+      el.title.value = baseName(path);
+      el.titleRead.textContent = baseName(path);
+    } else {
+      editor.close();
+    }
+    renderAll();
+    sizeTitle();
+    if (path) restoreScroll(path);
+    saveTabs();
+  }
+  function newTab(path = null) {
+    saveScroll();
+    tabs.splice(activeTab + 1, 0, newTabObj());
+    activeTab++;
+    if (path) open(path, { push: true });
+    else activateTab(activeTab);
+  }
+  function closeTab(i = activeTab) {
+    if (tabs.length === 1) { tabs[0] = newTabObj(); activateTab(0); return; }
+    tabs.splice(i, 1);
+    if (i < activeTab || activeTab >= tabs.length) activeTab--;
+    activateTab(activeTab);
+  }
+  function cycleTab(d) { if (tabs.length > 1) activateTab((activeTab + d + tabs.length) % tabs.length); }
+
+  function renderTabs() {
+    el.tabBar.innerHTML = tabs.map((tb, i) =>
+      '<div class="tab' + (i === activeTab ? ' is-active' : '') + '" data-tab="' + i + '" draggable="true" title="' + escAttr(tb.path || '새 탭') + '">' +
+      '<span class="tab-icon">' + flIcon(tb.path ? 'file' : 'file-plus', 14) + '</span>' +
+      '<span class="tab-title">' + esc(tb.path ? baseName(tb.path) : '새 탭') + '</span>' +
+      '<button class="tab-close" data-close="' + i + '" title="탭 닫기">' + flIcon('x', 12) + '</button></div>').join('') +
+      '<button class="tab-new icon-btn" data-cmd="tab:new" title="새 탭">' + flIcon('plus', 16) + '</button>';
   }
 
   /* ------------------------------------------------------------------
    * 노트 열기 / 탐색
    * ------------------------------------------------------------------ */
-  function open(path, { push = true, line = null, heading = null } = {}) {
+  function open(path, { push = true, line = null, heading = null, newTab: inNewTab = false } = {}) {
     if (!files.has(path)) return;
-    if (current) scrollMemo.set(current, { e: el.editorPane.scrollTop, p: el.previewPane.scrollTop });
-    current = path;
+    if (inNewTab) { saveScroll(); tabs.splice(activeTab + 1, 0, newTabObj()); activeTab++; }
+    saveScroll();
+    const tb = tab();
     if (push) {
-      history.stack = history.stack.slice(0, history.i + 1);
-      if (history.stack[history.stack.length - 1] !== path) history.stack.push(path);
-      history.i = history.stack.length - 1;
+      const h = tb.history;
+      h.stack = h.stack.slice(0, h.i + 1);
+      if (h.stack[h.stack.length - 1] !== path) h.stack.push(path);
+      h.i = h.stack.length - 1;
     }
+    tb.path = path;
     settings.recentFiles = [path].concat(settings.recentFiles.filter((p) => p !== path)).slice(0, 30);
-    settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { [vaultKey(vault)]: path });
-    saveSettings();
-
-    setEditorValue(files.get(path).content);
-    el.title.value = baseName(path);
-    el.titleRead.textContent = baseName(path);
-    renderAll();
-    sizeTitle();
-    const memo = scrollMemo.get(path);
-    el.editorPane.scrollTop = memo ? memo.e : 0;
-    el.previewPane.scrollTop = memo ? memo.p : 0;
+    activateTab(activeTab);
     if (heading) {
       const h = outline.find((o) => normName(o.text) === normName(heading));
       if (h) line = h.line;
+      else {
+        const block = /^\^(.+)$/.exec(heading);
+        if (block) {
+          const idx = files.get(path).content.split('\n').findIndex((l) => new RegExp('\\s\\^' + block[1].replace(/[^\w-]/g, '') + '\\s*$').test(l));
+          if (idx >= 0) line = idx;
+        }
+      }
     }
     if (line != null) requestAnimationFrame(() => scrollToLine(line));
   }
 
-  function navigate(target, { newNote = true } = {}) {
+  function navigate(target, { newNote = true, newTab: inNewTab = false } = {}) {
     const hash = target.indexOf('#');
     const note = hash < 0 ? target : target.slice(0, hash);
     const heading = hash < 0 ? null : target.slice(hash + 1);
@@ -313,10 +425,10 @@
       const parts = note.split('/').map(cleanName).filter(Boolean);
       const name = parts.pop() || '제목 없음';
       path = uniquePath(parts.join('/'), name);
-      createFile(path, '').then(() => { open(path); notice(`새 노트 “${name}”을(를) 만들었습니다.`); });
+      createFile(path, '').then(() => { open(path, { newTab: inNewTab }); notice(`새 노트 “${name}”을(를) 만들었습니다.`); });
       return;
     }
-    open(path, { heading });
+    open(path, { heading, newTab: inNewTab });
   }
 
   function recentPaths() {
@@ -330,264 +442,146 @@
   }
 
   /* ------------------------------------------------------------------
-   * 편집기 – 원문 강조 레이어
+   * 렌더링 도우미 (수식·임베드·코드 강조) – 편집기와 미리보기가 함께 쓴다
    * ------------------------------------------------------------------ */
-  function inlineHL(raw) {
-    let s = esc(raw);
-    const stash = [];
-    const keep = (html) => '\u0000' + (stash.push(html) - 1) + '\u0000';
-    const M = (t) => keep('<span class="cm-fm">' + t + '</span>');
-    const wrap = (cls, open, body, close) => M(open) + '<span class="' + cls + '">' + body + '</span>' + M(close || open);
+  const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
+  const codeCache = new Map();      // "언어\n코드" → 강조된 HTML
+  const editorLib = window.FluoriteEditor;
+  const codeLabel = (lang) => (editorLib ? editorLib.languageLabel(lang) : lang);
 
-    // 백슬래시 이스케이프
-    s = s.replace(/\\(&amp;|&lt;|&gt;|[!-\/:-@\[-`{-~])/g, (m, c) => keep('<span class="cm-fm">\\</span>' + c));
-    // 인라인 코드 (가장 먼저 – 안쪽은 건드리지 않음)
-    s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (m, t, body) => keep(wrap('cm-code', t, body)));
-    // 자동 링크 / HTML 태그
-    s = s.replace(/&lt;((?:https?|mailto|ftp):[^\s&]+|[^\s@&]+@[^\s&]+\.[^\s&]+)&gt;/g, (m, u) => keep(M('&lt;') + '<span class="cm-link">' + u + '</span>' + M('&gt;')));
-    // HTML 주석 · 태그(이름/속성/값) · 문자 참조 · 유니코드 표기
-    s = s.replace(/&lt;!--[\s\S]*?(?:--&gt;|$)/g, (m) => keep('<span class="cm-comment">' + m + '</span>'));
-    s = s.replace(/&lt;(\/?)([A-Za-z][A-Za-z0-9-]*)((?:\s+[^\s"'=\/&]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=&`]+))?)*)(\s*)(\/?)&gt;/g,
-      (m, slash, name, attrs, ws, selfClose) => keep(
-        '<span class="cm-html-b">&lt;' + slash + '</span><span class="cm-tag">' + name + '</span>' +
-        attrs.replace(/(\s+)([^\s"'=\/&]+)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=&`]+))?/g, (a, sp, an, eq, val) =>
-          sp + '<span class="cm-attr">' + an + '</span>' + (eq ? '<span class="cm-html-b">' + eq + '</span><span class="cm-str">' + val + '</span>' : '')) +
-        ws + '<span class="cm-html-b">' + selfClose + '&gt;</span>'));
-    s = s.replace(/&amp;(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/g, (m) => keep('<span class="cm-entity">' + m + '</span>'));
-    s = s.replace(/\\u\{[0-9A-Fa-f]{1,6}(?:[ ,]+[0-9A-Fa-f]{1,6})*\}|\bU\+[0-9A-Fa-f]{4,6}(?![0-9A-Za-z])/g, (m) => keep('<span class="cm-uni">' + m + '</span>'));
-    // 위키링크
-    s = s.replace(/\[\[([^\[\]]+?)\]\]/g, (m, inner) => keep(M('[[') + '<span class="cm-wiki">' + inner + '</span>' + M(']]')));
-    // [텍스트](주소)
-    s = s.replace(/(!?\[)([^\[\]]*)(\]\()([^()\s]*(?:\s+(?:"[^"]*"|'[^']*'))?)(\))/g,
-      (m, a, text, b, url, c) => M(a) + '<span class="cm-link">' + text + '</span>' + keep(M(b) + '<span class="cm-url">' + url + '</span>' + M(c)));
-    // 읽기 표기 {바탕|읽기}
-    s = s.replace(/\{([^{}|\n]+)\|([^{}\n]+)\}/g, (m, base, rd) => M('{') + base + M('|') + '<span class="cm-ruby">' + rd.replace(/\|/g, '\u0001') + '</span>' + M('}'));
-    s = s.replace(/\u0001/g, () => M('|'));
-    // 강조
-    s = s.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, (m, t, body) => wrap('cm-strong', t, body));
-    s = s.replace(/\*(?=[^\s*])([^*]*?[^\s*])\*/g, (m, body) => wrap('cm-em', '*', body));
-    s = s.replace(/\*([^\s*])\*/g, (m, body) => wrap('cm-em', '*', body));
-    s = s.replace(/(^|[^\p{L}\p{N}_])_(?=[^\s_])([^_]*?[^\s_]|[^\s_])_(?![\p{L}\p{N}_])/gu, (m, pre, body) => pre + wrap('cm-em', '_', body));
-    s = s.replace(/==(?=[^\s=])([\s\S]*?[^\s=]|[^\s=])==/g, (m, body) => wrap('cm-mark', '==', body));
-    s = s.replace(/\+\+(?=[^\s+])([\s\S]*?[^\s+]|[^\s+])\+\+/g, (m, body) => wrap('cm-u', '++', body));
-    s = s.replace(/~~(?=[^\s~])([\s\S]*?[^\s~]|[^\s~])~~/g, (m, body) => wrap('cm-s', '~~', body));
-
-    for (let guard = 0; s.indexOf('\u0000') >= 0 && guard < 8; guard++) {
-      s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[+i]);
-    }
-    return s;
+  function renderMath(tex, display) {
+    if (!window.katex) return '<code>' + esc(tex) + '</code>';
+    try { return window.katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore' }); }
+    catch (e) { return '<code>' + esc(tex) + '</code>'; }
   }
-
-  function blockHL(line) {
-    let m;
-    if ((m = /^( {0,3})(#{1,6})(?=\s|$)(.*)$/.exec(line))) {
-      return '<span class="cm-h cm-h' + m[2].length + '">' + m[1] + '<span class="cm-fm">' + m[2] + '</span>' + inlineHL(m[3]) + '</span>';
+  let embedDepth = 0;
+  function renderEmbed(target, alias) {
+    if (FluoriteSyntax.IMAGE_EXT.test(target.split('#')[0])) {
+      const size = /^\d+(x\d+)?$/.test(alias || '') ? alias.split('x') : null;
+      return '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(target) + '"' +
+        (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
     }
-    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) return '<span class="cm-hr">' + esc(line) + '</span>';
-    if (/^ {0,3}(=+|-+)[ \t]*$/.test(line)) return '<span class="cm-fm">' + esc(line) + '</span>';
-    if ((m = /^ {0,3}\[[^\]]+\]:\s/.exec(line))) return '<span class="cm-ref">' + esc(line) + '</span>';
-    if ((m = /^((?: {0,3}>[ \t]?)+)(.*)$/.exec(line))) {
-      return '<span class="cm-quote"><span class="cm-fm">' + esc(m[1]) + '</span>' + blockHL(m[2]) + '</span>';
+    const hash = target.indexOf('#');
+    const note = hash < 0 ? target : target.slice(0, hash);
+    const path = resolve(note);
+    if (!path || embedDepth > 1) {
+      return '<span class="embed is-unresolved" data-href="' + escAttr(target) + '">' + esc(target) + '</span>';
     }
-    if ((m = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]?)?(.*)$/.exec(line))) {
-      const done = m[4] && /x/i.test(m[4]);
-      return esc(m[1]) + '<span class="cm-list">' + esc(m[2]) + '</span>' + m[3] +
-        (m[4] ? '<span class="cm-fm">' + esc(m[4]) + '</span>' : '') +
-        (done ? '<span class="cm-task-done">' + inlineHL(m[5]) + '</span>' : inlineHL(m[5]));
-    }
-    return inlineHL(line);
+    let text = files.get(path).content;
+    if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
+    embedDepth++;
+    let body;
+    try { body = md.render(text, { resolve, embed: renderEmbed }); } finally { embedDepth--; }
+    return '<div class="markdown-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) +
+      '</div><div class="markdown-embed-content">' + body + '</div></div>';
   }
-
-  function highlightSource(text) {
+  // [[노트#제목]] → 그 제목부터 같은 수준의 다음 제목 전까지
+  function sectionOf(text, heading) {
     const lines = text.split('\n');
-    let fence = null;
-    let out = '';
-    for (const line of lines) {
-      let h;
-      if (fence) {
-        const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-        if (m && m[1][0] === fence[0] && m[1].length >= fence.length) { h = '<span class="cm-fence">' + esc(line) + '</span>'; fence = null; }
-        else h = '<span class="cm-codeblock">' + esc(line) + '</span>';
-      } else {
-        const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-        if (f && !(f[1][0] === '`' && f[2].includes('`'))) { fence = f[1]; h = '<span class="cm-fence">' + esc(line) + '</span>'; }
-        else h = blockHL(line);
-      }
-      out += '<div class="ln">' + (h || '<br>') + '</div>';
+    if (heading.startsWith('^')) {
+      const id = heading.slice(1);
+      const l = lines.find((x) => new RegExp('\\s\\^' + id.replace(/[^\w-]/g, '') + '\\s*$').test(x));
+      return l ? l.replace(/\s\^[\w-]+\s*$/, '') : '';
     }
-    return out;
+    const start = lines.findIndex((l) => { const m = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l); return m && normName(m[2]) === normName(heading); });
+    if (start < 0) return text;
+    const level = /^ {0,3}(#{1,6})/.exec(lines[start])[1].length;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) { const m = /^ {0,3}(#{1,6})\s/.exec(lines[i]); if (m && m[1].length <= level) { end = i; break; } }
+    return lines.slice(start, end).join('\n');
   }
-
-  function setEditorValue(text, keepSelection) {
-    const s = el.src.selectionStart, e = el.src.selectionEnd;
-    el.src.value = text;
-    if (keepSelection) el.src.setSelectionRange(Math.min(s, text.length), Math.min(e, text.length));
-    paintEditor();
-  }
-  function paintEditor() {
-    el.hl.innerHTML = highlightSource(el.src.value);
-    el.src.scrollTop = 0;
-  }
-
-  // 편집기에서 커서가 화면 밖으로 나가지 않게
-  function ensureCaretVisible() {
-    if (!editorVisible()) return;
-    const v = el.src.value;
-    const pos = el.src.selectionEnd;
-    const lineNo = v.slice(0, pos).split('\n').length - 1;
-    const div = el.hl.children[lineNo];
-    if (!div) return;
-    const pane = el.editorPane;
-    const pr = pane.getBoundingClientRect();
-    const dr = div.getBoundingClientRect();
-    const ls = v.lastIndexOf('\n', pos - 1) + 1;
-    const le = v.indexOf('\n', pos) < 0 ? v.length : v.indexOf('\n', pos);
-    const frac = le > ls ? (pos - ls) / (le - ls) : 0;
-    const lh = settings.fontSize * 1.7;
-    const y = dr.top + Math.max(0, frac * dr.height - lh / 2);
-    if (y + lh * 2 > pr.bottom) pane.scrollTop += y + lh * 2 - pr.bottom;
-    else if (y - lh < pr.top) pane.scrollTop -= pr.top - (y - lh);
+  // 코드 블록 구문 강조를 미리 받아 둔다 → 끝나면 다시 그린다
+  function warmCode(text) {
+    if (!editorLib) return Promise.resolve(false);
+    const jobs = [];
+    const re = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]+)[^\n]*\n([\s\S]*?)^ {0,3}\1[ \t]*$/gm;
+    let m;
+    while ((m = re.exec(text))) {
+      const lang = m[2], code = m[3];
+      const key = lang + '\n' + code;
+      if (codeCache.has(key)) continue;
+      codeCache.set(key, '');
+      jobs.push(editorLib.highlightCode(code, lang).then((html) => { codeCache.set(key, html || ''); }).catch(() => {}));
+    }
+    if (codeCache.size > 500) codeCache.clear();
+    return jobs.length ? Promise.all(jobs).then(() => true) : Promise.resolve(false);
   }
 
   /* ------------------------------------------------------------------
-   * 편집 도우미
+   * 편집기 (CodeMirror 6 · 라이브 프리뷰)
    * ------------------------------------------------------------------ */
-  function insertText(text) {
-    const ta = el.src;
-    ta.focus();
-    let ok = false;
-    try { ok = text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, text); } catch (e) { ok = false; }
-    if (!ok) {
-      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }
+  const editor = editorLib.create({
+    parent: el.editorHost,
+    livePreview: settings.livePreview !== false,
+    placeholder: '여기에 쓰기 시작하세요…',
+    resolveLink: (name) => !!resolve(name),
+    resolveImage: resolveAsset,
+    renderEmbed: (target, alias) => sanitize(renderEmbed(target, alias)),
+    renderMath,
+    renderInline: (src) => sanitize(md.renderInline(src, { resolve })),
+    calloutInfo: FluoriteSyntax.calloutInfo,
+    calloutIcon: FluoriteSyntax.calloutIconSvg,
+    noteNames: () => Array.from(files.keys()).map(baseName),
+    linkTargets,
+    noteHeadings: (name) => headingsOf(name ? resolve(name) : current),
+    noteBlocks: (name) => blocksOf(name ? resolve(name) : current),
+    tags: () => allTags(),
+    fuzzy: (q, t) => fuzzy(q, t),
+    autoPair: settings.autoPair !== false,
+    onChange(path, text) {
+      const f = files.get(path);
+      if (!f) return;
+      f.content = text;
+      f.mtime = Date.now();
+      scheduleSave(path);
+      if (path === current) schedulePreview();
+    },
+    onLink({ type, target, newTab: nt }) {
+      if (type === 'internal') navigate(target, { newTab: nt });
+      else openExternal(target);
+    },
+    onTag: (tag) => showTag(tag)
+  });
+  const run = (name, ...args) => editor.run(name, ...args);
 
-  function toggleWrap(before, after = before) {
-    const ta = el.src;
-    const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
-    const sel = v.slice(s, e);
-    if (v.slice(s - before.length, s) === before && v.slice(e, e + after.length) === after) {
-      ta.setSelectionRange(s - before.length, e + after.length);
-      insertText(sel);
-      ta.setSelectionRange(s - before.length, s - before.length + sel.length);
-      return;
-    }
-    if (sel.length >= before.length + after.length && sel.startsWith(before) && sel.endsWith(after)) {
-      const inner = sel.slice(before.length, sel.length - after.length);
-      insertText(inner);
-      ta.setSelectionRange(s, s + inner.length);
-      return;
-    }
-    insertText(before + sel + after);
-    ta.setSelectionRange(s + before.length, s + before.length + sel.length);
+  /* 자동완성 자료 */
+  function linkTargets(embed) {
+    const count = new Map();
+    for (const p of files.keys()) { const b = baseName(p).toLowerCase(); count.set(b, (count.get(b) || 0) + 1); }
+    const recent = new Map(recentPaths().map((p, i) => [p, i]));
+    const notes = Array.from(files.keys()).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9)).map((p) => ({
+      label: count.get(baseName(p).toLowerCase()) > 1 ? p.replace(/\.(md|markdown)$/i, '') : baseName(p),
+      detail: folderOf(p), type: 'text'
+    }));
+    if (!embed || !vault.assets) return notes;
+    const assets = Array.from(vault.assets.keys()).map((p) => ({ label: p.split('/').pop(), detail: folderOf(p), type: 'variable' }));
+    return assets.concat(notes);
   }
-
-  function lineRange() {
-    const ta = el.src, v = ta.value;
-    const start = v.lastIndexOf('\n', ta.selectionStart - 1) + 1;
-    let end = v.indexOf('\n', Math.max(ta.selectionEnd - (ta.selectionEnd > ta.selectionStart && v[ta.selectionEnd - 1] === '\n' ? 1 : 0), ta.selectionStart));
-    if (end < 0) end = v.length;
-    return { start, end, text: v.slice(start, end) };
+  function codeFree(text) {
+    // 코드 블록 안의 # 줄은 제목이 아니다
+    return text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, (m) => m.replace(/[^\n]/g, ' '));
   }
-  function mapLines(fn) {
-    const r = lineRange();
-    const next = r.text.split('\n').map(fn).join('\n');
-    el.src.setSelectionRange(r.start, r.end);
-    insertText(next);
-    el.src.setSelectionRange(r.start, r.start + next.length);
-  }
-
-  const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
-  function toggleTask() {
-    mapLines((line) => {
-      const m = LIST_RE.exec(line);
-      if (m && m[4]) {
-        const box = /x/i.test(m[4]) ? '[ ] ' : '[x] ';
-        return m[1] + m[2] + m[3] + box + line.slice(m[0].length);
-      }
-      if (m) return m[1] + m[2] + m[3] + '[ ] ' + line.slice(m[0].length);
-      const ind = /^\s*/.exec(line)[0];
-      return ind + '- [ ] ' + line.slice(ind.length);
+  function headingsOf(path) {
+    if (!path || !files.has(path)) return [];
+    const out = [];
+    codeFree(files.get(path).content).split('\n').forEach((l) => {
+      const m = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+      if (m && m[2]) out.push({ level: m[1].length, text: m[2] });
     });
+    return out;
   }
-  function setHeading(n) {
-    mapLines((line) => {
-      const m = /^ {0,3}(#{1,6})[ \t]+/.exec(line);
-      const body = m ? line.slice(m[0].length) : line.replace(/^ {0,3}#{1,6}$/, '');
-      if (m && m[1].length === n) return body;
-      return n ? '#'.repeat(n) + ' ' + body : body;
+  function blocksOf(path) {
+    if (!path || !files.has(path)) return [];
+    const out = [];
+    files.get(path).content.split('\n').forEach((l) => {
+      const m = /\s\^([A-Za-z0-9-]+)\s*$/.exec(l);
+      if (m) out.push({ id: m[1], text: l.slice(0, m.index).replace(/^[\s>*+-]+/, '').slice(0, 40) });
     });
+    return out;
   }
-  function toggleQuote() {
-    const lines = lineRange().text.split('\n');
-    const all = lines.every((l) => /^ {0,3}>/.test(l) || !l.trim());
-    mapLines((l) => (all ? l.replace(/^( {0,3})> ?/, '$1') : '> ' + l));
-  }
-  function insertLink() {
-    const ta = el.src, s = ta.selectionStart, sel = ta.value.slice(s, ta.selectionEnd);
-    if (/^(https?:\/\/|www\.)\S+$/.test(sel)) { insertText('[](' + sel + ')'); ta.setSelectionRange(s + 1, s + 1); }
-    else { insertText('[' + sel + ']()'); ta.setSelectionRange(s + sel.length + 3, s + sel.length + 3); }
-  }
-  function insertRuby() {
-    const ta = el.src, s = ta.selectionStart, sel = ta.value.slice(s, ta.selectionEnd);
-    insertText('{' + sel + '|}');
-    const p = sel ? s + sel.length + 2 : s + 1;
-    ta.setSelectionRange(p, p);
-  }
-  function insertCodeBlock() {
-    const ta = el.src, s = ta.selectionStart, sel = ta.value.slice(s, ta.selectionEnd);
-    const atLineStart = s === 0 || ta.value[s - 1] === '\n';
-    insertText((atLineStart ? '' : '\n') + '```\n' + sel + (sel && !sel.endsWith('\n') ? '\n' : '') + '```\n');
-    const p = s + (atLineStart ? 0 : 1) + 4;
-    ta.setSelectionRange(p, p + sel.length);
-  }
-
-  function onEditorEnter() {
-    const ta = el.src, v = ta.value, s = ta.selectionStart;
-    if (s !== ta.selectionEnd) return false;
-    const ls = v.lastIndexOf('\n', s - 1) + 1;
-    let le = v.indexOf('\n', s); if (le < 0) le = v.length;
-    const before = v.slice(ls, s);
-    const whole = v.slice(ls, le);
-    let m = LIST_RE.exec(before);
-    if (m) {
-      if (!whole.slice(m[0].length).trim()) {     // 빈 항목에서 Enter → 목록 끝내기
-        ta.setSelectionRange(ls, le); insertText(''); return true;
-      }
-      const num = /^(\d+)([.)])$/.exec(m[2]);
-      const marker = num ? (parseInt(num[1], 10) + 1) + num[2] : m[2];
-      insertText('\n' + m[1] + marker + m[3] + (m[4] ? '[ ] ' : ''));
-      return true;
-    }
-    m = /^((?: {0,3}>[ \t]?)+)/.exec(before);
-    if (m) {
-      if (!whole.slice(m[0].length).trim()) { ta.setSelectionRange(ls, le); insertText(''); return true; }
-      insertText('\n' + m[1]);
-      return true;
-    }
-    return false;
-  }
-
-  function onEditorTab(shift) {
-    const ta = el.src, v = ta.value;
-    const r = lineRange();
-    const multi = ta.selectionStart !== ta.selectionEnd && r.text.includes('\n');
-    const isList = LIST_RE.test(r.text);
-    if (!shift && !multi && !isList) { insertText('\t'); return; }
-    const s0 = ta.selectionStart, e0 = ta.selectionEnd;
-    const lines = r.text.split('\n');
-    let delta0 = 0, deltaAll = 0;
-    const next = lines.map((l, i) => {
-      if (!shift) { if (i === 0) delta0 = 1; deltaAll += 1; return '\t' + l; }
-      const m = /^(\t| {1,4})/.exec(l);
-      const cut = m ? m[0].length : 0;
-      if (i === 0) delta0 = -cut; deltaAll -= cut;
-      return l.slice(cut);
-    }).join('\n');
-    ta.setSelectionRange(r.start, r.end);
-    insertText(next);
-    ta.setSelectionRange(Math.max(r.start, s0 + delta0), Math.max(r.start, e0 + deltaAll));
+  function openExternal(url) {
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
+    window.open(url, '_blank', 'noopener');
   }
 
   /* ------------------------------------------------------------------
@@ -607,6 +601,10 @@
           if (/^(javascript|vbscript):/.test(val) || (val.startsWith('data:') && !(n.tagName === 'IMG' && val.startsWith('data:image/')))) n.removeAttribute(a.name);
         }
       }
+      // 보관함 안의 그림은 실제 위치로
+      if (n.tagName === 'IMG' && n.getAttribute('src') && !/^(https?:|data:|blob:|file:)/i.test(n.getAttribute('src'))) {
+        n.setAttribute('src', resolveAsset(n.getAttribute('src')));
+      }
     });
     return t.innerHTML;
   }
@@ -614,7 +612,7 @@
   function renderPreview() {
     if (!current) return;
     const text = files.get(current).content;
-    const env = { resolve };
+    const env = { resolve, embed: renderEmbed };
     const tokens = md.parse(text, env);
     outline = [];
     for (let i = 0; i < tokens.length; i++) {
@@ -626,7 +624,18 @@
         outline.push({ level: +t.tag.slice(1), text: txt.trim() || inl.content, line: t.map[0] });
       }
     }
-    if (previewVisible()) el.preview.innerHTML = sanitize(md.renderer.render(tokens, md.options, env));
+    if (previewVisible()) {
+      el.preview.innerHTML = sanitize(md.renderer.render(tokens, md.options, env));
+      // 코드 블록: 복사 버튼, 강조가 아직 없으면 받아서 다시 그린다
+      $$('.fl-code', el.preview).forEach((b) => {
+        const btn = document.createElement('button');
+        btn.className = 'fl-code-copy';
+        btn.textContent = '복사';
+        b.appendChild(btn);
+      });
+      const path = current;
+      warmCode(text).then((changed) => { if (changed && path === current) renderPreview(); });
+    }
     renderRight();
   }
   let previewTimer = 0;
@@ -636,11 +645,6 @@
   const previewVisible = () => !!current && (settings.mode === 'read' || (settings.mode === 'split' && window.innerWidth > 900));
 
   /* 스크롤 동기화 / 이동 */
-  function lineTop(line) {
-    const div = el.hl.children[line];
-    if (!div) return 0;
-    return div.getBoundingClientRect().top - el.editorPane.getBoundingClientRect().top + el.editorPane.scrollTop;
-  }
   function previewBlocks() {
     return $$('[data-line]', el.preview).filter((n) => n.parentElement === el.preview || n.parentElement.classList.contains('fl-block'));
   }
@@ -661,15 +665,10 @@
   let syncLock = '';
   function syncFromEditor() {
     if (settings.mode !== 'split' || syncLock === 'preview' || !previewVisible()) return;
-    const rows = el.hl.children;
-    if (!rows.length) return;
     const top = el.editorPane.scrollTop;
-    let lo = 0, hi = rows.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineTop(mid) <= top) lo = mid; else hi = mid - 1; }
-    const y0 = lineTop(lo), y1 = lo + 1 < rows.length ? lineTop(lo + 1) : y0 + 1;
-    const frac = Math.min(1, Math.max(0, (top - y0) / Math.max(1, y1 - y0)));
+    const line = editor.lineAtTop(el.editorPane);
     syncLock = 'editor';
-    el.previewPane.scrollTop = top <= 0 ? 0 : Math.max(0, previewTopFor(lo + frac));
+    el.previewPane.scrollTop = top <= 0 ? 0 : Math.max(0, previewTopFor(line));
     clearTimeout(syncFromEditor.t);
     syncFromEditor.t = setTimeout(() => { syncLock = ''; }, 80);
   }
@@ -684,7 +683,7 @@
       if (y <= top + 2) line = +blocks[i].dataset.line; else break;
     }
     syncLock = 'preview';
-    el.editorPane.scrollTop = top < 4 ? 0 : lineTop(line);
+    el.editorPane.scrollTop = top < 4 ? 0 : editor.lineTop(line, el.editorPane);
     clearTimeout(syncFromPreview.t);
     syncFromPreview.t = setTimeout(() => { syncLock = ''; }, 80);
   }
@@ -696,13 +695,8 @@
       setTimeout(() => { syncLock = ''; }, 600);
     }
     if (editorVisible()) {
-      if (settings.mode === 'edit') el.editorPane.scrollTo({ top: Math.max(0, lineTop(line) - 16), behavior: 'smooth' });
-      else el.editorPane.scrollTop = Math.max(0, lineTop(line) - 16);
-      const v = el.src.value;
-      let pos = 0;
-      for (let i = 0; i < line && pos >= 0; i++) pos = v.indexOf('\n', pos) + 1;
-      el.src.focus({ preventScroll: true });
-      el.src.setSelectionRange(pos, pos);
+      editor.scrollToLine(line, true);
+      editor.focus();
     }
   }
   function scrollToHeading(text) {
@@ -710,10 +704,53 @@
     if (h) scrollToLine(h.line);
   }
 
+  /* 태그 – 같은 태그가 있는 노트 목록 */
+  function notesWithTag(tag) {
+    const re = new RegExp('(^|\\s)#' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_/-])', 'iu');
+    return Array.from(files.keys()).filter((p) => re.test(files.get(p).content.replace(/```[\s\S]*?```/g, '')));
+  }
+  function showTag(tag) {
+    const list = notesWithTag(tag);
+    modal.open({
+      placeholder: '#' + tag + ' 태그가 있는 노트 ' + list.length + '개',
+      readOnly: false,
+      emptyText: '이 태그가 있는 노트가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '열기'], ['Ctrl ↵', '새 탭'], ['esc', '닫기']],
+      items: (q) => list.filter((p) => !q.trim() || fuzzy(q, baseName(p))).map((p) => ({
+        html: esc(baseName(p)), note: folderOf(p) ? esc(folderOf(p)) + ' /' : '', icon: 'file',
+        run: (e) => open(p, { newTab: !!(e && (e.ctrlKey || e.metaKey)) })
+      }))
+    });
+  }
+  function allTags() {
+    const counts = new Map();
+    const re = /(^|\s)#([\p{L}\p{N}_\/-]+)/gu;
+    for (const f of files.values()) {
+      const text = f.content.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+      let m;
+      while ((m = re.exec(text))) if (!/^\d+$/.test(m[2])) counts.set(m[2], (counts.get(m[2]) || 0) + 1);
+    }
+    return Array.from(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+  }
+  function openTags() {
+    const tagsList = allTags();
+    modal.open({
+      placeholder: '태그 검색…',
+      emptyText: '태그가 없습니다. 본문에 #태그 를 써 보세요.',
+      help: [['↑ ↓', '이동'], ['↵', '노트 보기'], ['esc', '닫기']],
+      items: (q) => tagsList.map(([tagName, n]) => ({ tagName, n, m: q.trim() ? fuzzy(q, tagName) : { idx: [] } }))
+        .filter((x) => x.m).map((x) => ({
+          html: '#' + markHits(x.tagName, x.m.idx), aux: '<span class="s-badge">' + x.n + '</span>', icon: 'hash',
+          run: () => setTimeout(() => showTag(x.tagName), 0)
+        }))
+    });
+  }
+
   /* ------------------------------------------------------------------
    * 화면 그리기
    * ------------------------------------------------------------------ */
   function renderAll() {
+    renderTabs();
     renderTree();
     renderHeader();
     renderView();
@@ -739,8 +776,9 @@
       el.crumb.innerHTML = parts.map((p, i) => '<span class="' + (i === parts.length - 1 ? 'leaf' : '') + '">' + esc(p) + '</span>')
         .join('<span class="sep">/</span>');
     }
-    $('[data-cmd="nav:back"]').disabled = history.i <= 0;
-    $('[data-cmd="nav:forward"]').disabled = history.i >= history.stack.length - 1;
+    const h = tab().history;
+    $('[data-cmd="nav:back"]').disabled = h.i <= 0;
+    $('[data-cmd="nav:forward"]').disabled = h.i >= h.stack.length - 1;
     el.vaultName.innerHTML = flIcon('vault', 15) + '<span>' + esc(vault.name) + '</span>' + flIcon('collapse', 14);
     const t = (current ? baseName(current) + ' - ' : '') + vault.name + ' - Fluorite';
     document.title = t;
@@ -831,6 +869,7 @@
     const dirty = pending.size > 0;
     const bl = backlinks().length;
     el.status.innerHTML =
+      (editorVisible() ? '<button data-cmd="editor:toggle-live" title="라이브 프리뷰 ↔ 소스 모드">' + (settings.livePreview !== false ? '라이브 프리뷰' : '소스 모드') + '</button>' : '') +
       '<button data-cmd="view:backlinks">백링크 ' + bl + '</button>' +
       '<span>단어 ' + words.toLocaleString('ko-KR') + '</span>' +
       '<span>글자 ' + chars.toLocaleString('ko-KR') + '</span>' +
@@ -1039,28 +1078,51 @@
     C('app:font-down', '모양', '글자 작게', () => setFont(-1), { hotkey: 'Mod+Minus', keywords: 'font zoom out smaller' }),
     C('app:font-reset', '모양', '글자 크기 기본값', () => setFont(0), { hotkey: 'Mod+Digit0', keywords: 'font reset' }),
 
+    C('tab:new', '탭', '새 탭', () => newTab(), { hotkey: native ? 'Mod+KeyT' : 'Alt+KeyT', icon: 'plus', keywords: 'new tab' }),
+    C('tab:close', '탭', '현재 탭 닫기', () => closeTab(), { hotkey: native ? 'Mod+KeyW' : 'Alt+KeyW', icon: 'x', keywords: 'close tab' }),
+    C('tab:next', '탭', '다음 탭', () => cycleTab(1), { hotkey: native ? 'Mod+Tab' : 'Mod+PageDown', keywords: 'next tab' }),
+    C('tab:prev', '탭', '이전 탭', () => cycleTab(-1), { hotkey: native ? 'Mod+Shift+Tab' : 'Mod+PageUp', keywords: 'previous tab' }),
+    C('tab:close-others', '탭', '다른 탭 모두 닫기', () => { tabs = [tab()]; activateTab(0); }, { when: () => tabs.length > 1, keywords: 'close other tabs' }),
+    C('tab:split-open', '탭', '현재 노트를 새 탭에서 열기', () => newTab(current), { when: () => !!current, keywords: 'duplicate tab' }),
     C('nav:back', '탐색', '뒤로', back, { hotkey: 'Alt+ArrowLeft', icon: 'arrow-left', keywords: 'back' }),
     C('nav:forward', '탐색', '앞으로', forward, { hotkey: 'Alt+ArrowRight', icon: 'arrow-right', keywords: 'forward' }),
     C('nav:random', '탐색', '무작위 노트 열기', () => { const a = Array.from(files.keys()); if (a.length) open(a[Math.floor(Math.random() * a.length)]); }, { keywords: 'random' }),
     C('explorer:collapse', '탐색', '파일 탐색기 모두 접기', collapseAll, { icon: 'collapse', keywords: 'collapse folders' }),
     C('explorer:reveal', '탐색', '파일 탐색기에서 현재 노트 보기', reveal, { when: () => !!current, keywords: 'reveal' }),
+    C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list' }),
+    C('editor:toggle-pair', '편집기', '괄호·기호 자동 짝 맞추기 켜기/끄기', () => {
+      settings.autoPair = settings.autoPair === false;
+      saveSettings();
+      editor.setAutoPair(settings.autoPair);
+      notice('자동 짝 맞추기 ' + (settings.autoPair ? '켬' : '끔'), 1200);
+    }, { keywords: 'auto pair brackets close' }),
+    C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
+    C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
+    C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
 
-    C('fmt:bold', '서식', '굵게', () => toggleWrap('**'), { hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
-    C('fmt:italic', '서식', '기울임', () => toggleWrap('*'), { hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
-    C('fmt:highlight', '서식', '형광펜', () => toggleWrap('=='), { hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
-    C('fmt:underline', '서식', '밑줄  ++ ++', () => toggleWrap('++'), { hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
-    C('fmt:strike', '서식', '취소선', () => toggleWrap('~~'), { hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
-    C('fmt:code', '서식', '인라인 코드', () => toggleWrap('`'), { hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
-    C('fmt:ruby', '서식', '읽기 표기 넣기  {漢字|한자}', insertRuby, { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading' }),
-    C('fmt:link', '서식', '링크 넣기', insertLink, { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url' }),
-    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => toggleWrap('[[', ']]'), { when: hasEditor, keywords: 'wikilink internal link' }),
-    C('fmt:task', '서식', '할 일 체크 전환', toggleTask, { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
-    C('fmt:quote', '서식', '인용문', toggleQuote, { when: hasEditor, keywords: 'quote blockquote' }),
-    C('fmt:codeblock', '서식', '코드 블록 넣기', insertCodeBlock, { when: hasEditor, keywords: 'code block fence' }),
-    C('fmt:h1', '서식', '제목 1', () => setHeading(1), { when: hasEditor, keywords: 'heading 1' }),
-    C('fmt:h2', '서식', '제목 2', () => setHeading(2), { when: hasEditor, keywords: 'heading 2' }),
-    C('fmt:h3', '서식', '제목 3', () => setHeading(3), { when: hasEditor, keywords: 'heading 3' }),
-    C('fmt:h0', '서식', '본문으로 (제목 없애기)', () => setHeading(0), { when: hasEditor, keywords: 'paragraph normal text' }),
+    C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
+    C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
+    C('fmt:highlight', '서식', '형광펜', () => run('wrap', '=='), { hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
+    C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
+    C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
+    C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
+    C('fmt:ruby', '서식', '읽기 표기 넣기  {漢字|한자}', () => run('insertRuby'), { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading' }),
+    C('fmt:link', '서식', '링크 넣기', () => run('insertLink'), { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url' }),
+    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { when: hasEditor, keywords: 'wikilink internal link' }),
+    C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
+    C('fmt:quote', '서식', '인용문', () => run('toggleQuote'), { when: hasEditor, keywords: 'quote blockquote' }),
+    C('fmt:codeblock', '서식', '코드 블록 넣기', () => run('insertCodeBlock'), { when: hasEditor, keywords: 'code block fence' }),
+    C('fmt:h1', '서식', '제목 1', () => run('setHeading', 1), { when: hasEditor, keywords: 'heading 1' }),
+    C('fmt:h2', '서식', '제목 2', () => run('setHeading', 2), { when: hasEditor, keywords: 'heading 2' }),
+    C('fmt:h3', '서식', '제목 3', () => run('setHeading', 3), { when: hasEditor, keywords: 'heading 3' }),
+    C('fmt:h0', '서식', '본문으로 (제목 없애기)', () => run('setHeading', 0), { when: hasEditor, keywords: 'paragraph normal text' }),
+    C('fmt:sup', '서식', '위첨자  ^ ^', () => run('wrap', '^'), { when: hasEditor, keywords: 'superscript' }),
+    C('fmt:sub', '서식', '아래첨자  ~ ~', () => run('wrap', '~'), { when: hasEditor, keywords: 'subscript' }),
+    C('fmt:kbd', '서식', '키 표시  {{Ctrl+C}}', () => run('wrap', '{{', '}}'), { when: hasEditor, keywords: 'keyboard key kbd' }),
+    C('fmt:comment', '서식', '주석  %% %%', () => run('wrap', '%%'), { hotkey: 'Mod+Slash', when: hasEditor, keywords: 'comment hide' }),
+    C('fmt:math', '서식', '수식  $ $', () => run('wrap', '$'), { hotkey: 'Mod+KeyM', when: hasEditor, keywords: 'math latex katex inline' }),
+    C('fmt:mathblock', '서식', '수식 블록  $$', () => run('insertMathBlock'), { when: hasEditor, keywords: 'math block latex display' }),
+    C('fmt:callout', '서식', '콜아웃 넣기  > [!note]', () => insertCallout(), { when: hasEditor, icon: 'info', keywords: 'callout admonition note' }),
 
     C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
     C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', keywords: 'open folder directory disk vault' }),
@@ -1103,7 +1165,7 @@
   }
 
   function openPalette() {
-    const restoreTarget = document.activeElement === el.src ? el.src : null;
+    const restoreTarget = editor.hasFocus() ? editor : null;
     modal.open({
       placeholder: '명령을 입력하세요…  (초성 검색 가능: ㅎㄱㅍ)',
       emptyText: '일치하는 명령이 없습니다.',
@@ -1137,7 +1199,7 @@
             aux: (recent ? '<span class="s-badge">최근</span>' : '') + (c.hotkey ? hotkeyLabel(c.hotkey).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : ''),
             keepFocus: !!restoreTarget,
             run: () => {
-              if (restoreTarget && c.when === hasEditor) restoreTarget.focus({ preventScroll: true });
+              if (restoreTarget && c.when === hasEditor) restoreTarget.focus();
               runCommand(c.id);
             }
           };
@@ -1204,7 +1266,7 @@
     const name = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     const path = resolve(name);
     if (path) open(path);
-    else createFile(name + '.md', '').then((p) => { open(p); el.src.focus(); });
+    else createFile(name + '.md', '').then((p) => { open(p); editor.focus(); });
   }
   function focusTitle() {
     if (!current) return;
@@ -1236,10 +1298,35 @@
     saveSettings();
     renderView();
     renderPreview();
-    if (m !== 'read') { paintEditor(); el.src.focus({ preventScroll: true }); }
+    renderStatus();
+    if (m !== 'read') editor.focus();
+  }
+  function toggleLive() {
+    settings.livePreview = settings.livePreview === false;
+    saveSettings();
+    editor.setLivePreview(settings.livePreview);
+    if (settings.mode === 'read') setMode(settings.lastEditMode || 'edit');
+    renderStatus();
+    notice(settings.livePreview ? '라이브 프리뷰' : '소스 모드', 1200);
+  }
+  function insertCallout() {
+    const types = [['note', '메모'], ['info', '정보'], ['tip', '팁'], ['success', '성공'], ['question', '질문'], ['warning', '주의'],
+      ['danger', '위험'], ['bug', '버그'], ['example', '예시'], ['quote', '인용'], ['abstract', '요약'], ['todo', '할 일'], ['failure', '실패']];
+    modal.open({
+      placeholder: '콜아웃 종류…',
+      help: [['↑ ↓', '이동'], ['↵', '넣기'], ['esc', '닫기']],
+      items: (q) => types.map(([type, ko]) => ({ type, ko, m: q.trim() ? (fuzzy(q, type + ' ' + ko)) : { idx: [] } })).filter((x) => x.m).map((x) => {
+        const info = FluoriteSyntax.calloutInfo(x.type);
+        return {
+          html: '<span class="callout-chip" style="--callout-color:' + info.color + '">' + FluoriteSyntax.calloutIconSvg(x.type) + '</span>' + esc(x.ko) + ' <span class="s-group">' + x.type + '</span>',
+          keepFocus: true,
+          run: () => { editor.focus(); run('insertCallout', x.type); }
+        };
+      })
+    });
   }
   function toggleMode() { setMode(settings.mode === 'read' ? (settings.lastEditMode || 'split') : 'read'); }
-  function showRight(tab) { settings.rightTab = tab; settings.right = true; saveSettings(); renderView(); renderRight(); }
+  function showRight(name) { settings.rightTab = name; settings.right = true; saveSettings(); renderView(); renderRight(); }
   function toggleTheme() {
     settings.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     saveSettings();
@@ -1251,8 +1338,8 @@
     renderView();
     notice('글자 크기 ' + settings.fontSize + 'px', 1200);
   }
-  function back() { if (history.i > 0) { history.i--; open(history.stack[history.i], { push: false }); } }
-  function forward() { if (history.i < history.stack.length - 1) { history.i++; open(history.stack[history.i], { push: false }); } }
+  function back() { const h = tab().history; if (h.i > 0) { h.i--; open(h.stack[h.i], { push: false }); } }
+  function forward() { const h = tab().history; if (h.i < h.stack.length - 1) { h.i++; open(h.stack[h.i], { push: false }); } }
   function collapseAll() {
     const folders = new Set();
     for (const p of files.keys()) { const parts = p.split('/'); for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join('/')); }
@@ -1330,12 +1417,21 @@
     vault = v;
     files = loaded;
     rebuildIndex();
-    history.stack = []; history.i = -1;
+    editor.close();
     current = null;
     settings.recentFiles = settings.recentFiles.filter((p) => files.has(p));
-    const last = (settings.lastOpenByVault || {})[vaultKey(vault)];
-    const first = last && files.has(last) ? last : recentPaths()[0];
-    if (first) open(first); else renderAll();
+    // 보관함마다 열어 둔 탭을 되살린다
+    const saved = (settings.tabsByVault || {})[vaultKey(vault)];
+    const paths = saved && saved.paths ? saved.paths.filter((p) => p == null || files.has(p)) : [];
+    if (paths.length) {
+      tabs = paths.map((p) => newTabObj(p));
+      activateTab(Math.min(saved.active || 0, tabs.length - 1));
+    } else {
+      const last = (settings.lastOpenByVault || {})[vaultKey(vault)];
+      const first = last && files.has(last) ? last : recentPaths()[0];
+      tabs = [newTabObj(first || null)];
+      activateTab(0);
+    }
   }
 
   // 다른 프로그램에서 고친 파일을 창으로 돌아올 때 반영한다
@@ -1351,19 +1447,20 @@
         if (!cur) { files.set(p, f); changed = true; }
         else if (!pending.has(p) && cur.content !== f.content) {
           cur.content = f.content; cur.mtime = f.mtime; changed = true;
-          if (p === current) setEditorValue(f.content, true);
+          editor.replaceText(p, f.content);
         }
       }
       for (const [p, f] of Array.from(files)) {
         if (!fresh.has(p) && !pending.has(p) && Date.now() - f.mtime > 3000) {
           files.delete(p); changed = true;
-          if (p === current) current = null;
+          editor.forget(p);
+          tabs.forEach((tb) => { if (tb.path === p) tb.path = null; });
         }
       }
       if (changed) {
         rebuildIndex();
-        if (!current) { const n = recentPaths()[0]; if (n) open(n, { push: false }); else renderAll(); }
-        else { renderAll(); }
+        if (current && !files.has(current)) activateTab(activeTab);
+        else renderAll();
       }
     } catch (e) { /* 폴더가 잠시 없을 수 있다 */ }
     rescanning = false;
@@ -1393,17 +1490,20 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  function htmlDocument() {
+  async function htmlDocument() {
     const name = baseName(current);
-    const body = sanitize(mdExport.render(files.get(current).content, { resolve }));
+    const text = files.get(current).content;
+    await warmCode(text);
+    const body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
+    const katexCss = /class="katex/.test(body) ? '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css">\n' : '';
     return '<!doctype html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-      '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
+      '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n' + katexCss + '<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
       '<h1 class="fl-title">' + esc(name) + '</h1>\n<article class="markdown-preview">\n' + body + '</article>\n</main>\n</body>\n</html>\n';
   }
-  function exportHTML() { download(baseName(current) + '.html', htmlDocument(), 'text/html;charset=utf-8'); }
+  function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
   function exportMD() { download(baseName(current) + '.md', files.get(current).content, 'text/markdown;charset=utf-8'); }
   function copyHTML() {
-    const html = sanitize(mdExport.render(files.get(current).content, { resolve }));
+    const html = sanitize(mdExport.render(files.get(current).content, { resolve, embed: renderEmbed }));
     (navigator.clipboard ? navigator.clipboard.writeText(html) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
       .then(() => notice('HTML 을 클립보드에 복사했습니다.'), (e) => notice(e.message));
   }
@@ -1415,32 +1515,13 @@
   /* ------------------------------------------------------------------
    * 이벤트
    * ------------------------------------------------------------------ */
-  el.src.addEventListener('input', () => {
-    if (!current) return;
-    const f = files.get(current);
-    f.content = el.src.value;
-    f.mtime = Date.now();
-    paintEditor();
-    scheduleSave(current);
-    schedulePreview();
-    requestAnimationFrame(ensureCaretVisible);
-  });
-  el.src.addEventListener('scroll', () => { el.src.scrollTop = 0; el.src.scrollLeft = 0; });
-  el.src.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.keyCode === 229) return;   // 한글 조합 중에는 건드리지 않는다
-    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (onEditorEnter()) e.preventDefault();
-    } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      onEditorTab(e.shiftKey);
-    }
-    if (/^(Arrow|Page|Home|End)/.test(e.key)) requestAnimationFrame(ensureCaretVisible);
-  });
-
   el.title.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); el.src.focus(); el.src.setSelectionRange(0, 0); }
-    else if (e.key === 'Escape') { el.title.value = baseName(current); el.src.focus(); }
+    if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      editor.focus();
+      editor.view.dispatch({ selection: { anchor: 0 } });
+    } else if (e.key === 'Escape') { el.title.value = baseName(current); editor.focus(); }
   });
   el.title.addEventListener('blur', commitTitle);
   // 제목은 여러 줄로 감싸 보이지만 줄바꿈은 넣지 않는다
@@ -1452,6 +1533,14 @@
 
   el.editorPane.addEventListener('scroll', syncFromEditor, { passive: true });
   el.previewPane.addEventListener('scroll', syncFromPreview, { passive: true });
+  // 편집기 아래 빈 곳을 누르면 글 끝으로
+  el.editorPane.addEventListener('mousedown', (e) => {
+    if (e.target === el.editorPane || e.target.classList.contains('sizer')) {
+      e.preventDefault();
+      editor.focus();
+      editor.view.dispatch({ selection: { anchor: editor.view.state.doc.length } });
+    }
+  });
 
   el.preview.addEventListener('click', (e) => {
     const box = e.target.closest('.task-list-item-checkbox');
@@ -1462,40 +1551,89 @@
       const m = LIST_RE.exec(lines[line] || '');
       if (m && m[4]) {
         lines[line] = m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ]' : '[x]') + m[4].slice(3) + lines[line].slice(m[0].length);
-        const next = lines.join('\n');
-        if (editorVisible()) {
-          // 되돌리기 기록을 남기도록 편집기를 통해 바꾼다
-          const v = el.src.value;
-          let start = 0; for (let i = 0; i < line; i++) start = v.indexOf('\n', start) + 1;
-          let end = v.indexOf('\n', start); if (end < 0) end = v.length;
-          const keep = [el.src.selectionStart, el.src.selectionEnd];
-          el.src.setSelectionRange(start, end);
-          insertText(lines[line]);
-          el.src.setSelectionRange(keep[0], keep[1]);
-        } else {
-          files.get(current).content = next;
-          setEditorValue(next);
-          scheduleSave(current);
-          renderPreview();
-        }
+        setContent(current, lines.join('\n'));
+        renderPreview();
         renderStatus();
       }
       return;
     }
+    const copy = e.target.closest('.fl-code-copy');
+    if (copy) {
+      const code = copy.parentElement.querySelector('code');
+      if (code && navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(() => { copy.textContent = '복사됨'; setTimeout(() => { copy.textContent = '복사'; }, 1200); });
+      return;
+    }
+    const tagEl = e.target.closest('a.tag');
+    if (tagEl) { e.preventDefault(); showTag(tagEl.dataset.tag); return; }
+    const embed = e.target.closest('.markdown-embed-title, .embed.is-unresolved');
+    if (embed) { const host = embed.closest('[data-href]'); if (host) navigate(host.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
     const a = e.target.closest('a');
     if (!a) return;
-    if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href); return; }
+    if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#')) return;
     e.preventDefault();
-    window.open(a.href, '_blank', 'noopener');
+    openExternal(a.href);
+  });
+  el.preview.addEventListener('auxclick', (e) => {
+    const a = e.target.closest('a.internal-link');
+    if (a && e.button === 1) { e.preventDefault(); navigate(a.dataset.href, { newTab: true }); }
   });
 
+  // 탭 막대
+  el.tabBar.addEventListener('mousedown', (e) => {
+    const close = e.target.closest('[data-close]');
+    const t = e.target.closest('[data-tab]');
+    if (close) { e.preventDefault(); e.stopPropagation(); closeTab(+close.dataset.close); return; }
+    if (!t) return;
+    if (e.button === 1) { e.preventDefault(); closeTab(+t.dataset.tab); return; }
+    if (e.button === 0 && +t.dataset.tab !== activeTab) activateTab(+t.dataset.tab);
+  });
+  el.tabBar.addEventListener('dblclick', (e) => { if (e.target === el.tabBar) newTab(); });
+  el.tabBar.addEventListener('contextmenu', (e) => {
+    const t = e.target.closest('[data-tab]');
+    if (!t) return;
+    e.preventDefault();
+    const i = +t.dataset.tab;
+    showMenu(e.clientX, e.clientY, [
+      { title: '닫기', icon: 'x', run: () => closeTab(i) },
+      { title: '다른 탭 모두 닫기', icon: 'x', run: () => { tabs = [tabs[i]]; activateTab(0); } },
+      { title: '오른쪽 탭 모두 닫기', icon: 'x', run: () => { tabs = tabs.slice(0, i + 1); activateTab(Math.min(activeTab, i)); } }
+    ]);
+  });
+  let dragTab = -1;
+  el.tabBar.addEventListener('dragstart', (e) => {
+    const t = e.target.closest('[data-tab]');
+    if (!t) return;
+    dragTab = +t.dataset.tab;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', 'tab');
+  });
+  el.tabBar.addEventListener('dragover', (e) => { if (dragTab >= 0) { e.preventDefault(); e.stopPropagation(); } });
+  el.tabBar.addEventListener('drop', (e) => {
+    if (dragTab < 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const t = e.target.closest('[data-tab]');
+    const to = t ? +t.dataset.tab : tabs.length - 1;
+    const activeObj = tab();
+    const [moved] = tabs.splice(dragTab, 1);
+    tabs.splice(to, 0, moved);
+    activeTab = tabs.indexOf(activeObj);
+    dragTab = -1;
+    renderTabs();
+    saveTabs();
+  });
+  el.tabBar.addEventListener('dragend', () => { dragTab = -1; });
+
+  el.tree.addEventListener('mousedown', (e) => {
+    const item = e.target.closest('.tree-item');
+    if (item && item.dataset.path && e.button === 1) { e.preventDefault(); open(item.dataset.path, { newTab: true }); }
+  });
   el.tree.addEventListener('click', (e) => {
     const item = e.target.closest('.tree-item');
     if (!item) return;
     if (item.dataset.path) {
-      open(item.dataset.path);
+      open(item.dataset.path, { newTab: e.ctrlKey || e.metaKey });
       if (isPhone()) { settings.left = false; renderView(); }
     } else if (item.dataset.folder) {
       const f = item.dataset.folder;
@@ -1520,6 +1658,7 @@
       const p = item.dataset.path;
       showMenu(e.clientX, e.clientY, [
         { title: '열기', icon: 'file', run: () => open(p) },
+        { title: '새 탭에서 열기', icon: 'plus', run: () => open(p, { newTab: true }) },
         { title: '이름 바꾸기', icon: 'rename', run: () => { open(p); focusTitle(); } },
         { title: '같은 폴더에 새 노트', icon: 'file-plus', run: () => newNote(folderOf(p)) },
         '-',
@@ -1587,9 +1726,9 @@
     if (modal.cfg) return;
     for (const c of commands) {
       if (c.hotkey && matchHotkey(e, c.hotkey)) {
-        if (c.when === hasEditor && document.activeElement !== el.src) {
-          if (!hasEditor()) continue;
-          el.src.focus({ preventScroll: true });
+        if (c.when === hasEditor && !editor.hasFocus()) {
+          if (!hasEditor() || document.activeElement === el.title) continue;
+          editor.focus();
         }
         if (runCommand(c.id)) { e.preventDefault(); e.stopPropagation(); }
         return;
@@ -1669,5 +1808,8 @@
   start();
 
   // 디버그·테스트용
-  window.fluorite = { commands, runCommand, open, files: () => files, fuzzy, highlightSource, get current() { return current; } };
+  window.fluorite = {
+    commands, runCommand, open, navigate, editor, files: () => files, fuzzy,
+    get current() { return current; }, get tabs() { return tabs.map((t) => t.path); }, get activeTab() { return activeTab; }
+  };
 })();

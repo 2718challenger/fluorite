@@ -61,4 +61,30 @@ assert.ok(sm.includes('<h1 data-line="0">') && sm.includes('<p data-line="2">') 
 
 // HTML 은 이스케이프
 assert.strictEqual(r('{<b>|x}'), '<ruby>&lt;b&gt;<rp>(</rp><rt>x</rt><rp>)</rp></ruby>'); n++;
+// 위첨자·아래첨자·키
+const md2 = createParser({ katex: require('katex') });
+const r2 = (x) => md2.renderInline(x);
+assert.strictEqual(r2('H~2~O x^2^'), 'H<sub>2</sub>O x<sup>2</sup>'); n++;
+assert.strictEqual(r2('~~취소~~ a~b c~'), '<s>취소</s> a~b c~'); n++;
+assert.strictEqual(r2('{{Ctrl+Shift+P}} {{Ctrl++}}'), '<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> <kbd>Ctrl</kbd>+<kbd>+</kbd>'); n++;
+// 태그·블록 ID·주석
+assert.strictEqual(r2('#과제 #123 a#b'), '<a href="#" class="tag" data-tag="과제">#과제</a> #123 a#b'); n++;
+assert.strictEqual(r2('문단 ^blk-1'), '문단 <span class="block-id" id="^blk-1" data-block-id="blk-1"></span>'); n++;
+assert.strictEqual(r2('앞 %%숨김%% 뒤'), '앞  뒤'); n++;
+assert.strictEqual(md2.render('%%\n여러 줄\n\n주석\n%%\n\n끝'), '<p>끝</p>\n'); n++;
+// 수식
+assert.ok(r2('$E=mc^2$').includes('class="katex"')); n++;
+assert.strictEqual(r2('$5 와 $10'), '$5 와 $10'); n++;
+assert.ok(md2.render('$$\n\\frac{a}{b}\n$$').startsWith('<div class="math math-block">')); n++;
+// 콜아웃
+const co = md2.render('> [!warning]- 조심\n> 본문 **굵게**');
+assert.ok(co.startsWith('<details class="callout is-collapsible" data-callout="warning"') && co.includes('<span class="callout-title-inner">조심</span>') && co.includes('<p>본문 <strong>굵게</strong></p>'), co); n++;
+assert.ok(md2.render('> [!tip]\n> 팁').includes('<span class="callout-title-inner">Tip</span>')); n++;
+assert.ok(md2.render('> 그냥 인용').startsWith('<blockquote>')); n++;
+// 임베드
+assert.strictEqual(r2('![[그림.png|200]]'), '<img src="%EA%B7%B8%EB%A6%BC.png" alt="그림.png" width="200">'); n++;
+assert.strictEqual(md2.renderInline('![[노트]]', { embed: (t) => '<E:' + t + '>' }), '<E:노트>'); n++;
+// 코드 블록 언어 이름
+const mc = createParser({ codeLabels: true, codeLabel: (l) => l === 'py' ? 'Python' : l });
+assert.strictEqual(mc.render('```py\nx = 1\n```'), '<div class="fl-code" data-lang="py"><span class="fl-code-lang">Python</span><pre><code class="language-py">x = 1\n</code></pre></div>\n'); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

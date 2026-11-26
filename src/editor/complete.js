@@ -1,0 +1,147 @@
+// Fluorite 자동완성 – [[링크]], ![[임베드]], #태그, > [!콜아웃], ```언어, 수식 \명령
+import { snippetCompletion } from '@codemirror/autocomplete';
+import { syntaxTree } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
+
+// 커서 위치가 코드 안인지 / 수식 안인지
+function nodeChain(state, pos) {
+  const names = [];
+  for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) names.push(n.name);
+  return names;
+}
+const inCode = (state, pos) => nodeChain(state, pos).some((n) => n === 'FencedCode' || n === 'InlineCode' || n === 'CodeBlock' || n === 'CodeText');
+function inMath(state, pos) {
+  if (nodeChain(state, pos).some((n) => n === 'InlineMath' || n === 'DisplayMath' || n === 'MathBlock')) return true;
+  // 아직 닫히지 않은 $…  (쓰는 중)
+  const line = state.doc.lineAt(pos);
+  const before = line.text.slice(0, pos - line.from).replace(/\\\$/g, '');
+  return (before.match(/\$/g) || []).length % 2 === 1;
+}
+
+// 점수 순으로 거른다 (opts.fuzzy: 한글 초성까지 맞추는 앱의 검색 함수)
+function rank(fuzzy, query, items, key = (x) => x.label) {
+  if (!query) return items.map((x, i) => Object.assign({ boost: -i / 1000 }, x));
+  const out = [];
+  for (const it of items) {
+    const m = fuzzy(query, key(it));
+    if (m) out.push(Object.assign({}, it, { boost: Math.max(-99, Math.min(99, m.score / 2)) }));
+  }
+  return out;
+}
+
+const CALLOUT_TYPES = [
+  ['note', '메모'], ['info', '정보'], ['tip', '팁'], ['success', '성공'], ['question', '질문'], ['warning', '주의'],
+  ['danger', '위험'], ['failure', '실패'], ['bug', '버그'], ['example', '예시'], ['quote', '인용'], ['abstract', '요약'], ['todo', '할 일']
+];
+
+// 자주 쓰는 LaTeX 명령 (${} 는 Tab 으로 옮겨 다니는 입력 칸)
+const LATEX = [
+  ['\\frac{${분자}}{${분모}}', '\\frac', '분수'], ['\\sqrt{${}}', '\\sqrt', '제곱근'], ['\\sqrt[${n}]{${}}', '\\sqrt[n]', 'n제곱근'],
+  ['\\sum_{${i=1}}^{${n}}', '\\sum', '합'], ['\\prod_{${i=1}}^{${n}}', '\\prod', '곱'], ['\\int_{${a}}^{${b}}', '\\int', '적분'],
+  ['\\lim_{${x \\to 0}}', '\\lim', '극한'], ['\\vec{${}}', '\\vec', '벡터'], ['\\overline{${}}', '\\overline', '윗줄'],
+  ['\\hat{${}}', '\\hat', '모자'], ['\\mathrm{${}}', '\\mathrm', '로만체'], ['\\text{${}}', '\\text', '글자'],
+  ['\\left( ${} \\right)', '\\left(', '큰 괄호'], ['\\begin{pmatrix}\n${} \\\\\n\\end{pmatrix}', '\\pmatrix', '행렬'],
+  ['\\begin{cases}\n${} \\\\\n\\end{cases}', '\\cases', '경우'], ['\\begin{aligned}\n${} \\\\\n\\end{aligned}', '\\aligned', '정렬']
+];
+const LATEX_SYMBOLS = ('alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi psi omega ' +
+  'Gamma Delta Theta Lambda Pi Sigma Phi Psi Omega infty partial nabla pm mp times div cdot leq geq neq approx equiv sim propto ' +
+  'to rightarrow leftarrow Rightarrow Leftrightarrow mapsto in notin subset subseteq cup cap emptyset forall exists neg land lor ' +
+  'angle perp parallel degree circ cdots ldots log ln sin cos tan exp max min quad qquad').split(' ');
+
+export function fluoriteCompletions(o) {
+  const fuzzy = o.fuzzy || ((q, t) => (t.toLowerCase().includes(q.toLowerCase()) ? { score: 1 } : null));
+
+  // [[노트]], [[노트#제목]], [[노트#^블록]], ![[그림.png]]
+  function links(ctx) {
+    const m = ctx.matchBefore(/!?\[\[[^\[\]\n]*$/);
+    if (!m || inCode(ctx.state, ctx.pos)) return null;
+    const embed = m.text.startsWith('!');
+    const start = m.from + (embed ? 3 : 2);
+    const inner = ctx.state.sliceDoc(start, ctx.pos);
+    if (inner.includes('|')) return null;
+    const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) === ']]';
+    const close = closed ? '' : ']]';
+    const hash = inner.indexOf('#');
+    if (hash >= 0) {
+      const note = inner.slice(0, hash);
+      const rest = inner.slice(hash + 1);
+      if (rest.startsWith('^')) {
+        const blocks = o.noteBlocks(note).map((b) => ({ label: b.id, detail: b.text, apply: b.id + close, type: 'constant' }));
+        return { from: start + hash + 2, options: rank(fuzzy, rest.slice(1), blocks), filter: false };
+      }
+      const heads = o.noteHeadings(note).map((h) => ({ label: h.text, detail: 'H' + h.level, apply: h.text + close, type: 'property' }));
+      return { from: start + hash + 1, options: rank(fuzzy, rest, heads), filter: false };
+    }
+    if (!ctx.explicit && !inner && m.text.length < 2) return null;
+    const targets = o.linkTargets(embed).map((t) => ({
+      label: t.label, detail: t.detail || '', type: t.type || 'text', apply: t.label + close
+    }));
+    const opts = rank(fuzzy, inner, targets);
+    if (inner.trim() && !/^[ㄱ-ㅎ\s]+$/.test(inner) && !targets.some((t) => t.label.toLowerCase() === inner.trim().toLowerCase())) {
+      opts.push({ label: inner.trim(), detail: '새 노트 만들기', apply: inner.trim() + close, boost: -99, type: 'keyword' });
+    }
+    return { from: start, options: opts, filter: false };
+  }
+
+  // #태그
+  function tags(ctx) {
+    const m = ctx.matchBefore(/(?:^|[\s(])#[\p{L}\p{N}_\/-]+$/u);
+    if (!m || inCode(ctx.state, ctx.pos) || inMath(ctx.state, ctx.pos)) return null;
+    const hashAt = m.from + m.text.indexOf('#');
+    const query = ctx.state.sliceDoc(hashAt + 1, ctx.pos);
+    if (/^\d+$/.test(query)) return null;
+    const list = o.tags().map(([tag, n]) => ({ label: tag, detail: n + '개 노트', type: 'keyword' }));
+    const opts = rank(fuzzy, query, list).filter((x) => x.label !== query);
+    return opts.length ? { from: hashAt + 1, options: opts, filter: false } : null;
+  }
+
+  // > [!콜아웃 종류]
+  function callouts(ctx) {
+    const m = ctx.matchBefore(/^\s{0,3}(?:>\s?)+\[![\w-]*$/);
+    if (!m) return null;
+    const at = m.from + m.text.lastIndexOf('[!') + 2;
+    const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 1) === ']';
+    return {
+      from: at,
+      options: CALLOUT_TYPES.map(([type, ko]) => ({
+        label: type, detail: ko, type: 'enum',
+        // 이미 닫힌 ] 가 있으면 덮어쓰고 커서를 제목 자리로
+        apply: (view, c, from, to) => {
+          const end = closed ? to + 1 : to;
+          view.dispatch({ changes: { from, to: end, insert: type + '] ' }, selection: { anchor: from + type.length + 2 } });
+        }
+      })),
+      validFor: /^[\w-]*$/
+    };
+  }
+
+  // ```언어
+  const langOptions = [];
+  for (const d of languages) {
+    const name = (d.alias[0] || d.name).toLowerCase().replace(/\s+/g, '');
+    langOptions.push({ label: name, detail: d.name, type: 'type' });
+  }
+  function codeLang(ctx) {
+    const m = ctx.matchBefore(/^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]*$/);
+    if (!m) return null;
+    const at = m.from + /^\s{0,3}(?:`{3,}|~{3,})/.exec(m.text)[0].length;
+    // 닫는 펜스 줄(이미 열린 코드 블록 안)에서는 띄우지 않는다
+    const line = ctx.state.doc.lineAt(ctx.pos);
+    if (line.number > 1 && inCode(ctx.state, line.from - 1) && !/^\s{0,3}(`{3,}|~{3,})\S/.test(line.text)) {
+      const prev = syntaxTree(ctx.state).resolveInner(line.from - 1, -1);
+      if (prev && /Code/.test(prev.name)) return null;
+    }
+    return { from: at, options: langOptions, validFor: /^[\w+#.-]*$/ };
+  }
+
+  // 수식 안의 \명령
+  const latexOptions = LATEX.map(([tpl, label, ko]) => snippetCompletion(tpl.replace(/\$\{([^}]*)\}/g, (s, p) => '${' + p + '}'), { label, detail: ko, type: 'function' }))
+    .concat(LATEX_SYMBOLS.map((s) => ({ label: '\\' + s, type: 'constant' })));
+  function latex(ctx) {
+    const m = ctx.matchBefore(/\\[A-Za-z]*$/);
+    if (!m || !inMath(ctx.state, ctx.pos)) return null;
+    return { from: m.from, options: latexOptions, validFor: /^\\[A-Za-z]*$/ };
+  }
+
+  return [links, tags, callouts, codeLang, latex];
+}

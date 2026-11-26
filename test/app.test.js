@@ -38,11 +38,21 @@ const path = require('path');
   ok('새 노트(Ctrl+N)가 실제 .md 파일로 저장');
   const prev = await win.$eval('#preview', (e) => e.innerHTML);
   assert.ok(prev.includes('💎') && prev.includes('<b class="x">굵게</b>') && prev.includes('©') && prev.includes('<mark>'), prev);
-  const hl = await win.$eval('#hl', (e) => e.innerHTML);
-  assert.ok(hl.includes('cm-uni') && hl.includes('cm-tag') && hl.includes('cm-attr') && hl.includes('cm-str') && hl.includes('cm-entity'), hl);
-  ok('유니코드 표기·HTML·문자 참조: 미리보기 변환 + 편집기 색 구분');
+  ok('유니코드 표기·HTML·문자 참조 미리보기 변환');
+
+  // 그림 임베드: 보관함 안 그림을 이름만으로 찾아 실제 파일로 보여 준다
+  fs.mkdirSync(path.join(root, '첨부'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '..', 'build', 'icon.png'), path.join(root, '첨부', '결정.png'));
+  await win.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await win.waitForTimeout(400);
+  await win.evaluate(() => { const v = window.fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n![[결정.png|64]]\n' } }); v.contentDOM.blur(); });
+  await win.waitForTimeout(800);
+  const img = await win.evaluate(() => { const i = document.querySelector('.cm-fl-embed img') || document.querySelector('#preview img'); return i && { src: i.src, w: i.naturalWidth }; });
+  assert.ok(img && img.src.startsWith('file://') && img.w > 0, JSON.stringify(img));
+  ok('![[그림.png]] 임베드가 보관함의 실제 그림을 표시');
 
   // 이름 바꾸기 → 파일 이름 변경 (휴지통 아님)
+  await win.waitForTimeout(800);
   await win.keyboard.press('F2'); await win.keyboard.type('앱 테스트2'); await win.keyboard.press('Enter');
   await win.waitForTimeout(400);
   assert.ok(!fs.existsSync(f) && fs.existsSync(path.join(root, '앱 테스트2.md')));
@@ -65,13 +75,16 @@ const path = require('path');
   await win.keyboard.press('Escape');
 
   // 다시 켜면 같은 보관함과 마지막 노트
+  await win.evaluate(() => window.fluorite.runCommand('tab:split-open'));
+  await win.waitForTimeout(300);
   await app.close();
   app = await launch();
   win = await app.firstWindow();
   await win.waitForFunction(() => window.fluorite && window.fluorite.current);
   assert.strictEqual(await win.evaluate(() => window.fluorite.current), 'Fluorite 문법 안내.md');
+  assert.deepStrictEqual(await win.evaluate(() => window.fluorite.tabs), ['Fluorite 문법 안내.md', 'Fluorite 문법 안내.md']);
   assert.ok(await win.evaluate(() => window.fluorite.files().has('앱 테스트2.md')));
-  ok('다시 실행하면 같은 보관함·마지막 노트로 열림');
+  ok('다시 실행하면 같은 보관함·탭·노트로 열림');
   await app.close();
 
   console.log(errs.length ? 'PAGE ERRORS:\n' + errs.join('\n') : '  페이지 오류 없음');
