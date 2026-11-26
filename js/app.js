@@ -11,6 +11,7 @@
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
   const native = window.fluoriteNative || null;   // 데스크톱 앱(Electron)에서만 있다
+  let APP_VERSION = window.FL_VERSION || '';
   if (native) document.body.classList.add('is-native');
 
   const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
@@ -31,7 +32,7 @@
     }
   };
 
-  const settings = Object.assign({
+  const SETTING_DEFAULTS = {
     theme: null,
     mode: 'split',
     lastEditMode: 'split',
@@ -45,7 +46,12 @@
     recentFiles: [],
     lastOpen: null,
     livePreview: true
-  }, store.get('fluorite.settings', {}));
+    ,
+    accent: 'green', lineHeight: 1.5, fontText: '', fontMono: '', lineNumbers: false, indent: 'tab', autocomplete: true,
+    spellcheck: false, autoPair: true, newNoteLocation: 'current', newNoteFolder: '', updateLinks: true, confirmDelete: true,
+    dailyFormat: 'YYYY-MM-DD', dailyFolder: '', dailyTemplate: '', restoreTabs: true, hotkeys: {}
+  };
+  const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
   const saveSettings = () => store.set('fluorite.settings', settings);
 
   /* ------------------------------------------------------------------
@@ -528,6 +534,10 @@
     tags: () => allTags(),
     fuzzy: (q, t) => fuzzy(q, t),
     autoPair: settings.autoPair !== false,
+    lineNumbers: !!settings.lineNumbers,
+    indent: settings.indent || 'tab',
+    autocomplete: settings.autocomplete !== false,
+    spellcheck: !!settings.spellcheck,
     onChange(path, text) {
       const f = files.get(path);
       if (!f) return;
@@ -763,7 +773,7 @@
     requestAnimationFrame(sizeTitle);
     el.view.classList.toggle('is-empty', !current);
     el.view.classList.toggle('full-width', !settings.readable);
-    document.documentElement.style.setProperty('--font-size', settings.fontSize + 'px');
+    applyCss();
     el.app.classList.toggle('no-left', !settings.left);
     el.app.classList.toggle('no-right', !settings.right);
     $$('[data-mode]').forEach((b) => b.classList.toggle('is-active', b.dataset.mode === settings.mode));
@@ -1072,6 +1082,8 @@
     C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks' }),
     C('app:toggle-left-sidebar', '보기', '왼쪽 사이드바 열기/닫기', () => { settings.left = !settings.left; saveSettings(); renderView(); }, { icon: 'panel-left', keywords: 'left sidebar' }),
     C('app:toggle-right-sidebar', '보기', '오른쪽 사이드바 열기/닫기', () => { settings.right = !settings.right; saveSettings(); renderView(); }, { icon: 'panel-right', keywords: 'right sidebar' }),
+    C('app:settings', '설정', '설정 열기', () => (settingsOpen() ? closeSettings() : openSettings()), { hotkey: 'Mod+Comma', icon: 'settings', keywords: 'settings preferences options' }),
+    C('app:hotkeys', '설정', '단축키 바꾸기', () => openSettings('hotkeys'), { icon: 'command', keywords: 'hotkeys shortcuts keyboard' }),
     C('app:toggle-theme', '모양', '다크 ↔ 라이트 테마 전환', toggleTheme, { icon: 'theme', keywords: 'theme dark light' }),
     C('app:readable', '모양', '읽기 폭 제한 켜기/끄기', () => { settings.readable = !settings.readable; saveSettings(); renderView(); }, { keywords: 'readable line length width' }),
     C('app:font-up', '모양', '글자 크게', () => setFont(1), { hotkey: 'Mod+Equal', keywords: 'font zoom in bigger' }),
@@ -1135,14 +1147,16 @@
     C('export:print', '내보내기', '인쇄 / PDF로 저장', printNote, { when: () => !!current, keywords: 'print pdf' }),
 
     C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
-    C('help:restore', '도움말', '안내 노트 다시 만들기', restoreWelcome, { keywords: 'welcome restore' })
+    C('help:restore', '도움말', '안내 노트 최신판으로 바꾸기', restoreWelcome, { keywords: 'welcome restore update guide' }),
+    C('help:about', '도움말', 'Fluorite 버전 보기', showAbout, { icon: 'info', keywords: 'about version' })
   ];
   const cmdById = new Map(commands.map((c) => [c.id, c]));
 
   function hotkeyLabel(hk) {
     return hk.split('+').map((k) => ({
       Mod: IS_MAC ? '⌘' : 'Ctrl', Shift: IS_MAC ? '⇧' : 'Shift', Alt: IS_MAC ? '⌥' : 'Alt',
-      ArrowLeft: '←', ArrowRight: '→', Enter: '↵', Backquote: '`', Equal: '=', Minus: '-'
+      ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Enter: '↵', Backquote: '`', Equal: '=', Minus: '-',
+      Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Space: 'Space'
     }[k] || k.replace(/^Key|^Digit/, '')));
   }
   function matchHotkey(e, hk) {
@@ -1196,7 +1210,7 @@
           return {
             html: titleHtml,
             icon: c.icon || null,
-            aux: (recent ? '<span class="s-badge">최근</span>' : '') + (c.hotkey ? hotkeyLabel(c.hotkey).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : ''),
+            aux: (recent ? '<span class="s-badge">최근</span>' : '') + (hotkeyOf(c) ? hotkeyLabel(hotkeyOf(c)).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : ''),
             keepFocus: !!restoreTarget,
             run: () => {
               if (restoreTarget && c.when === hasEditor) restoreTarget.focus();
@@ -1249,7 +1263,9 @@
   }
 
   function newNote(folder) {
-    const where = folder != null ? folder : (current ? folderOf(current) : '');
+    const loc = settings.newNoteLocation || 'current';
+    const fixed = (settings.newNoteFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
+    const where = folder != null ? folder : loc === 'root' ? '' : loc === 'folder' ? fixed : (current ? folderOf(current) : '');
     const path = uniquePath(where, '제목 없음');
     createFile(path, '').then(() => { open(path); focusTitle(); });
   }
@@ -1262,11 +1278,14 @@
     });
   }
   function dailyNote() {
-    const d = new Date();
-    const name = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    const path = resolve(name);
-    if (path) open(path);
-    else createFile(name + '.md', '').then((p) => { open(p); editor.focus(); });
+    const name = cleanName(formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD')) || formatDate(new Date(), 'YYYY-MM-DD');
+    const folder = (settings.dailyFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
+    const full = (folder ? folder + '/' : '') + name + '.md';
+    if (files.has(full)) { open(full); return; }
+    if (!folder && resolve(name)) { open(resolve(name)); return; }
+    const tpl = settings.dailyTemplate ? resolve(settings.dailyTemplate) : null;
+    const body = tpl ? files.get(tpl).content.replace(/\{\{date\}\}/g, name) : '';
+    createFile(full, body).then((p) => { open(p); editor.focus(); });
   }
   function focusTitle() {
     if (!current) return;
@@ -1281,13 +1300,14 @@
     const folder = folderOf(current);
     const to = (folder ? folder + '/' : '') + name + '.md';
     const from = current;
-    const pr = renamePath(from, to);
+    const pr = renamePath(from, to, { updateLinks: settings.updateLinks !== false });
     if (current === to) { el.titleRead.textContent = name; renderAll(); }
     else el.title.value = baseName(current);
     await pr;
   }
   function askDelete(path) {
     if (!path) return;
+    if (settings.confirmDelete === false) { deletePath(path); return; }
     confirmAsk('“' + baseName(path) + '” 노트를 삭제할까요?', '삭제', () => deletePath(path));
   }
 
@@ -1377,7 +1397,9 @@
         { title: 'Fluorite 보관함 (브라우저)', icon: 'database', checked: vault.kind === 'local', run: useLocalVault },
         { title: vault.kind === 'fs' ? '폴더: ' + vault.name : '컴퓨터의 폴더 열기…', icon: 'folder-open', checked: vault.kind === 'fs', run: openFolder });
     }
-    items.push('-', { title: '안내 노트 다시 만들기', icon: 'help', run: restoreWelcome });
+    items.push('-', { title: '설정', icon: 'settings', run: () => openSettings() },
+      { title: '안내 노트 최신판으로 바꾸기', icon: 'help', run: restoreWelcome },
+      { label: 'Fluorite ' + APP_VERSION });
     showMenu(r.left, r.top - 8, items);
     // 아래쪽 버튼에서 위로 펼친다
     const mr = el.menu.getBoundingClientRect();
@@ -1416,13 +1438,14 @@
     const loaded = await v.load();
     vault = v;
     files = loaded;
+    await upgradeWelcome();
     rebuildIndex();
     editor.close();
     current = null;
     settings.recentFiles = settings.recentFiles.filter((p) => files.has(p));
     // 보관함마다 열어 둔 탭을 되살린다
     const saved = (settings.tabsByVault || {})[vaultKey(vault)];
-    const paths = saved && saved.paths ? saved.paths.filter((p) => p == null || files.has(p)) : [];
+    const paths = saved && saved.paths && settings.restoreTabs !== false ? saved.paths.filter((p) => p == null || files.has(p)) : [];
     if (paths.length) {
       tabs = paths.map((p) => newTabObj(p));
       activateTab(Math.min(saved.active || 0, tabs.length - 1));
@@ -1467,13 +1490,50 @@
   }
   window.addEventListener('focus', rescan);
 
+  /* 안내 노트 – 앱이 업데이트되면 새 판으로 */
+  function textHash(text) {
+    const t = text.replace(/\r\n/g, '\n');
+    let x = 0x811c9dc5;
+    for (let i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+    return x.toString(16);
+  }
+  const isOldWelcome = (p, text) => ((window.FL_WELCOME_OLD || {})[p] || []).includes(textHash(text));
+  // 손대지 않은 예전 판 안내 노트는 조용히 최신판으로 바꾼다 (보관함을 열 때)
+  async function upgradeWelcome() {
+    let n = 0;
+    for (const [p, c] of Object.entries(window.FL_WELCOME || {})) {
+      const f = files.get(p);
+      if (!f || f.content === c || !isOldWelcome(p, f.content)) continue;
+      f.content = c;
+      f.mtime = Date.now();
+      try { await vault.write(p, c); n++; } catch (e) { /* 다음에 다시 */ }
+    }
+    if (n) notice('안내 노트 ' + n + '개를 최신판(' + APP_VERSION + ')으로 바꿨습니다.', 4000);
+  }
+  // 명령: 안내 노트를 최신판으로. 직접 고친 노트는 “(이전 판)” 사본을 남긴다
   async function restoreWelcome() {
     let made = 0;
+    const kept = [];
     for (const [p, c] of Object.entries(window.FL_WELCOME || {})) {
-      if (!files.has(p)) { await createFile(p, c); made++; }
+      const f = files.get(p);
+      if (!f) { await createFile(p, c); made++; continue; }
+      if (f.content === c) continue;
+      if (!isOldWelcome(p, f.content)) {
+        const backup = uniquePath(folderOf(p), baseName(p) + ' (이전 판)');
+        await createFile(backup, f.content);
+        kept.push(baseName(backup));
+      }
+      setContent(p, c);
+      await flush(p);
+      made++;
     }
-    notice(made ? '안내 노트 ' + made + '개를 만들었습니다.' : '안내 노트가 이미 모두 있습니다.');
-    navigate('Fluorite에 오신 것을 환영합니다');
+    renderAll();
+    notice(made ? '안내 노트 ' + made + '개를 최신판으로 바꿨습니다.' + (kept.length ? ' 고친 내용은 “' + kept.join('”, “') + '”에 남겼습니다.' : '')
+      : '안내 노트가 이미 최신판입니다.', 5000);
+    navigate('Fluorite 문법 안내');
+  }
+  function showAbout() {
+    notice('Fluorite ' + APP_VERSION + (vault.root ? ' · 보관함: ' + vault.root : ''), 5000);
   }
 
   /* 내보내기 */
@@ -1510,6 +1570,307 @@
   function printNote() {
     if (settings.mode !== 'read') setMode('read');
     setTimeout(() => window.print(), 60);
+  }
+
+  /* ------------------------------------------------------------------
+   * 설정 창 (Ctrl+,)
+   * ------------------------------------------------------------------ */
+  const ACCENTS = [
+    ['green', '형석 그린', 152], ['teal', '형석 청록', 176], ['blue', '형석 파랑', 212],
+    ['violet', '형석 보라', 262], ['pink', '형석 분홍', 330], ['yellow', '형석 노랑', 44]
+  ];
+  const DEFAULT_TEXT_FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", sans-serif';
+  const DEFAULT_MONO_FONT = 'ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "SF Mono", Menlo, monospace';
+  const quoteFont = (name) => name.split(',').map((f) => f.trim()).filter(Boolean).map((f) => (/^["']|^[a-z-]+$/.test(f) ? f : '"' + f + '"')).join(', ');
+
+  // 모양·편집기 설정을 화면에 반영
+  function applySettings() {
+    applyCss();
+    if (typeof editor !== 'undefined') {
+      editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false, spellcheck: !!settings.spellcheck });
+    }
+  }
+  function applyCss() {
+    const root = document.documentElement.style;
+    const accent = ACCENTS.find((a) => a[0] === settings.accent);
+    root.setProperty('--accent-h', String(settings.accent === 'custom' && settings.accentHue != null ? settings.accentHue : (accent ? accent[2] : 152)));
+    root.setProperty('--font-size', settings.fontSize + 'px');
+    root.setProperty('--line-height', String(settings.lineHeight || 1.5));
+    root.setProperty('--font-text', settings.fontText ? quoteFont(settings.fontText) + ', ' + DEFAULT_TEXT_FONT : DEFAULT_TEXT_FONT);
+    root.setProperty('--font-mono', settings.fontMono ? quoteFont(settings.fontMono) + ', ' + DEFAULT_MONO_FONT : DEFAULT_MONO_FONT);
+  }
+  const hotkeyOf = (c) => (settings.hotkeys && Object.prototype.hasOwnProperty.call(settings.hotkeys, c.id) ? settings.hotkeys[c.id] : c.hotkey) || '';
+
+  const sEl = { root: $('#settings'), nav: $('#settings-nav'), body: $('#settings-body') };
+  let settingsTab = 'general';
+  let recording = null;            // 단축키 녹화 중인 명령 id
+  const settingsOpen = () => !sEl.root.hidden;
+
+  function h(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (k === 'html') n.innerHTML = v;
+      else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return n;
+  }
+  const changed = (key, value, after) => {
+    settings[key] = value;
+    saveSettings();
+    applySettings();
+    if (after) after();
+  };
+  function item(name, desc, control) {
+    return h('div', { class: 'setting-item' },
+      h('div', { class: 'setting-info' }, h('div', { class: 'setting-name' }, name), desc ? h('div', { class: 'setting-desc', html: desc }) : null),
+      h('div', { class: 'setting-control' }, control));
+  }
+  function toggle(key, def, after) {
+    const on = settings[key] === undefined ? def : !!settings[key];
+    const t = h('button', { class: 'toggle' + (on ? ' is-on' : ''), role: 'switch', 'aria-checked': String(on), 'data-key': key });
+    t.addEventListener('click', () => {
+      const v = !t.classList.contains('is-on');
+      t.classList.toggle('is-on', v);
+      t.setAttribute('aria-checked', String(v));
+      changed(key, v, after);
+    });
+    return t;
+  }
+  function dropdown(key, options, def, after) {
+    const cur = settings[key] == null ? def : settings[key];
+    const sel = h('select', { class: 'dropdown', 'data-key': key }, options.map(([v, label]) => h('option', { value: v, selected: String(v) === String(cur) }, label)));
+    sel.addEventListener('change', () => changed(key, sel.value === 'null' ? null : sel.value, after));
+    return sel;
+  }
+  function slider(key, min, max, step, def, fmt, after) {
+    const val = settings[key] == null ? def : settings[key];
+    const out = h('span', { class: 'slider-value' }, fmt(val));
+    const r = h('input', { type: 'range', min, max, step, value: val, 'data-key': key });
+    r.addEventListener('input', () => { out.textContent = fmt(+r.value); changed(key, +r.value, after); });
+    return h('div', { class: 'slider' }, r, out);
+  }
+  function textInput(key, placeholder, after, listId) {
+    const inp = h('input', { type: 'text', class: 'text-input', placeholder, value: settings[key] || '', spellcheck: 'false', 'data-key': key, list: listId || null });
+    let t = 0;
+    inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => changed(key, inp.value.trim(), after), 250); });
+    return inp;
+  }
+  const button = (label, fn, cls) => h('button', { class: 'mod-button' + (cls ? ' ' + cls : ''), onclick: fn }, label);
+  const heading = (text) => h('div', { class: 'setting-heading' }, text);
+
+  const SECTIONS = [
+    ['general', '일반', 'info'], ['editor', '편집기', 'pencil'], ['appearance', '모양', 'sun'],
+    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['hotkeys', '단축키', 'command']
+  ];
+  function renderSettings() {
+    sEl.nav.innerHTML = '';
+    sEl.nav.append(h('div', { class: 'settings-nav-title' }, '설정'));
+    SECTIONS.forEach(([id, name, icon]) => sEl.nav.append(h('button', {
+      class: 'settings-nav-item' + (id === settingsTab ? ' is-active' : ''), 'data-section': id,
+      onclick: () => { settingsTab = id; recording = null; renderSettings(); }
+    }, h('span', { class: 'settings-nav-icon', html: flIcon(icon, 16) }), name)));
+    const body = sEl.body;
+    body.innerHTML = '';
+    body.scrollTop = 0;
+    const title = SECTIONS.find((s) => s[0] === settingsTab)[1];
+    body.append(h('h2', { class: 'settings-title' }, title));
+    ({ general, editor: editorSection, appearance, files: filesSection, daily, hotkeys: hotkeySection })[settingsTab](body);
+  }
+
+  function general(b) {
+    b.append(
+      item('버전', 'Fluorite ' + esc(APP_VERSION || '') + (native ? ' · 데스크톱 앱' : ' · 브라우저'), button('안내 노트 최신판으로', restoreWelcome)),
+      item('보관함', esc(vault.root || vault.name) + '<br>노트 ' + files.size + '개',
+        h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
+      item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 다시 엽니다.', toggle('restoreTabs', true)),
+      item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트는 바뀌지 않습니다.', button('초기화', () => {
+        confirmAsk('설정을 모두 처음 값으로 되돌릴까요?', '초기화', () => {
+          const keep = { tabsByVault: settings.tabsByVault, recentFiles: settings.recentFiles, lastOpenByVault: settings.lastOpenByVault };
+          for (const k of Object.keys(settings)) delete settings[k];
+          Object.assign(settings, SETTING_DEFAULTS, keep);
+          saveSettings(); applySettings(); applyTheme(); editor.setLivePreview(true); editor.setAutoPair(true); renderAll();
+          openSettings('general');
+          notice('설정을 처음 값으로 되돌렸습니다.');
+        });
+      }, 'mod-warning'))
+    );
+  }
+
+  function editorSection(b) {
+    b.append(
+      item('보기 방식', '노트를 보여 주는 방식입니다. <code>Ctrl+E</code> 로 편집과 읽기를 오갑니다.', dropdown('mode', [['edit', '편집'], ['split', '분할 (편집 + 미리보기)'], ['read', '읽기']], 'split', () => setMode(settings.mode))),
+      item('라이브 프리뷰', '편집하면서 서식을 바로 그립니다. 끄면 마크다운 원문만 보이는 소스 모드가 됩니다.',
+        toggle('livePreview', true, () => { editor.setLivePreview(settings.livePreview); renderStatus(); })),
+      item('읽기 폭 제한', '글 줄이 너무 길어지지 않게 가운데 좁게 보여 줍니다.', toggle('readable', true, renderView)),
+      item('줄 번호', '편집기 왼쪽에 줄 번호를 보여 줍니다.', toggle('lineNumbers', false)),
+      heading('입력'),
+      item('자동완성', '<code>[[</code> 노트, <code>#</code> 태그, <code>> [!</code> 콜아웃, <code>```</code> 언어, 수식의 <code>\\</code> 명령 후보를 띄웁니다.', toggle('autocomplete', true)),
+      item('괄호·기호 짝 맞추기', '괄호를 자동으로 닫고, 글자를 고른 채 <code>*</code> <code>=</code> 등을 치면 감쌉니다.',
+        toggle('autoPair', true, () => editor.setAutoPair(settings.autoPair))),
+      item('들여쓰기', '<code>Tab</code> 키로 넣는 들여쓰기입니다.', dropdown('indent', [['tab', '탭 문자'], ['2', '공백 2칸'], ['4', '공백 4칸']], 'tab')),
+      item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false))
+    );
+  }
+
+  function appearance(b) {
+    const accentRow = h('div', { class: 'swatches' });
+    ACCENTS.forEach(([id, name, hue]) => accentRow.append(h('button', {
+      class: 'swatch' + (settings.accent === id || (!settings.accent && id === 'green') ? ' is-active' : ''), title: name, 'aria-label': name,
+      style: '--swatch: hsl(' + hue + ', 58%, 46%)',
+      onclick: () => { changed('accent', id); renderSettings(); }
+    })));
+    const picker = h('input', { type: 'color', class: 'swatch-custom', title: '직접 고르기', value: settings.accentColor || '#2fb874' });
+    picker.addEventListener('input', () => {
+      settings.accentColor = picker.value;
+      settings.accentHue = hexToHue(picker.value);
+      changed('accent', 'custom');
+      accentRow.querySelectorAll('.swatch').forEach((s) => s.classList.remove('is-active'));
+    });
+    accentRow.append(picker);
+    const fonts = h('datalist', { id: 'font-list' }, ['Pretendard', '맑은 고딕', '나눔고딕', '나눔명조', '바탕', 'Noto Sans KR', 'Noto Serif KR', 'Segoe UI', 'Arial', 'Georgia'].map((f) => h('option', { value: f })));
+    const monos = h('datalist', { id: 'mono-list' }, ['D2Coding', 'Consolas', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', '나눔고딕코딩'].map((f) => h('option', { value: f })));
+    b.append(fonts, monos,
+      item('테마', '시스템을 고르면 Windows 의 다크/라이트 설정을 따릅니다.',
+        dropdown('theme', [['null', '시스템 설정 따르기'], ['dark', '다크'], ['light', '라이트']], 'null', applyTheme)),
+      item('강조색', '체크박스·링크·태그·활성 탭 등에 쓰는 색입니다. 기본은 형석 그린입니다.', accentRow),
+      heading('글꼴'),
+      item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code> 로도 바꿉니다.', slider('fontSize', 12, 26, 1, 16, (v) => v + 'px')),
+      item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
+      item('본문 글꼴', '비워 두면 기본 글꼴(Segoe UI · 맑은 고딕)을 씁니다. 쉼표로 여러 개를 적을 수 있습니다.', textInput('fontText', '기본', null, 'font-list')),
+      item('코드 글꼴', '코드 블록과 <code>인라인 코드</code> 에 씁니다.', textInput('fontMono', '기본', null, 'mono-list'))
+    );
+  }
+
+  function filesSection(b) {
+    const folderInput = textInput('newNoteFolder', '예: 받은 편지함');
+    folderInput.disabled = settings.newNoteLocation !== 'folder';
+    b.append(
+      item('새 노트 위치', '새 노트(<code>Ctrl+N</code>)를 만들 폴더입니다.', dropdown('newNoteLocation',
+        [['current', '지금 노트와 같은 폴더'], ['root', '보관함 최상위'], ['folder', '아래에 지정한 폴더']], 'current',
+        () => { folderInput.disabled = settings.newNoteLocation !== 'folder'; })),
+      item('새 노트 폴더', '“지정한 폴더”를 골랐을 때 씁니다. 없으면 만듭니다.', folderInput),
+      item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
+      item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true))
+    );
+  }
+
+  function daily(b) {
+    const preview = h('span', { class: 'setting-preview' }, formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD'));
+    const fmt = textInput('dailyFormat', 'YYYY-MM-DD', () => { preview.textContent = formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD'); });
+    b.append(
+      item('날짜 형식', '<code>YYYY</code> 연 · <code>MM</code> 월 · <code>DD</code> 일 · <code>ddd</code> 요일(월) · <code>dddd</code> 요일(월요일)',
+        h('div', { class: 'control-col' }, fmt, preview)),
+      item('폴더', '오늘의 노트를 만들 폴더입니다. 비워 두면 보관함 최상위입니다.', textInput('dailyFolder', '예: 일기')),
+      item('템플릿 노트', '새 오늘의 노트에 넣을 내용을 가져올 노트 이름입니다. <code>{{date}}</code> 는 날짜로 바뀝니다.', textInput('dailyTemplate', '예: 일기 템플릿'))
+    );
+  }
+
+  function hotkeySection(b) {
+    const search = h('input', { type: 'search', class: 'text-input hotkey-search', placeholder: '명령 검색…', spellcheck: 'false' });
+    const list = h('div', { class: 'hotkey-list' });
+    const draw = () => {
+      list.innerHTML = '';
+      const q = search.value.trim();
+      commands.filter((c) => !q || fuzzy(q, c.group + ': ' + c.name)).forEach((c) => {
+        const hk = hotkeyOf(c);
+        const custom = settings.hotkeys && Object.prototype.hasOwnProperty.call(settings.hotkeys, c.id);
+        const chip = recording === c.id
+          ? h('span', { class: 'hotkey-chip is-recording' }, '키를 누르세요… (Esc 취소)')
+          : hk ? h('span', { class: 'hotkey-chip' }, hotkeyLabel(hk).map((k) => h('kbd', {}, k))) : h('span', { class: 'hotkey-none' }, '없음');
+        list.append(h('div', { class: 'hotkey-row' + (custom ? ' is-custom' : '') },
+          h('div', { class: 'hotkey-name' }, h('span', { class: 's-group' }, c.group + ': '), c.name),
+          chip,
+          h('button', { class: 'icon-btn', title: '단축키 지정', html: flIcon('pencil', 15), onclick: () => { recording = c.id; draw(); } }),
+          hk ? h('button', { class: 'icon-btn', title: '단축키 지우기', html: flIcon('x', 15), onclick: () => { setHotkey(c.id, ''); draw(); } }) : null,
+          custom ? h('button', { class: 'icon-btn', title: '기본값으로', html: flIcon('rotate', 15), onclick: () => { delete settings.hotkeys[c.id]; saveSettings(); refreshHotkeyHints(); draw(); } }) : null));
+      });
+    };
+    search.addEventListener('input', draw);
+    hotkeySection.redraw = draw;
+    b.append(h('p', { class: 'settings-note' }, '연필 단추를 누르고 원하는 키 조합을 누르면 바뀝니다. 다른 명령과 겹치면 그쪽 단축키는 지워집니다.'), search, list);
+    draw();
+  }
+  function setHotkey(id, hk) {
+    settings.hotkeys = Object.assign({}, settings.hotkeys);
+    if (hk) {
+      for (const c of commands) {
+        if (c.id !== id && hotkeyOf(c) === hk) { settings.hotkeys[c.id] = ''; notice('“' + c.group + ': ' + c.name + '”의 같은 단축키를 지웠습니다.', 4000); }
+      }
+    }
+    const c = cmdById.get(id);
+    if (c && (c.hotkey || '') === hk) delete settings.hotkeys[id];
+    else settings.hotkeys[id] = hk;
+    saveSettings();
+    refreshHotkeyHints();
+  }
+  // 단축키 녹화
+  window.addEventListener('keydown', (e) => {
+    if (!recording) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') { recording = null; hotkeySection.redraw && hotkeySection.redraw(); return; }
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) || e.isComposing) return;
+    const parts = [];
+    if (IS_MAC ? e.metaKey : e.ctrlKey) parts.push('Mod');
+    if (e.shiftKey) parts.push('Shift');
+    if (e.altKey) parts.push('Alt');
+    parts.push(e.code || e.key);
+    const id = recording;
+    recording = null;
+    setHotkey(id, parts.join('+'));
+    hotkeySection.redraw && hotkeySection.redraw();
+  }, true);
+
+  function openSettings(section) {
+    if (section) settingsTab = section;
+    modal.close(false);
+    hideMenu();
+    sEl.root.hidden = false;
+    renderSettings();
+    sEl.root.querySelector('.settings-close').focus();
+  }
+  function closeSettings() {
+    recording = null;
+    sEl.root.hidden = true;
+    renderAll();
+  }
+  sEl.root.addEventListener('mousedown', (e) => { if (e.target === sEl.root) closeSettings(); });
+  sEl.root.querySelector('.settings-close').addEventListener('click', closeSettings);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && settingsOpen() && !recording && !modal.cfg) { e.preventDefault(); e.stopPropagation(); closeSettings(); }
+  }, true);
+
+  function hexToHue(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    if (!d) return 0;
+    let hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return Math.round((hue * 60 + 360) % 360);
+  }
+  function formatDate(d, fmt) {
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    return fmt.replace(/YYYY|YY|MM|M|DD|D|dddd|ddd/g, (t) => ({
+      YYYY: d.getFullYear(), YY: String(d.getFullYear()).slice(2), MM: String(d.getMonth() + 1).padStart(2, '0'), M: d.getMonth() + 1,
+      DD: String(d.getDate()).padStart(2, '0'), D: d.getDate(), dddd: days[d.getDay()] + '요일', ddd: days[d.getDay()]
+    }[t]));
+  }
+  function refreshHotkeyHints() {
+    $$('[data-cmd][title]').forEach((n) => {
+      const cmd = cmdById.get(n.dataset.cmd);
+      if (!cmd) return;
+      if (!n.dataset.baseTitle) n.dataset.baseTitle = n.title.replace(/ \(.*\)$/, '');
+      const hk = hotkeyOf(cmd);
+      n.title = n.dataset.baseTitle + (hk ? ' (' + hotkeyLabel(hk).join('+') + ')' : '');
+    });
+    $$('[data-hk]').forEach((n) => {
+      const c = cmdById.get(n.dataset.hk);
+      const hk = c ? hotkeyOf(c) : '';
+      n.innerHTML = hk ? hotkeyLabel(hk).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : '';
+    });
   }
 
   /* ------------------------------------------------------------------
@@ -1723,9 +2084,14 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !el.menu.hidden) { hideMenu(); return; }
-    if (modal.cfg) return;
+    if (modal.cfg || recording) return;
+    if (settingsOpen()) {
+      const sc = cmdById.get('app:settings');
+      if (!(sc && hotkeyOf(sc) && matchHotkey(e, hotkeyOf(sc)))) return;
+    }
     for (const c of commands) {
-      if (c.hotkey && matchHotkey(e, c.hotkey)) {
+      const hk = hotkeyOf(c);
+      if (hk && matchHotkey(e, hk)) {
         if (c.when === hasEditor && !editor.hasFocus()) {
           if (!hasEditor() || document.activeElement === el.title) continue;
           editor.focus();
@@ -1778,19 +2144,14 @@
    * 시작
    * ------------------------------------------------------------------ */
   $$('[data-icon]').forEach((n) => { n.innerHTML = flIcon(n.dataset.icon); });
-  $$('[title]').forEach((n) => {
-    const cmd = n.dataset.cmd && cmdById.get(n.dataset.cmd);
-    if (cmd && cmd.hotkey && !/\(/.test(n.title)) n.title += ' (' + hotkeyLabel(cmd.hotkey).join('+') + ')';
-  });
-  $$('[data-hk]').forEach((n) => {
-    const c = cmdById.get(n.dataset.hk);
-    n.innerHTML = c && c.hotkey ? hotkeyLabel(c.hotkey).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : '';
-  });
+  refreshHotkeyHints();
+  applySettings();
   const isPhone = () => window.innerWidth <= 640;
   if (isPhone()) settings.left = false;
   applyTheme();
 
   async function start() {
+    if (native && native.version) { try { APP_VERSION = await native.version(); } catch (e) { /* 그대로 */ } }
     if (!native) { await switchVault(vault); return; }
     // 데스크톱: 마지막 보관함 → 없으면 문서\Fluorite 를 만들고 안내 노트를 넣는다
     try {

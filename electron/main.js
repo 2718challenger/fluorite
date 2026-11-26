@@ -163,6 +163,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('config:get', () => readConfig());
+  ipcMain.handle('app:version', () => app.getVersion());
 
   ipcMain.handle('save-file', async (e, name, content) => {
     const win = BrowserWindow.fromWebContents(e.sender);

@@ -82,7 +82,7 @@
     '.markdown-preview details.callout:not([open]) .callout-content{display:none}',
     '.callout-chip{display:inline-grid;color:rgb(var(--callout-color));margin-right:6px;vertical-align:-3px}',
     /* 태그 · 블록 ID · 임베드 · 수식 */
-    '.markdown-preview a.tag{background:hsla(152,60%,46%,.15);color:var(--text-accent,var(--link));border-radius:2em;padding:.1em .55em;font-size:.875em;text-decoration:none}',
+    '.markdown-preview a.tag{background:hsla(var(--accent-h,152),60%,46%,.15);color:var(--text-accent,var(--link));border-radius:2em;padding:.1em .55em;font-size:.875em;text-decoration:none}',
     '.markdown-preview .block-id{display:none}',
     '.markdown-embed{border-left:2px solid var(--accent);padding:2px 0 2px 16px;margin:0 0 1em}',
     '.markdown-embed-title{font-weight:600;color:var(--text-muted);font-size:.9em;margin-bottom:.4em;cursor:pointer}',

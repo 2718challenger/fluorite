@@ -2,7 +2,8 @@
 // 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
 import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder } from '@codemirror/state';
 import {
-  EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection
+  EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection,
+  lineNumbers, highlightActiveLineGutter
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentMore, indentLess } from '@codemirror/commands';
 import {
@@ -586,6 +587,15 @@ export function create(opts) {
     return true;
   });
   const pairCompartment = new Compartment();
+  // 설정 창에서 바꾸는 편집기 옵션
+  const optCompartment = new Compartment();
+  const optionExtensions = () => [
+    o.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+    indentUnit.of(o.indent === 'tab' || !o.indent ? '\t' : ' '.repeat(+o.indent)),
+    EditorState.tabSize.of(o.indent === 'tab' || !o.indent ? 4 : +o.indent),
+    o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
+    EditorView.contentAttributes.of({ spellcheck: o.spellcheck ? 'true' : 'false' })
+  ];
   const pairing = () => (o.autoPair ? [
     closeBrackets(),
     EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }]),
@@ -598,14 +608,12 @@ export function create(opts) {
     dropCursor(),
     rectangularSelection(),
     EditorView.lineWrapping,
-    EditorState.tabSize.of(4),
-    indentUnit.of('\t'),
+    optCompartment.of(optionExtensions()),
     phrases,
     markdown({ base: commonmarkLanguage, extensions: [Strikethrough, TaskList, FluoriteMarkdown], codeLanguages: languages }),
     syntaxHighlighting(highlightStyle),
     search({ top: true }),
     highlightSelectionMatches(),
-    autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
     wrapSelection,
     pairCompartment.of(pairing()),
     placeholder(o.placeholder || ''),
@@ -685,6 +693,13 @@ export function create(opts) {
       for (const [p, st] of states) states.set(p, st.update({ effects: liveCompartment.reconfigure(on ? livePreview(o) : []) }).state);
     },
     refresh() { view.dispatch({ effects: refresh.of(null) }); },
+    // { lineNumbers, indent: 'tab'|'2'|'4', autocomplete, spellcheck }
+    setOptions(next) {
+      Object.assign(o, next);
+      const eff = optCompartment.reconfigure(optionExtensions());
+      view.dispatch({ effects: eff });
+      for (const [p, st] of states) states.set(p, st.update({ effects: optCompartment.reconfigure(optionExtensions()) }).state);
+    },
     setAutoPair(on) {
       o.autoPair = on;
       view.dispatch({ effects: pairCompartment.reconfigure(pairing()) });

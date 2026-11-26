@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fluoriteNative', {
   platform: process.platform,
+  version: () => ipcRenderer.invoke('app:version'),
   vault: {
     initial: () => ipcRenderer.invoke('vault:initial'),
     pick: () => ipcRenderer.invoke('vault:pick'),

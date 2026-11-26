@@ -87,6 +87,35 @@ const path = require('path');
   ok('다시 실행하면 같은 보관함·탭·노트로 열림');
   await app.close();
 
+  // 예전 판(1.1.0) 안내 노트가 남은 보관함 → 켜면 최신판으로
+  const guide = path.join(root, 'Fluorite 문법 안내.md');
+  const oldGuide = fs.readFileSync(path.join(__dirname, 'fixtures', 'guide-1.1.0.md'), 'utf8');
+  fs.writeFileSync(guide, oldGuide.replace(/\n/g, '\r\n'));      // Windows 줄바꿈이어도 알아본다
+  app = await launch();
+  win = await app.firstWindow();
+  await win.waitForFunction(() => window.fluorite && window.fluorite.current);
+  await win.waitForTimeout(300);
+  const upgraded = fs.readFileSync(guide, 'utf8');
+  assert.ok(!upgraded.includes('U+00B0C') && upgraded.includes('## 자동완성') && upgraded.includes('### 콜아웃'), upgraded.slice(0, 200));
+  ok('손대지 않은 예전 판 안내 노트는 켤 때 최신판으로 바뀜');
+
+  // 직접 고친 안내 노트는 그대로 두고, 명령으로 바꾸면 “(이전 판)” 사본을 남긴다
+  await app.close();
+  fs.writeFileSync(guide, oldGuide + '\n내가 쓴 메모\n');
+  app = await launch();
+  win = await app.firstWindow();
+  await win.waitForFunction(() => window.fluorite && window.fluorite.current);
+  await win.waitForTimeout(300);
+  assert.ok(fs.readFileSync(guide, 'utf8').includes('내가 쓴 메모'));
+  await win.evaluate(() => window.fluorite.runCommand('help:restore'));
+  await win.waitForTimeout(600);
+  assert.ok(fs.readFileSync(guide, 'utf8').includes('## 자동완성'));
+  assert.ok(fs.readFileSync(path.join(root, 'Fluorite 문법 안내 (이전 판).md'), 'utf8').includes('내가 쓴 메모'));
+  const ver = await win.evaluate(async () => window.fluoriteNative.version());
+  assert.strictEqual(ver, require('../package.json').version);
+  ok('직접 고친 안내 노트는 보존, “안내 노트 최신판으로 바꾸기” 명령은 (이전 판) 사본을 남김 · 버전 ' + ver);
+  await app.close();
+
   console.log(errs.length ? 'PAGE ERRORS:\n' + errs.join('\n') : '  페이지 오류 없음');
   fs.rmSync(home, { recursive: true, force: true });
   if (errs.length) process.exit(1);
