@@ -231,6 +231,7 @@
   // 파일 이름으로 쓸 수 없는 글자를 고친다 (Windows 의 CON·PRN 같은 예약 이름, 끝의 마침표 포함)
   const cleanName = (s) => {
     let n = s.replace(/[\\/:*?"<>|#^\[\]\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+    n = n.replace(/^[. ]+/, '');      // 점으로 시작하면 숨김 파일이 되어 다음에 켤 때 보이지 않는다
     if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n += '_';
     return n.slice(0, 180);
   };
@@ -463,6 +464,7 @@
   }
   // 탭 내용을 화면에 보여 준다
   function activateTab(i) {
+    if (document.activeElement === el.title && current && el.title.value !== baseName(current)) commitTitle();
     closeGraph();
     saveScroll();
     activeTab = Math.max(0, Math.min(tabs.length - 1, i));
@@ -868,8 +870,8 @@
     while ((m = re.exec(q))) {
       if (m[1]) out.terms.push(m[1].toLowerCase());
       else if (m[2]) { try { out.re = new RegExp(m[2], 'i'); } catch (e) { /* 잘못된 정규식은 무시 */ } }
-      else if (/^tag:/i.test(m[4])) out.tags.push(m[4].slice(4).replace(/^#/, '').toLowerCase());
-      else if (/^path:/i.test(m[4])) out.paths.push(m[4].slice(5).toLowerCase());
+      else if (/^tag:/i.test(m[4])) { const t = m[4].slice(4).replace(/^#/, '').toLowerCase(); if (t) out.tags.push(t); }
+      else if (/^path:/i.test(m[4])) { const t = m[4].slice(5).toLowerCase(); if (t) out.paths.push(t); }
       else out.terms.push(m[4].toLowerCase());
     }
     return out;
@@ -1692,7 +1694,7 @@
     const to = (folder ? folder + '/' : '') + name + '.md';
     const from = current;
     const pr = renamePath(from, to, { updateLinks: settings.updateLinks !== false });
-    if (current === to) { el.titleRead.textContent = name; renderAll(); }
+    if (current === to) { el.title.value = name; el.titleRead.textContent = name; sizeTitle(); renderAll(); }
     else el.title.value = baseName(current);
     await pr;
   }
@@ -2504,7 +2506,12 @@
     if (!a) return;
     if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
     const href = a.getAttribute('href') || '';
-    if (href.startsWith('#')) return;
+    if (href.startsWith('#')) {
+      // 각주·되돌아가기: 주소(#fn1)를 바꾸지 않고 미리보기 안에서만 옮겨 간다
+      const target = href.length > 1 && el.preview.querySelector('[id="' + CSS.escape(decodeURIComponent(href.slice(1))) + '"]');
+      if (target) { e.preventDefault(); target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.classList.add('is-flash'); setTimeout(() => target.classList.remove('is-flash'), 1200); }
+      return;
+    }
     e.preventDefault();
     openExternal(a.href);
   });

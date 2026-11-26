@@ -1,6 +1,6 @@
 // Fluorite 편집기 – CodeMirror 6 + Obsidian 식 라이브 프리뷰
 // 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
-import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
   lineNumbers, highlightActiveLineGutter
@@ -12,7 +12,7 @@ import {
 import { markdown, commonmarkLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
@@ -148,6 +148,20 @@ function linkRefs(doc) {
   let r;
   while ((r = re.exec(src))) { const k = r[1].trim().replace(/\s+/g, ' ').toLowerCase(); if (!m.has(k)) m.set(k, r[2]); }
   refCache.set(doc, m);
+  return m;
+}
+
+// 각주 정의 [^label]: 내용
+const fnCache = new WeakMap();
+function footnoteDefs(doc) {
+  let m = fnCache.get(doc);
+  if (m) return m;
+  m = new Map();
+  const re = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*(.*)$/gm;
+  const src = doc.toString();
+  let r;
+  while ((r = re.exec(src))) if (!m.has(r[1])) m.set(r[1], r[2]);
+  fnCache.set(doc, m);
   return m;
 }
 
@@ -307,9 +321,11 @@ function buildLivePreview(state, opts, range) {
           return false;
         }
         case 'FootnoteRef': {
-          if (active(from, to)) { add(from, to, markCls('cm-fl-footnote-src')); return false; }
           const label = text(from + 2, to - 1);
-          add(from, to, Decoration.replace({ widget: new HtmlWidget('<sup class="footnote-ref">' + escHtml(label) + '</sup>', 'cm-fl-inline-widget cm-fl-footnote') }), true);
+          const defs = footnoteDefs(doc);
+          if (!defs.has(label)) return false;           // 정의가 없으면 각주가 아니다 (읽기 보기와 같게)
+          if (active(from, to)) { add(from, to, markCls('cm-fl-footnote-src')); return false; }
+          add(from, to, Decoration.replace({ widget: new HtmlWidget('<sup class="footnote-ref" title="' + escHtml(defs.get(label)) + '">' + escHtml(label) + '</sup>', 'cm-fl-inline-widget cm-fl-footnote') }), true);
           return false;
         }
         case 'FootnoteLabel':
@@ -594,6 +610,96 @@ function livePreview(opts) {
 /* ------------------------------------------------------------------
  * 편집 명령
  * ------------------------------------------------------------------ */
+const TABLE_ROW = /^(\s{0,3}(?:>[ \t]?)*)(\|.*\|)[ \t]*$/;
+const TABLE_DELIM = /^\s{0,3}(?:>[ \t]?)*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const tableCells = (row) => row.slice(1, -1).split(/(?<!\\)\|/);
+// 표 안의 줄이면 [접두(인용 기호), 칸 경계 위치들] – 아니면 null
+function tableRowAt(state, line) {
+  const m = TABLE_ROW.exec(line.text);
+  if (!m) return null;
+  let node = syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
+  while (node && node.name !== 'Table') node = node.parent;
+  if (!node) return null;
+  const pipes = [];
+  const t = line.text;
+  let code = false;
+  for (let i = m[1].length; i < t.length; i++) {
+    if (t[i] === '\\') { i++; continue; }
+    if (t[i] === '`') code = !code;
+    else if (t[i] === '|' && !code) pipes.push(line.from + i);
+  }
+  return pipes.length >= 2 ? { prefix: m[1], pipes } : null;
+}
+// 칸 안의 글 범위 (앞뒤 공백 제외)
+function cellRange(state, a, b) {
+  let from = a + 1, to = b;
+  while (from < to && state.sliceDoc(from, from + 1) === ' ') from++;
+  while (to > from && state.sliceDoc(to - 1, to) === ' ') to--;
+  if (from === to) from = to = Math.min(a + 2, b);       // 빈 칸: 여는 | 다음 한 칸 띄운 자리
+  return { from, to };
+}
+// Tab / Shift+Tab: 다음·이전 칸으로 (마지막 칸에서 Tab 이면 다음 행, 없으면 새 행)
+function tableTab(dir) {
+  return (view) => {
+    const { state } = view;
+    if (state.selection.ranges.length > 1 || completionStatus(state) === 'active') return false;
+    const head = state.selection.main.head;
+    let line = state.doc.lineAt(head);
+    const row = tableRowAt(state, line);
+    if (!row) return false;
+    if (TABLE_DELIM.test(line.text)) return false;
+    const { pipes } = row;
+    let ci = pipes.findIndex((p, i) => i < pipes.length - 1 && head > p && head <= pipes[i + 1]);
+    if (ci < 0) ci = head <= pipes[0] ? -1 : pipes.length - 1;
+    let target = ci + dir;
+    if (target >= 0 && target < pipes.length - 1) {
+      const r = cellRange(state, pipes[target], pipes[target + 1]);
+      view.dispatch({ selection: { anchor: r.from, head: r.to }, scrollIntoView: true });
+      return true;
+    }
+    // 다른 행으로
+    let n = line.number + dir;
+    while (n >= 1 && n <= state.doc.lines) {
+      const l = state.doc.line(n);
+      const r = tableRowAt(state, l);
+      if (!r) break;
+      if (!TABLE_DELIM.test(l.text)) {
+        const k = dir > 0 ? 0 : r.pipes.length - 2;
+        const c = cellRange(state, r.pipes[k], r.pipes[k + 1]);
+        view.dispatch({ selection: { anchor: c.from, head: c.to }, scrollIntoView: true });
+        return true;
+      }
+      n += dir;
+    }
+    if (dir < 0) return true;                       // 첫 칸에서 Shift+Tab: 표 밖으로 나가지 않는다
+    const newRow = row.prefix + '|' + pipes.slice(1).map(() => '  ').join('|') + '|';
+    view.dispatch({ changes: { from: line.to, insert: '\n' + newRow }, selection: { anchor: line.to + 1 + row.prefix.length + 2 }, scrollIntoView: true, userEvent: 'input' });
+    return true;
+  };
+}
+function tableEnter(view) {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length > 1 || completionStatus(state) === 'active') return false;
+  let line = state.doc.lineAt(sel.head);
+  if (sel.head !== line.to) return false;
+  const m = TABLE_ROW.exec(line.text);
+  if (!m) return false;
+  let node = syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
+  while (node && node.name !== 'Table') node = node.parent;
+  if (!node) return false;
+  const cells = tableCells(m[2]);
+  // 내용 없는 행에서 Enter → 그 행을 지우고 표를 끝낸다
+  if (!TABLE_DELIM.test(line.text) && cells.every((c) => !c.trim())) {
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: m[1] }, selection: { anchor: line.from + m[1].length }, userEvent: 'input' });
+    return true;
+  }
+  // 머리 행이면 구분 행 다음에 넣는다
+  if (line.number < state.doc.lines && TABLE_DELIM.test(state.doc.line(line.number + 1).text)) line = state.doc.line(line.number + 1);
+  const row = m[1] + '|' + cells.map(() => '  ').join('|') + '|';
+  view.dispatch({ changes: { from: line.to, insert: '\n' + row }, selection: { anchor: line.to + 1 + m[1].length + 2 }, scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
 function toggleWrap(view, before, after = before) {
   const { state } = view;
   view.dispatch(state.changeByRange((range) => {
@@ -801,6 +907,7 @@ export function create(opts) {
     focusField,
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
+    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
       { key: 'Tab', run: indentMore, shift: indentLess },
       ...completionKeymap,
@@ -830,8 +937,17 @@ export function create(opts) {
         return true;
       },
       mousedown(e, view) {
+        if (e.button !== 0 && e.button !== 1) return false;
+        const a = e.target.closest && e.target.closest('.cm-fl-table a, .cm-fl-html-block a, .cm-fl-inline-widget a');
+        if (a) {
+          const newTab = e.ctrlKey || e.metaKey || e.button === 1;
+          const href = a.getAttribute('href') || '';
+          if (a.classList.contains('tag') && a.dataset.tag) { e.preventDefault(); o.onTag(a.dataset.tag); return true; }
+          if (a.dataset.href != null) { e.preventDefault(); o.onLink({ type: 'internal', target: a.dataset.href, newTab }); return true; }
+          if (/^[a-z][a-z0-9+.-]*:/i.test(href)) { e.preventDefault(); o.onLink({ type: 'external', target: href, newTab }); return true; }
+        }
         const el = e.target.closest && e.target.closest('[data-fl-href],[data-fl-url],[data-fl-tag]');
-        if (!el || (e.button !== 0 && e.button !== 1)) return false;
+        if (!el) return false;
         e.preventDefault();
         const newTab = e.ctrlKey || e.metaKey || e.button === 1;
         if (el.dataset.flHref != null) o.onLink({ type: 'internal', target: el.dataset.flHref, newTab });

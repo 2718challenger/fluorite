@@ -950,3 +950,4 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .mod-button.mod-cta:hover { filter: brightness(1.08); background: var(--accent); }
 .update-status { font-size: var(--font-ui-small, 13px); color: var(--text-muted); text-align: right; max-width: 280px; }
 .setting-control .control-row .text-input[type=password] { width: 200px; }
+.markdown-preview .is-flash { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 4px; transition: background .4s; }

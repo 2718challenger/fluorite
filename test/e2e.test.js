@@ -536,6 +536,72 @@ const url = require('url');
   }
   ok('제목 근처를 누르면 제목을 고침 (위 여백·왼쪽 바깥·글자), 한글 입력·Enter 후 본문 맨 앞으로, 글 옆 여백은 그 줄로');
 
+  // 표 줄 끝 Enter → 새 행, 빈 행에서 Enter → 표 끝
+  await p.evaluate(async () => {
+    await fluorite.createFile('표 입력.md', '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n');
+    fluorite.open('표 입력.md'); fluorite.runCommand('view:edit');
+  });
+  await p.waitForTimeout(200);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(3).to } }); });
+  await p.keyboard.press('Enter'); await p.keyboard.type('나'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
+  let tdoc = await src();
+  assert.strictEqual(tdoc, '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |\n');
+  await p.keyboard.press('Tab'); await p.keyboard.type('다');           // 마지막 칸에서 Tab → 새 행
+  await p.keyboard.press('Shift+Tab');   // 이전 행의 마지막 칸: 2 를 고른다
+  assert.strictEqual(await p.evaluate(() => { const v = fluorite.editor.view; const r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); }), '2');
+  await p.keyboard.type('22');
+  assert.strictEqual(await src(), '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 22 |\n| 다 |  |\n');
+  ok('표: 행 끝 Enter → 새 행, Tab/Shift+Tab → 다음·이전 칸(내용 선택), 마지막 칸 Tab → 새 행');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n' }, selection: { anchor: v.state.doc.line(1).to } }); });
+  await p.keyboard.press('Enter');                     // 머리 행에서 Enter → 구분 행 다음에 새 행
+  tdoc = await src();
+  assert.strictEqual(tdoc, '| 이름 | 값 |\n|---|---|\n|  |  |\n| 가 | 1 |\n');
+  assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.selection.main.head), '| 이름 | 값 |\n|---|---|\n| '.length);
+  await p.keyboard.press('End'); await p.keyboard.press('Enter');      // 빈 행에서 Enter → 그 행을 지우고 표를 끝냄
+  assert.strictEqual(await src(), '| 이름 | 값 |\n|---|---|\n\n| 가 | 1 |\n');
+  ok('표: 행 끝 Enter → 새 행 (머리 행이면 구분 행 다음), 빈 행에서 Enter → 표 끝내기');
+
+  // 편집기 안 표의 [[링크]]를 누르면 열림, 정의 없는 [^각주]는 각주로 그리지 않음 + 각주 내용을 툴팁으로
+  await p.evaluate(async () => {
+    await fluorite.createFile('표 링크.md', '| 링크 |\n|---|\n| [[표 입력]] |\n\n정의 있음[^a] 정의 없음[^b]\n\n[^a]: 에이 내용\n');
+    fluorite.open('표 링크.md');
+  });
+  await p.waitForTimeout(200);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.waitForTimeout(150);
+  const fns = await p.evaluate(() => Array.from(document.querySelectorAll('.cm-fl-footnote sup')).map((s) => [s.textContent, s.title]));
+  assert.deepStrictEqual(fns, [['a', '에이 내용']]);
+  await p.click('.cm-fl-table a'); await p.waitForTimeout(250);
+  assert.strictEqual(await cur(), '표 입력.md');
+  ok('편집기 표 안 [[링크]] 누르면 열기, 정의 없는 [^b]는 각주로 그리지 않음, 각주 내용 툴팁');
+
+  // 읽기 보기의 각주 링크: 주소를 바꾸지 않고 미리보기 안에서 이동
+  await p.evaluate(async () => {
+    await fluorite.createFile('긴 각주.md', '글[^1]\n\n' + '줄\n\n'.repeat(120) + '[^1]: 끝 각주\n');
+    fluorite.open('긴 각주.md'); fluorite.runCommand('view:read');
+  });
+  await p.waitForTimeout(250);
+  await p.click('#preview sup.footnote-ref a'); await p.waitForTimeout(800);
+  const fj = await p.evaluate(() => ({ hash: location.hash, top: document.querySelector('#preview-pane').scrollTop, app: document.querySelector('#app').getBoundingClientRect().top }));
+  assert.ok(fj.hash === '' && fj.top > 500 && fj.app === 0, JSON.stringify(fj));
+  ok('읽기 보기 각주 링크 → 주소 바꾸지 않고 각주로 이동');
+
+  // 제목: 금지 문자는 정리된 이름이 제목 칸에도, 점으로 시작하는 이름은 점을 뺌(숨김 파일 방지), 고치는 중 탭 이동하면 반영
+  await p.evaluate(() => { fluorite.open('표 입력.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(150);
+  await p.click('#title'); await p.keyboard.press('Control+A'); await p.keyboard.type('.숨김 a:b'); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+  assert.strictEqual(await cur(), '숨김 a b.md');
+  assert.strictEqual(await p.$eval('#title', (t) => t.value), '숨김 a b');
+  await p.evaluate(() => fluorite.runCommand('tab:new'));
+  await p.evaluate(() => fluorite.open('긴 각주.md'));
+  await p.evaluate(() => fluorite.runCommand('tab:prev'));
+  await p.waitForTimeout(150);
+  assert.strictEqual(await cur(), '숨김 a b.md');
+  await p.click('#title'); await p.keyboard.press('End'); await p.keyboard.type(' 고침');
+  await p.keyboard.press('Control+PageDown'); await p.waitForTimeout(250);   // 브라우저판 다음 탭 (데스크톱은 Ctrl+Tab)
+  assert.ok(await p.evaluate(() => fluorite.files().has('숨김 a b 고침.md')), '고치던 제목이 반영되어야 한다');
+  ok('제목: 금지 문자 정리 결과 표시, 앞의 점 제거, 고치던 중 다음 탭으로 가도 이름 반영');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
