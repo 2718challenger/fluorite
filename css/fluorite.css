@@ -601,6 +601,29 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-line.cm-fl-callout-title { border-radius: var(--radius-s) var(--radius-s) 0 0; padding-top: 12px; color: rgb(var(--callout-color)); font-weight: 600; }
 .cm-line.cm-fl-callout-end { border-radius: 0 0 var(--radius-s) var(--radius-s); padding-bottom: 12px; }
 .cm-line.cm-fl-callout-title.cm-fl-callout-end { border-radius: var(--radius-s); }
+/* 콜아웃 안의 콜아웃 · 인용문 */
+.cm-line.cm-fl-callout-n {
+  padding-left: 44px;
+  background-image: linear-gradient(rgba(var(--callout-inner), .13), rgba(var(--callout-inner), .13));
+  background-repeat: no-repeat;
+  background-position: 22px 0;
+  background-size: calc(100% - 36px) 100%;
+}
+.cm-line.cm-fl-callout-n-title { padding-top: 10px; color: rgb(var(--callout-inner)); font-weight: 600; }
+.cm-line.cm-fl-callout-n-end { padding-bottom: 10px; margin-bottom: 0; }
+.cm-line.cm-fl-quote-n {
+  padding-left: 46px;
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-repeat: no-repeat;
+  background-position: 22px 0;
+  background-size: 2px 100%;
+}
+.cm-line.cm-fl-quote.cm-fl-quote-n { padding-left: 48px; }
+/* HTML 렌더 */
+.cm-fl-html-block { padding: 2px 0; cursor: text; white-space: normal; }
+.cm-fl-html-block > :last-child { margin-bottom: 0; }
+.cm-fl-html { cursor: text; }
+.hl-chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 8px; vertical-align: -2px; }
 .cm-fl-callout-title-widget { display: inline-flex; align-items: center; gap: 6px; color: rgb(var(--callout-color)); font-weight: 600; }
 .cm-fl-callout-title-widget .callout-icon { display: grid; }
 /* 코드 블록 */

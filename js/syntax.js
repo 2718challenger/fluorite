@@ -29,6 +29,32 @@
   'use strict';
 
   /* ------------------------------------------------------------------
+   * 형광펜 색  =={red}글자==  =={빨강}글자==  =={#ff8800}글자==
+   * ------------------------------------------------------------------ */
+  var HL_COLORS = {
+    red: { rgb: '251, 70, 76', ko: '빨강' }, orange: { rgb: '233, 151, 63', ko: '주황' },
+    yellow: { rgb: '255, 208, 0', ko: '노랑' }, green: { rgb: '68, 207, 110', ko: '초록' },
+    cyan: { rgb: '83, 223, 221', ko: '청록' }, blue: { rgb: '2, 122, 255', ko: '파랑' },
+    purple: { rgb: '168, 130, 255', ko: '보라' }, pink: { rgb: '250, 153, 205', ko: '분홍' },
+    gray: { rgb: '158, 158, 158', ko: '회색' }
+  };
+  var HL_ALIAS = { grey: 'gray', violet: 'purple' };
+  Object.keys(HL_COLORS).forEach(function (k) { HL_ALIAS[HL_COLORS[k].ko] = k; });
+  // 이름(또는 #색)을 { name, rgb } 로. 모르는 이름이면 null
+  function highlightColor(name) {
+    var n = String(name).trim().toLowerCase();
+    if (HL_COLORS[n]) return { name: n, rgb: HL_COLORS[n].rgb };
+    if (HL_ALIAS[n]) return { name: HL_ALIAS[n], rgb: HL_COLORS[HL_ALIAS[n]].rgb };
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(n);
+    if (m) {
+      var hx = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+      return { name: 'custom', rgb: [0, 2, 4].map(function (i) { return parseInt(hx.slice(i, i + 2), 16); }).join(', ') };
+    }
+    return null;
+  }
+  var HL_PREFIX = /^\{([^{}\s]{1,20})\}/;
+
+  /* ------------------------------------------------------------------
    * 1. 두 글자 짝 구분자 (==, ++)
    *    markdown-it 의 취소선(~~) 규칙과 같은 방식: 구분자 목록에 넣고
    *    balance_pairs 가 짝을 맞춘 뒤 태그로 바꾼다.
@@ -93,6 +119,17 @@
         token.markup = ch + ch;
         token.content = '';
         if (opts.className) token.attrSet('class', opts.className);
+        // 형광펜 색: 여는 == 바로 뒤의 {색}
+        if (opts.colors) {
+          var nx = state.tokens[startDelim.token + 1];
+          var cm = nx && nx.type === 'text' && HL_PREFIX.exec(nx.content);
+          var col = cm && highlightColor(cm[1]);
+          if (col) {
+            nx.content = nx.content.slice(cm[0].length);
+            token.attrSet('class', 'hl-' + col.name);
+            if (col.name === 'custom') token.attrSet('style', '--hl-rgb: ' + col.rgb);
+          }
+        }
 
         token = state.tokens[endDelim.token];
         token.type = name + '_close';
@@ -325,8 +362,8 @@
         }
       });
     });
-    // fence / code_block 은 attrs 를 직접 렌더하지 않으므로 감싼다.
-    ['code_block', 'html_block'].forEach(function (name) {
+    // code_block 은 attrs 를 직접 렌더하지 않으므로 감싼다. (HTML 블록은 감싸면 <details> 처럼 여러 블록에 걸친 태그가 깨진다)
+    ['code_block'].forEach(function (name) {
       var orig = md.renderer.rules[name];
       md.renderer.rules[name] = function (tokens, idx, options, env, self) {
         var html = orig(tokens, idx, options, env, self);
@@ -753,7 +790,7 @@
     var o = Object.assign({}, DEFAULTS, options || {});
     var md = markdownit('commonmark');
     if (o.strike) md.enable('strikethrough');
-    if (o.highlight) pairDelimiter(md, { marker: '=', name: 'mark', tag: 'mark' });
+    if (o.highlight) pairDelimiter(md, { marker: '=', name: 'mark', tag: 'mark', colors: true });
     if (o.underline) pairDelimiter(md, { marker: '+', name: 'fl_underline', tag: 'u' });
     if (o.ruby) ruby(md);
     if (o.wikilink) wikilink(md);
@@ -772,6 +809,7 @@
 
   return {
     createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode,
-    calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT
+    calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
+    highlightColor: highlightColor, HL_COLORS: HL_COLORS
   };
 });

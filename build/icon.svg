@@ -1,14 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Fluorite 아이콘: 형석이 쪼개질 때 생기는 정팔면체 결정 -->
+  <!-- Fluorite 아이콘: 형석이 쪼개질 때 생기는 정팔면체 결정 + 보라 색띠(형석의 띠무늬) + 형광 반짝임 -->
   <defs>
-    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#b8f5d6"/><stop offset="1" stop-color="#7fe0b0"/>
-    </linearGradient>
     <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5fd49c"/><stop offset="1" stop-color="#3dba80"/>
+      <stop offset="0" stop-color="#6ad9a5"/><stop offset="1" stop-color="#3dba80"/>
     </linearGradient>
     <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#33b077"/><stop offset="1" stop-color="#22915f"/>
+      <stop offset="0" stop-color="#33b077"/><stop offset="1" stop-color="#1f8c5b"/>
     </linearGradient>
     <linearGradient id="g4" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#1d8556"/><stop offset="1" stop-color="#11553a"/>
@@ -16,18 +13,34 @@
     <linearGradient id="g5" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#16704a"/><stop offset="1" stop-color="#0b3d2a"/>
     </linearGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9a7cf2"/><stop offset="1" stop-color="#6f4fd6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#b6ffe0" stop-opacity=".9"/><stop offset="1" stop-color="#b6ffe0" stop-opacity="0"/>
+    </radialGradient>
   </defs>
   <g stroke-linejoin="round">
-    <path d="M256 36 92 238 300 186Z" fill="url(#g1)"/>
-    <path d="M256 36 300 186 420 238Z" fill="#a6efcb"/>
     <path d="M256 36 92 238 232 304Z" fill="url(#g2)"/>
     <path d="M256 36 232 304 420 238Z" fill="url(#g3)"/>
     <path d="M92 238 256 476 232 304Z" fill="url(#g4)"/>
     <path d="M232 304 256 476 420 238Z" fill="url(#g5)"/>
   </g>
+  <!-- 보라 색띠 -->
+  <g fill="url(#band)">
+    <path d="M118.2 276.1 235.8 331.5 239.2 355.6 141.2 309.4Z" opacity=".62"/>
+    <path d="M235.8 331.5 393.8 276.1 370.8 309.4 239.2 355.6Z" opacity=".5"/>
+    <path d="M157.6 333.2 241.6 372.8 243.0 383.1 167.4 347.5Z" opacity=".42"/>
+    <path d="M241.6 372.8 354.4 333.2 344.6 347.5 243.0 383.1Z" opacity=".34"/>
+  </g>
+  <!-- 윗면 빛 반사 -->
+  <path d="M248 64 118 228 152 244Z" fill="#ffffff" opacity=".22"/>
   <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
     <path d="M256 36 232 304 256 476" stroke-opacity=".28" stroke-width="3"/>
-    <path d="M92 238 232 304 420 238" stroke-opacity=".22" stroke-width="3"/>
-    <path d="M256 36 92 238" stroke-opacity=".5" stroke-width="3"/>
+    <path d="M92 238 232 304 420 238" stroke-opacity=".3" stroke-width="3"/>
+    <path d="M256 36 92 238" stroke-opacity=".6" stroke-width="3.5"/>
   </g>
+  <!-- 형광 반짝임 -->
+  <circle cx="404" cy="104" r="46" fill="url(#glow)"/>
+  <path d="M404 66 C408 92 418 100 442 104 C418 108 408 116 404 142 C400 116 390 108 366 104 C390 100 400 92 404 66Z" fill="#e9fff4" stroke="#27a56c" stroke-width="5" stroke-linejoin="round"/>
 </svg>

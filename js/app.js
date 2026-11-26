@@ -49,6 +49,7 @@
     ,
     accent: 'green', lineHeight: 1.5, fontText: '', fontMono: '', lineNumbers: false, indent: 'tab', autocomplete: true,
     spellcheck: false, autoPair: true, newNoteLocation: 'current', newNoteFolder: '', updateLinks: true, confirmDelete: true,
+    highlightColor: '',
     dailyFormat: 'YYYY-MM-DD', dailyFolder: '', dailyTemplate: '', restoreTabs: true, hotkeys: {}
   };
   const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
@@ -525,6 +526,8 @@
     renderEmbed: (target, alias) => sanitize(renderEmbed(target, alias)),
     renderMath,
     renderInline: (src) => sanitize(md.renderInline(src, { resolve })),
+    renderBlock: (src) => sanitize(md.render(src, { resolve, embed: renderEmbed })),
+    highlightColor: FluoriteSyntax.highlightColor,
     calloutInfo: FluoriteSyntax.calloutInfo,
     calloutIcon: FluoriteSyntax.calloutIconSvg,
     noteNames: () => Array.from(files.keys()).map(baseName),
@@ -1114,7 +1117,8 @@
 
     C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
     C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
-    C('fmt:highlight', '서식', '형광펜', () => run('wrap', '=='), { hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
+    C('fmt:highlight', '서식', '형광펜', () => highlight(settings.highlightColor || ''), { hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
+    C('fmt:highlight-color', '서식', '형광펜 색 고르기…', pickHighlight, { hotkey: 'Mod+Alt+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight color mark' }),
     C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
     C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
     C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
@@ -1328,6 +1332,24 @@
     if (settings.mode === 'read') setMode(settings.lastEditMode || 'edit');
     renderStatus();
     notice(settings.livePreview ? '라이브 프리뷰' : '소스 모드', 1200);
+  }
+  // 형광펜: 색이 있으면 =={색}…==
+  function highlight(color) {
+    editor.focus();
+    if (!color || color === 'yellow') run('wrap', '==');
+    else run('wrap', '=={' + color + '}', '==');
+  }
+  function pickHighlight() {
+    const colors = Object.entries(FluoriteSyntax.HL_COLORS);
+    modal.open({
+      placeholder: '형광펜 색…',
+      help: [['↑ ↓', '이동'], ['↵', '칠하기'], ['esc', '닫기']],
+      items: (q) => colors.map(([name, c]) => ({ name, c, m: q.trim() ? fuzzy(q, name + ' ' + c.ko) : { idx: [] } })).filter((x) => x.m).map((x) => ({
+        html: '<span class="hl-chip" style="background: rgba(' + x.c.rgb + ', .45)"></span>' + esc(x.c.ko) + ' <span class="s-group">' + x.name + '</span>',
+        keepFocus: true,
+        run: () => highlight(x.name)
+      }))
+    });
   }
   function insertCallout() {
     const types = [['note', '메모'], ['info', '정보'], ['tip', '팁'], ['success', '성공'], ['question', '질문'], ['warning', '주의'],
@@ -1710,6 +1732,8 @@
       item('자동완성', '<code>[[</code> 노트, <code>#</code> 태그, <code>> [!</code> 콜아웃, <code>```</code> 언어, 수식의 <code>\\</code> 명령 후보를 띄웁니다.', toggle('autocomplete', true)),
       item('괄호·기호 짝 맞추기', '괄호를 자동으로 닫고, 글자를 고른 채 <code>*</code> <code>=</code> 등을 치면 감쌉니다.',
         toggle('autoPair', true, () => editor.setAutoPair(settings.autoPair))),
+      item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
+        dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
       item('들여쓰기', '<code>Tab</code> 키로 넣는 들여쓰기입니다.', dropdown('indent', [['tab', '탭 문자'], ['2', '공백 2칸'], ['4', '공백 4칸']], 'tab')),
       item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false))
     );

@@ -1,5 +1,5 @@
 /* 처음 실행할 때 보관함에 넣어 두는 안내 노트 */
-window.FL_VERSION = '1.3.0';   // 브라우저판 표시용 (데스크톱은 package.json 버전)
+window.FL_VERSION = '1.4.0';   // 브라우저판 표시용 (데스크톱은 package.json 버전)
 window.FL_WELCOME = {
   'Fluorite에 오신 것을 환영합니다.md': `**Fluorite**는 생각을 연결하는 마크다운 노트 앱입니다.
 
@@ -34,6 +34,8 @@ window.FL_WELCOME = {
 ## Obsidian 에서 온 문법
 
 - \`==형광펜==\` → ==형광펜==
+- 형광펜 색: \`=={red}빨강==\` \`=={파랑}파랑==\` \`=={#ff8800}주황==\` → =={red}빨강== =={파랑}파랑== =={#ff8800}주황==
+  (red 빨강 · orange 주황 · yellow 노랑 · green 초록 · cyan 청록 · blue 파랑 · purple 보라 · pink 분홍 · gray 회색, \`Ctrl+Alt+H\` 로 고르기)
 - \`~~취소선~~\` → ~~취소선~~
 - \`[[노트 이름]]\`, \`[[노트 이름|보일 글자]]\`, \`[[노트#제목]]\` → [[Fluorite에 오신 것을 환영합니다|환영 노트]]
 - \`- [ ] 할 일\` / \`- [x] 한 일\` → 읽기 보기에서 눌러서 체크할 수 있습니다.
@@ -84,6 +86,11 @@ window.FL_WELCOME = {
 > [!tip]- 접힌 콜아웃 (눌러서 펼치기)
 > \`[!tip]-\` 처럼 \`-\` 를 붙이면 접혀서 시작합니다.
 
+> [!example] 콜아웃 안의 콜아웃
+> 바깥 콜아웃 안에 \`> >\` 로 한 번 더 넣습니다.
+> > [!bug] 안쪽 콜아웃
+> > 이렇게 겹쳐 쓸 수 있습니다.
+
 > [!warning] 종류
 > note · info · tip · success · question · warning · danger · bug · example · quote · abstract · todo · failure
 
@@ -122,7 +129,7 @@ int main() {
 
 ## HTML
 
-CommonMark 규칙대로 HTML 을 그대로 쓸 수 있고, 편집기에서도 태그·속성이 색으로 구분됩니다.
+CommonMark 규칙대로 HTML 을 그대로 쓸 수 있습니다. 편집 화면에서도 커서가 없는 HTML 은 그려서 보여 주고, 커서를 넣으면 원문이 나옵니다.
 
 <details>
 <summary>접었다 펴는 상자 (&lt;details&gt;)</summary>
@@ -169,5 +176,5 @@ CommonMark 규칙대로 HTML 을 그대로 쓸 수 있고, 편집기에서도 �
 
 /* 예전 판 안내 노트의 지문 – 사용자가 손대지 않은 예전 판이면 앱이 켜질 때 최신판으로 바꾼다 */
 window.FL_WELCOME_OLD = {
-  'Fluorite 문법 안내.md': ['eef859f2']   // 1.1.0
+  'Fluorite 문법 안내.md': ['eef859f2', '1ad3375c', 'd0fe37e6']   // 1.1.0, 1.2.0, 1.2.1–1.3.0
 };

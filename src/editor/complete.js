@@ -143,5 +143,18 @@ export function fluoriteCompletions(o) {
     return { from: m.from, options: latexOptions, validFor: /^\\[A-Za-z]*$/ };
   }
 
-  return [links, tags, callouts, codeLang, latex];
+  // =={색}
+  const HL = [['red', '빨강'], ['orange', '주황'], ['yellow', '노랑'], ['green', '초록'], ['cyan', '청록'], ['blue', '파랑'], ['purple', '보라'], ['pink', '분홍'], ['gray', '회색']];
+  function hlColor(ctx) {
+    const m = ctx.matchBefore(/==\{[^{}\s]*$/);
+    if (!m || inCode(ctx.state, ctx.pos)) return null;
+    const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 1) === '}';
+    return {
+      from: m.from + 3,
+      options: HL.map(([c, ko]) => ({ label: c, detail: ko, type: 'constant', apply: closed ? c : c + '}' })),
+      validFor: /^[^{}\s]*$/
+    };
+  }
+
+  return [links, tags, callouts, codeLang, latex, hlColor];
 }

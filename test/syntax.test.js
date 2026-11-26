@@ -61,6 +61,11 @@ assert.ok(sm.includes('<h1 data-line="0">') && sm.includes('<p data-line="2">') 
 
 // HTML 은 이스케이프
 assert.strictEqual(r('{<b>|x}'), '<ruby>&lt;b&gt;<rp>(</rp><rt>x</rt><rp>)</rp></ruby>'); n++;
+// 형광펜 색
+assert.strictEqual(r('=={red}빨강==와 =={초록}녹색=='), '<mark class="hl-red">빨강</mark>와 <mark class="hl-green">녹색</mark>'); n++;
+assert.strictEqual(r('=={#f80}주황=='), '<mark class="hl-custom" style="--hl-rgb: 255, 136, 0">주황</mark>'); n++;
+assert.strictEqual(r('=={없는색}그대로=='), '<mark>{없는색}그대로</mark>'); n++;
+assert.strictEqual(r('=={red} *기울임*=='), '<mark class="hl-red"> <em>기울임</em></mark>'); n++;
 // 위첨자·아래첨자·키
 const md2 = createParser({ katex: require('katex') });
 const r2 = (x) => md2.renderInline(x);

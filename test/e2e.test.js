@@ -232,6 +232,52 @@ const url = require('url');
   assert.ok(!(await p.evaluate(() => window.__x)) && !(await p.$eval('#preview', (e) => e.innerHTML)).includes('onerror'));
   ok('미리보기 HTML 정화(onerror, javascript: 차단)');
 
+  // 12-1. 중첩 콜아웃 · 형광펜 색 · HTML 렌더 (라이브 프리뷰)
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.keyboard.press('Alt+N'); await p.waitForTimeout(150);
+  await p.keyboard.type('렌더 검사'); await p.keyboard.press('Enter');
+  await p.evaluate(() => {
+    const v = fluorite.editor.view;
+    v.dispatch({ changes: { from: 0, insert: ['> [!note]', '> > [!bug] 안쪽', '> > d', '', '=={red}빨강== =={파랑}파랑== =={#f80}주황==', '',
+      '<span style="color: #44cf6e">초록</span> <kbd>K</kbd> H<sub>2</sub>O', '', '<details>', '<summary>상자</summary>', '', '안의 **글**', '', '</details>', '', '끝'].join('\n') } });
+    v.contentDOM.blur();
+  });
+  await p.waitForTimeout(400);
+  const lp = await p.evaluate(() => ({
+    titles: Array.from(document.querySelectorAll('.cm-fl-callout-title-widget')).map((x) => x.textContent),
+    inner: document.querySelectorAll('.cm-line.cm-fl-callout-n').length,
+    hl: Array.from(document.querySelectorAll('.cm-fl-mark')).map((x) => x.className.replace('cm-fl-mark', '').trim() + ':' + x.textContent),
+    html: document.querySelectorAll('.cm-fl-html span[style], .cm-fl-html kbd, .cm-fl-html sub').length,
+    details: !!document.querySelector('.cm-fl-html-block details p strong'),
+    raw: document.querySelector('.cm-content').textContent.includes('<details>')
+  }));
+  assert.deepStrictEqual(lp.titles, ['Note', '안쪽'], JSON.stringify(lp));
+  assert.ok(lp.inner === 2, JSON.stringify(lp));
+  assert.deepStrictEqual(lp.hl, ['hl-red:빨강', 'hl-blue:파랑', 'hl-custom:주황'], JSON.stringify(lp));
+  assert.ok(lp.html >= 3 && lp.details && !lp.raw, JSON.stringify(lp));
+  ok('라이브 프리뷰: 콜아웃 안 콜아웃, 형광펜 색(=={red}, =={파랑}, =={#f80}), 인라인 HTML, 여러 블록에 걸친 <details>');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('<summary>') + 3 } }); });
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => document.querySelector('.cm-content').textContent.includes('<details>')));
+  ok('커서를 HTML 안에 넣으면 원문이 보임');
+  await p.evaluate(() => fluorite.runCommand('view:read'));
+  await p.waitForTimeout(300);
+  const rv = await p.evaluate(() => ({
+    nested: !!document.querySelector('#preview .callout .callout-content .callout[data-callout="bug"]'),
+    hl: document.querySelectorAll('#preview mark.hl-red, #preview mark.hl-blue, #preview mark.hl-custom').length,
+    details: !!document.querySelector('#preview details > p strong')
+  }));
+  assert.ok(rv.nested && rv.hl === 3 && rv.details, JSON.stringify(rv));
+  ok('읽기 보기도 같은 결과 (중첩 콜아웃, 색 형광펜, <details> 안 마크다운)');
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.keyboard.press('Enter'); await p.keyboard.type('색칠');
+  await p.keyboard.press('Shift+Home');
+  await p.keyboard.press('Control+Alt+H'); await p.waitForTimeout(100);
+  await p.keyboard.type('보라'); await p.keyboard.press('Enter'); await p.waitForTimeout(100);
+  assert.ok((await src()).endsWith('=={purple}색칠=='), await src());
+  ok('Ctrl+Alt+H 형광펜 색 고르기 → =={purple}…==');
+
   // 13. 설정
   await p.keyboard.press('Escape');
   await p.evaluate(() => fluorite.editor.view.contentDOM.blur());

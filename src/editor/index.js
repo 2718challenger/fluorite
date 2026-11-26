@@ -78,11 +78,12 @@ export async function highlightCode(code, lang) {
  * 위젯
  * ------------------------------------------------------------------ */
 class HtmlWidget extends WidgetType {
-  constructor(html, cls, tag = 'span', clickable = true) { super(); this.html = html; this.cls = cls; this.tag = tag; this.clickable = clickable; }
-  eq(o) { return o.html === this.html && o.cls === this.cls && o.tag === this.tag; }
+  constructor(html, cls, tag = 'span', style = '') { super(); this.html = html; this.cls = cls; this.tag = tag; this.style = style; }
+  eq(o) { return o.html === this.html && o.cls === this.cls && o.tag === this.tag && o.style === this.style; }
   toDOM() {
     const el = document.createElement(this.tag);
     el.className = this.cls;
+    if (this.style) el.setAttribute('style', this.style);
     el.innerHTML = this.html;
     return el;
   }
@@ -133,6 +134,7 @@ const hide = Decoration.replace({});
 const hiddenLine = Decoration.replace({ block: true });
 const markCls = (cls, attributes) => Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
 const lineCls = (cls, attributes) => Decoration.line(attributes ? { class: cls, attributes } : { class: cls });
+const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;   // 닫는 태그가 없는 HTML 태그
 const CALLOUT_LINE = /^\s{0,3}>\s?\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*(.*)$/;
 
 function buildLivePreview(state, opts) {
@@ -181,8 +183,18 @@ function buildLivePreview(state, opts) {
         case 'InlineCode': case 'Superscript': case 'Subscript': {
           const cls = { Emphasis: 'cm-fl-em', StrongEmphasis: 'cm-fl-strong', Strikethrough: 'cm-fl-strike', Highlight: 'cm-fl-mark',
             Underline: 'cm-fl-u', InlineCode: 'cm-fl-code', Superscript: 'cm-fl-sup', Subscript: 'cm-fl-sub' }[name];
-          add(from, to, markCls(cls));
           const isActive = active(from, to);
+          // 형광펜 색 =={red}…==
+          const fm = n.firstChild;
+          const pm = name === 'Highlight' && fm ? /^\{([^{}\s]{1,20})\}/.exec(text(fm.to, Math.min(to, fm.to + 24))) : null;
+          const col = pm && opts.highlightColor(pm[1]);
+          if (col) {
+            add(from, to, markCls(cls + ' hl-' + col.name, col.name === 'custom' ? { style: '--hl-rgb: ' + col.rgb } : undefined));
+            if (isActive) add(fm.to, fm.to + pm[0].length, markCls('cm-fl-formatting'));
+            else hideMark(fm.to, fm.to + pm[0].length);
+          } else {
+            add(from, to, markCls(cls));
+          }
           for (let c = n.firstChild; c; c = c.nextSibling) {
             if (/Mark$/.test(c.name) && (c.name !== 'CodeMark' || name === 'InlineCode')) {
               if (isActive) add(c.from, c.to, markCls('cm-fl-formatting'));
@@ -331,34 +343,104 @@ function buildLivePreview(state, opts) {
           }
           return false;
         }
-        case 'HTMLBlock': case 'CommentBlock':
+        case 'HTMLBlock':
+          htmlBlock(n);
+          return false;
+        case 'CommentBlock': {
+          for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) addLine(doc.line(l).from, lineCls('cm-fl-comment-line'));
+          return false;
+        }
+        case 'HTMLTag':
+          htmlInline(n);
+          return false;
+        case 'Comment':
+          add(from, to, markCls('cm-fl-comment'));
           return false;
       }
     }
   });
 
+  /* HTML – 커서가 없으면 그려서 보여 준다 */
+  // 태그를 훑어 아직 닫히지 않은 태그 목록을 돌려준다 (opened: 연 태그가 하나라도 있었는지)
+  function tagBalance(src, stack) {
+    const re = /<(\/?)([A-Za-z][\w-]*)\b[^>]*?(\/?)>/g;
+    let m, opened = false, bad = false;
+    while ((m = re.exec(src))) {
+      const tag = m[2].toLowerCase();
+      if (m[1]) {
+        const i = stack.lastIndexOf(tag);
+        if (i < 0) bad = true; else stack.length = i;
+      } else if (!m[3] && !VOID.test(tag)) { stack.push(tag); opened = true; }
+      else opened = true;
+    }
+    return { opened, bad };
+  }
+  function htmlBlock(n) {
+    const stack = [];
+    let end = n;
+    const r = tagBalance(text(n.from, n.to), stack);
+    if (!r.opened) return;                                   // 닫는 태그만 있는 블록은 원문 그대로
+    // <details> … 마크다운 … </details> 처럼 여러 블록에 걸친 경우 닫힐 때까지 이어 붙인다
+    for (let sib = n.nextSibling, guard = 0; stack.length && sib && guard < 60; sib = sib.nextSibling, guard++) {
+      if (sib.name === 'HTMLBlock') tagBalance(text(sib.from, sib.to), stack);
+      end = sib;
+    }
+    if (stack.length) return;                                // 끝내 닫히지 않으면 그리지 않는다
+    const first = doc.lineAt(n.from), last = doc.lineAt(end.to);
+    if (active(first.from, last.to)) return;
+    const html = opts.renderBlock(text(first.from, last.to));
+    add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(html, 'cm-fl-html-block markdown-preview', 'div') }), true);
+  }
+  function htmlInline(n) {
+    const src = text(n.from, n.to);
+    const m = /^<(\/?)([A-Za-z][\w-]*)\b[^>]*?(\/?)>$/.exec(src);
+    if (!m || m[1]) return;                                  // 닫는 태그·주석 등은 그대로
+    const tag = m[2].toLowerCase();
+    let endPos = n.to;
+    if (!m[3] && !VOID.test(tag)) {
+      // 같은 문단 안에서 짝이 되는 닫는 태그 찾기
+      let depthT = 0, close = null;
+      for (let sib = n.nextSibling; sib; sib = sib.nextSibling) {
+        if (sib.name !== 'HTMLTag') continue;
+        const t = /^<(\/?)([A-Za-z][\w-]*)\b[^>]*?(\/?)>$/.exec(text(sib.from, sib.to));
+        if (!t || t[2].toLowerCase() !== tag || t[3]) continue;
+        if (!t[1]) depthT++;
+        else if (depthT === 0) { close = sib; break; }
+        else depthT--;
+      }
+      if (!close) return;
+      endPos = close.to;
+    }
+    if (active(n.from, endPos)) return;
+    add(n.from, endPos, Decoration.replace({ widget: new HtmlWidget(opts.renderInline(text(n.from, endPos)), 'cm-fl-inline-widget cm-fl-html') }), true);
+  }
+
+  // 인용문·콜아웃 (겹쳐 쓴 > > [!bug] 도 안쪽 콜아웃으로 그린다)
   function quote(n) {
+    let depth = 0;
+    for (let p = n.parent; p; p = p.parent) if (p.name === 'Blockquote') depth++;
     const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
-    const m = CALLOUT_LINE.exec(first.text);
-    const isActive = active(first.from, last.to);
+    const re = new RegExp('^(?:\\s{0,3}>[ \\t]?){' + (depth + 1) + '}\\[!([A-Za-z][\\w-]*)\\]([+-]?)[ \\t]*(.*)$');
+    const m = re.exec(first.text);
     if (m) {
       const info = opts.calloutInfo(m[1]);
-      const style = '--callout-color: ' + info.color;
+      const inner = depth > 0;
+      const base = inner ? 'cm-fl-callout-n' : 'cm-fl-callout';
+      const style = (inner ? '--callout-inner: ' : '--callout-color: ') + info.color;
       for (let l = first.number; l <= last.number; l++) {
         const line = doc.line(l);
-        addLine(line.from, lineCls('cm-fl-callout' + (l === first.number ? ' cm-fl-callout-title' : '') + (l === last.number ? ' cm-fl-callout-end' : ''), { style }));
+        addLine(line.from, lineCls(base + (l === first.number ? ' ' + base + '-title' : '') + (l === last.number ? ' ' + base + '-end' : ''), { style }));
       }
       if (!lineActive(first.from)) {
         const title = m[3] || (m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase());
         add(first.from, first.to, Decoration.replace({
           widget: new HtmlWidget('<span class="callout-icon">' + opts.calloutIcon(m[1]) + '</span><span class="callout-title-inner">' +
-            opts.renderInline(title) + '</span>', 'cm-fl-callout-title-widget')
+            opts.renderInline(title) + '</span>', 'cm-fl-callout-title-widget', 'span', '--callout-color: ' + info.color)
         }), true);
       }
     } else {
-      for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-quote'));
+      for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls(depth > 0 ? 'cm-fl-quote-n' : 'cm-fl-quote'));
     }
-    void isActive;
     // > 표시 숨기기 (커서가 없는 줄만)
     for (let l = first.number; l <= last.number; l++) {
       const line = doc.line(l);
@@ -552,6 +634,8 @@ export function create(opts) {
     renderEmbed: (target) => escHtml(target),
     renderMath: (tex) => escHtml(tex),
     renderInline: (src) => escHtml(src),
+    renderBlock: (src) => escHtml(src),
+    highlightColor: () => null,
     calloutInfo: () => ({ color: '2, 122, 255' }),
     calloutIcon: () => '',
     noteNames: () => [],

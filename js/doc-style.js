@@ -19,6 +19,11 @@
     '.markdown-preview a.internal-link{cursor:pointer}',
     '.markdown-preview a.internal-link.is-unresolved{opacity:.7}',
     '.markdown-preview mark{color:var(--text-normal);background:var(--hl)}',
+    /* 형광펜 색 (=={red}…==) – 편집기와 읽기 보기 공통 */
+    'mark.hl-red,.hl-red{--hl-rgb:251,70,76}', 'mark.hl-orange,.hl-orange{--hl-rgb:233,151,63}', 'mark.hl-yellow,.hl-yellow{--hl-rgb:255,208,0}',
+    'mark.hl-green,.hl-green{--hl-rgb:68,207,110}', 'mark.hl-cyan,.hl-cyan{--hl-rgb:83,223,221}', 'mark.hl-blue,.hl-blue{--hl-rgb:2,122,255}',
+    'mark.hl-purple,.hl-purple{--hl-rgb:168,130,255}', 'mark.hl-pink,.hl-pink{--hl-rgb:250,153,205}', 'mark.hl-gray,.hl-gray{--hl-rgb:158,158,158}',
+    '.markdown-preview mark[class*="hl-"],.cm-fl-mark[class*="hl-"]{background:rgba(var(--hl-rgb),.35)}',
     '.markdown-preview u{text-decoration:underline;text-decoration-color:var(--ul);text-decoration-thickness:.1em;text-underline-offset:.2em}',
     '.markdown-preview s{color:var(--text-muted)}',
     '.markdown-preview ruby{ruby-position:over}',
