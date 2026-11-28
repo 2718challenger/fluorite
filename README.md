@@ -1,6 +1,6 @@
 # Fluorite
 
-> 형광펜이 태어난 광물 **형석(Fluorite)** 의 이름을 딴, Obsidian 감성의 마크다운 노트 앱 (Windows 데스크톱 앱)
+> 형광펜이 태어난 광물 **형석(Fluorite)** 의 이름을 딴, Obsidian 감성의 마크다운 노트 앱 (Windows 데스크톱 · Android)
 
 형석은 자외선을 받으면 스스로 빛을 냅니다. 이 현상에 붙은 이름이 **형광**(fluorescence)이고,
 우리가 쓰는 **형광펜**도 여기서 나왔습니다. 그래서 Fluorite에서는 `==형광펜==`이 기본 문법입니다.
@@ -14,7 +14,7 @@
 
 GitHub 저장소의 **Releases** 에서 최신 `Fluorite-Setup-<버전>.exe` 를 받습니다.
 (`main` 에 새 버전이 병합될 때마다 워크플로가 `v<버전>` Release 를 자동으로 만듭니다.)
-병합 전 브랜치의 빌드는 **Actions → Fluorite Windows 빌드** → 실행 → **Artifacts** 의 `Fluorite-Windows` 에 있습니다.
+병합 전 브랜치의 빌드는 **Actions → Fluorite 빌드 (Windows · Android)** → 실행 → **Artifacts** 의 `Fluorite-Windows` · `Fluorite-Android` 에 있습니다.
 
 - `Fluorite-Setup-<버전>.exe` — 설치 프로그램 (시작 메뉴·바탕 화면 바로 가기 생성)
 - `Fluorite-<버전>-portable.exe` — 설치 없이 바로 실행
@@ -44,6 +44,50 @@ cd fluorite
 npm install
 npm start          :: 개발 모드로 실행
 npm run dist       :: release\ 에 설치 파일 생성
+```
+
+## 설치 (Android)
+
+GitHub 저장소의 **Releases** 에서 `Fluorite-<버전>.apk` 를 휴대폰으로 받아 엽니다.
+처음 한 번은 **이 출처의 앱 설치 허용**(알 수 없는 앱 설치)을 켜야 합니다. Android 7.0 이상에서 동작합니다.
+
+- 노트는 휴대폰의 **`문서/Fluorite`** 폴더에 `.md` 파일로 저장됩니다 (권한이 없으면 앱 전용 저장소). 처음 켜면 안내 노트가 들어갑니다.
+- 화면: 왼쪽 위 **☰** 로 파일 목록·리본을 서랍처럼 열고, 오른쪽 위에서 편집/읽기 전환과 명령 팔레트를 엽니다.
+- 편집 중에는 키보드 위에 **편집 도구**(실행 취소·다시 실행·내어쓰기·들여쓰기·할 일·굵게·형광펜·`[[ ]]`·수식·코드·콜아웃·명령 팔레트·키보드 닫기)가 붙습니다.
+- 휴대폰의 **뒤로** 단추: 열린 창·서랍을 닫고 → 이전 노트로 → 더 갈 곳이 없으면 앱을 내립니다.
+- 앱이 뒤로 가거나 꺼질 때 바로 저장하고, 다시 앱으로 돌아오면 다른 앱이 바꾼 파일을 반영합니다.
+- 내보내기(HTML·마크다운)는 `문서/Fluorite/내보내기` 에 저장됩니다. PDF·Word·인쇄는 데스크톱에서만 됩니다.
+- 자동 업데이트는 없습니다. 새 버전은 Releases 에서 APK 를 다시 받아 설치합니다.
+
+### APK 서명 키 (한 번만 설정)
+
+서명 키를 설정하지 않으면 빌드마다 다른 디버그 키로 서명되어, **새 버전을 설치할 때 기존 앱을 지우고 다시 깔아야** 합니다
+(노트는 `문서/Fluorite` 에 있으므로 지워지지 않습니다). 고정 키를 쓰려면:
+
+1. JDK(또는 Android Studio)가 있는 PC 에서 키 만들기 – 비밀번호를 정해 입력합니다.
+   ```bat
+   keytool -genkeypair -v -keystore fluorite.jks -alias fluorite -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. 키 파일을 한 줄 문자열로 바꿔 클립보드에 복사 (PowerShell)
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("fluorite.jks")) | Set-Clipboard
+   ```
+3. GitHub 저장소 → Settings → Secrets and variables → Actions → **New repository secret** 으로 넷을 추가
+   - `ANDROID_KEYSTORE_BASE64`: 2번에서 복사한 문자열
+   - `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`: 1번에서 정한 비밀번호
+   - `ANDROID_KEY_ALIAS`: `fluorite`
+
+`fluorite.jks` 파일과 비밀번호는 저장소에 올리지 말고 안전한 곳에 보관하세요. 잃어버리면 같은 앱으로 업데이트할 수 없습니다.
+
+### 직접 빌드 (Android)
+
+Android Studio(또는 Android SDK)와 JDK 21 이 필요합니다.
+
+```bat
+cd fluorite
+npm install
+npm run android:sync          :: 웹 자산을 android\ 프로젝트에 넣기
+cd android && gradlew assembleRelease
 ```
 
 ## 보관함
@@ -203,6 +247,7 @@ npm test
 그 밖의 테스트 (Playwright 필요: `npm i -D playwright`):
 
 ```
+npm run test:mobile :: Android 앱 – 휴대폰 화면에서 문서/Fluorite 보관함, 저장, 편집 도구, 뒤로 단추, 백그라운드 저장, 그림, 내보내기 (13개)
 npm run test:app    :: 데스크톱 앱 – 보관함 생성, 저장, 그림 임베드·붙여넣기, 이름 바꾸기, PDF·Word 저장, 업데이트 설정, 바깥 변경 반영, 재실행 시 탭 복원, 안내 노트 업데이트 (12개)
 npm run test:e2e    :: 화면 – 라이브 프리뷰, 중첩 콜아웃, 형광펜 색, HTML 렌더, 자동완성, 설정, 탭, 코드 색, 긴 노트 성능, 전체 검색, 그래프, 표·각주, [글](노트.md) 링크 고치기, 제목 편집, 표 입력, 수식 편집 등 50개 항목
 ```
@@ -239,6 +284,9 @@ npm run test:e2e    :: 화면 – 라이브 프리뷰, 중첩 콜아웃, 형광�
 fluorite/
 ├─ electron/main.js      데스크톱 앱 – 창, 보관함 파일 읽기·쓰기, 저장 대화상자, PDF·Word 저장, 자동 업데이트
 ├─ electron/preload.js   화면에 여는 기능 (보관함 폴더 밖은 접근 불가)
+├─ android/              Android 앱 프로젝트 (Capacitor 8, 빌드는 GitHub Actions)
+├─ src/mobile/           Android 연결 코드 → js/vendor/mobile.bundle.js (npm run build:mobile)
+├─ capacitor.config.json Android 앱 설정 (앱 ID app.fluorite.notes)
 ├─ index.html            앱 화면
 ├─ css/fluorite.css      테마 (Obsidian 기본 테마 + 형석 그린)
 ├─ src/editor/           편집기 원본 (CodeMirror 6 + 라이브 프리뷰, Lezer 문법 확장)

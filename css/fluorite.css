@@ -197,6 +197,11 @@ body.is-native button, body.is-native input, body.is-native textarea { -webkit-a
 .app.no-left { grid-template-columns: var(--ribbon-w) 0 minmax(0, 1fr) var(--right-w); }
 .app.no-right { grid-template-columns: var(--ribbon-w) var(--left-w) minmax(0, 1fr) 0; }
 .app.no-left.no-right { grid-template-columns: var(--ribbon-w) 0 minmax(0, 1fr) 0; }
+/* 칸을 직접 정해 둔다 (휴대폰에서 리본을 숨기거나 사이드바를 띄워도 본문 자리가 밀리지 않게) */
+.app > .ribbon { grid-column: 1; grid-row: 1; }
+.app > .sidebar-left { grid-column: 2; grid-row: 1; }
+.app > .workspace { grid-column: 3; grid-row: 1; }
+.app > .sidebar-right { grid-column: 4; grid-row: 1; }
 
 /* ---------- 리본 ---------- */
 .ribbon {
@@ -921,13 +926,50 @@ textarea.inline-title { resize: none; overflow: hidden; }
   .sidebar-right { display: none; }
   .view-content[data-mode="split"] .pane-preview { display: none; }
 }
+/* ---------- 휴대폰 (Android 앱 · 좁은 화면) ---------- */
+.mobile-only, .mobile-toolbar { display: none; }
 @media (max-width: 640px) {
-  :root { --left-w: 220px; }
-  .app { grid-template-columns: var(--ribbon-w) 0 minmax(0, 1fr) 0 !important; }
-  .app:not(.no-left) .sidebar-left { position: fixed; left: var(--ribbon-w); top: var(--titlebar-h); bottom: 0; width: var(--left-w); z-index: 20; box-shadow: var(--shadow-l); }
-  .pane .sizer { padding: 24px 16px 40vh; }
-  .nav-btns { display: none; }
+  :root { --left-w: min(280px, calc(78vw - var(--ribbon-w))); --header-h: 44px; }
+  /* 리본·사이드바는 서랍처럼: 닫혀 있으면 본문만, 열면 왼쪽에서 덮고 나머지는 어둡게 */
+  .app, .app.no-left, .app.no-right, .app.no-left.no-right { grid-template-columns: 0 0 minmax(0, 1fr) 0 !important; }
+  .app .ribbon { display: none; }
+  .app:not(.no-left) .ribbon { display: flex; position: fixed; left: 0; top: var(--titlebar-h); bottom: 0; width: var(--ribbon-w); z-index: 31; }
+  .app:not(.no-left) .sidebar-left { position: fixed; left: var(--ribbon-w); top: var(--titlebar-h); bottom: 0; width: var(--left-w); z-index: 31; box-shadow: var(--shadow-l); }
+  .app:not(.no-left)::after { content: ''; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 30; }
+  .mobile-only { display: grid; }
+  .view-actions [data-mode="split"], .view-actions [data-cmd="app:toggle-right-sidebar"], .nav-btns { display: none; }
+  .status-bar { display: none; }
+  .pane .sizer { padding: 20px 16px 40vh; }
+  .tab-bar .tab { max-width: 44vw; }
+  /* 손가락으로 누르기 쉽게 */
+  .ribbon-btn, .icon-btn { width: 36px; height: 36px; }
+  .file-tree .tree-item, .tree-item { min-height: 36px; }
+  .menu-item { min-height: 40px; }
+  /* 명령 팔레트 · 설정 창은 화면 가득 */
+  .modal-backdrop { padding-top: 8px; }
+  .prompt { width: calc(100vw - 16px); max-height: calc(100% - 16px); }
+  .settings-backdrop { padding: 0; align-items: stretch; }
+  .settings-modal { width: 100%; height: 100%; flex-direction: column; border-radius: 0; border: 0; }
+  .settings-nav { flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 8px 56px 8px 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .settings-nav-title { display: none; }
+  .settings-nav-item { width: auto; flex: none; margin: 0; white-space: nowrap; }
+  .settings-body { padding: 16px; }
+  .graph-hint { display: none; }
+  /* 키보드 위 편집 도구 */
+  body.is-editing .mobile-toolbar { display: flex; }
 }
+/* 키보드 위 편집 도구 – 휴대폰 화면, 그리고 Android 앱은 태블릿에서도 */
+body.is-mobile.is-editing .mobile-toolbar { display: flex; }
+.mobile-toolbar {
+  flex: none; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  padding: 4px 6px; background: var(--bg-secondary); border-top: 1px solid var(--border);
+}
+.mobile-toolbar::-webkit-scrollbar { display: none; }
+.mobile-toolbar button {
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px;
+  border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted);
+}
+.mobile-toolbar button:active { background: var(--bg-hover); color: var(--text-accent); }
 
 /* ---------- 인쇄 / PDF ---------- */
 @media print {

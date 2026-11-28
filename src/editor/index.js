@@ -5,7 +5,7 @@ import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
   lineNumbers, highlightActiveLineGutter
 } from '@codemirror/view';
-import { history, historyKeymap, defaultKeymap, indentMore, indentLess } from '@codemirror/commands';
+import { history, historyKeymap, defaultKeymap, indentMore, indentLess, undo, redo } from '@codemirror/commands';
 import {
   syntaxTree, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, indentUnit, LanguageDescription
 } from '@codemirror/language';
@@ -55,15 +55,29 @@ export const highlightStyle = HighlightStyle.define([
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // 코드 블록 언어 이름 → 보일 이름 (python → Python, cpp → C++)
+// 코드 블록 언어 이름 → 언어. 글자 그대로인 블록(text, output …)은 언어 없음.
+// (그대로 두면 'text' 가 비슷한 이름인 LaTeX 로 잡히고, 'py' 같은 짧은 이름은 못 찾는다)
+const PLAIN_LANG = /^(text|txt|plain|plaintext|none|output|out|log|console|result)$/i;
+const LANG_ALIAS = {
+  py: 'python', py3: 'python', python3: 'python', rs: 'rust', kt: 'kotlin', kts: 'kotlin', md: 'markdown',
+  ps1: 'powershell', pwsh: 'powershell', golang: 'go', h: 'c', hpp: 'c++', hh: 'c++', cc: 'c++', cxx: 'c++',
+  matlab: 'octave', m: 'octave', bib: 'latex', bibtex: 'latex', asm: 'gas', yml: 'yaml', sh: 'shell'
+};
+export function findLanguage(name) {
+  name = String(name || '').trim();
+  if (!name || PLAIN_LANG.test(name)) return null;
+  const key = LANG_ALIAS[name.toLowerCase()] || name;
+  return LanguageDescription.matchLanguageName(languages, key, false) || LanguageDescription.matchLanguageName(languages, key, true);
+}
 export function languageLabel(name) {
   if (!name) return '';
-  const d = LanguageDescription.matchLanguageName(languages, name, true);
+  const d = findLanguage(name);
   return d ? d.name : name;
 }
 
 // 읽기 보기용: 코드 문자열을 강조된 HTML 로
 export async function highlightCode(code, lang) {
-  const desc = LanguageDescription.matchLanguageName(languages, lang, true);
+  const desc = findLanguage(lang);
   if (!desc) return null;
   const support = desc.support || await desc.load();
   const tree = support.language.parser.parse(code);
@@ -788,6 +802,10 @@ const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
 const keepQuote = (fn) => (line, l) => { const q = /^(\s{0,3}>[ \t]?)*/.exec(line)[0]; return q + fn(line.slice(q.length), l); };
 const commands = {
   wrap: toggleWrap,
+  undo: (view) => undo(view),
+  redo: (view) => redo(view),
+  indent: (view) => indentMore(view),
+  outdent: (view) => indentLess(view),
   find: (view) => openSearchPanel(view),
   complete: (view) => startCompletion(view),
   toggleTask(view) {
@@ -915,7 +933,7 @@ export function create(opts) {
   const markdownLang = () => markdown({
     base: commonmarkLanguage,
     extensions: [Strikethrough, TaskList, FluoriteMarkdown].concat(o.tables === false ? [] : [Table]),
-    codeLanguages: languages
+    codeLanguages: (info) => findLanguage(info)
   });
   // 설정 창에서 바꾸는 편집기 옵션
   const optCompartment = new Compartment();

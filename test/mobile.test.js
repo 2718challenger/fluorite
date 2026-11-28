@@ -1,0 +1,233 @@
+// Android 앱(Capacitor) 동작 테스트 – 실제 기기 대신 같은 모양의 가짜 Filesystem·App 플러그인을 넣고
+// 휴대폰 화면(Pixel 7)에서 보관함 만들기·저장·이름 바꾸기·그림·뒤로 단추·백그라운드 저장을 확인한다.
+// 실행: node test/mobile.test.js
+'use strict';
+const { chromium, devices } = require('playwright');
+const assert = require('assert');
+const path = require('path');
+const url = require('url');
+
+// 브라우저 안에서 실행될 가짜 Capacitor (localStorage 에 파일을 둔다 → 새로고침해도 남는다)
+function fakeCapacitor(opts) {
+  const KEY = '__fakefs';
+  const load = () => JSON.parse(localStorage.getItem(KEY) || '{}');
+  const save = (fs) => localStorage.setItem(KEY, JSON.stringify(fs));
+  const key = (o) => o.directory + ':' + o.path.replace(/\/+$/, '');
+  const fail = (msg) => Promise.reject(new Error(msg));
+  const listeners = {};
+  window.__events = listeners;
+  window.__fsLog = [];
+  const deny = (o) => opts.denyDocuments && o.directory === 'DOCUMENTS';
+  const Filesystem = {
+    async checkPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
+    async requestPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
+    async readdir(o) {
+      if (deny(o)) return fail('Permission denied');
+      const fs = load(), k = key(o);
+      if (!fs[k] || fs[k].type !== 'directory') return fail('Directory does not exist');
+      const out = [];
+      for (const [p, e] of Object.entries(fs)) {
+        if (!p.startsWith(k + '/')) continue;
+        const rest = p.slice(k.length + 1);
+        if (rest.includes('/')) continue;
+        out.push({ name: rest, type: e.type, size: (e.data || '').length, mtime: e.mtime, uri: 'file:///storage/' + p.replace(':', '/') });
+      }
+      return { files: out };
+    },
+    async mkdir(o) {
+      if (deny(o)) return fail('Permission denied');
+      const fs = load(), k = key(o);
+      if (fs[k]) return fail('Directory exists');
+      const parts = k.split('/');
+      for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!fs[d]) fs[d] = { type: 'directory', mtime: Date.now() }; }
+      save(fs);
+    },
+    async readFile(o) {
+      const fs = load(), e = fs[key(o)];
+      if (!e || e.type !== 'file') return fail('File does not exist');
+      return { data: e.data };
+    },
+    async writeFile(o) {
+      if (deny(o)) return fail('Permission denied');
+      const fs = load(), k = key(o);
+      const parts = k.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const d = parts.slice(0, i).join('/');
+        if (!fs[d]) { if (!o.recursive) return fail('Parent missing'); fs[d] = { type: 'directory', mtime: Date.now() }; }
+      }
+      fs[k] = { type: 'file', data: o.data, binary: !o.encoding, mtime: Date.now() };
+      save(fs);
+      window.__fsLog.push('write ' + o.path);
+      return { uri: 'file:///storage/' + k.replace(':', '/') };
+    },
+    async deleteFile(o) { const fs = load(); if (!fs[key(o)]) return fail('missing'); delete fs[key(o)]; save(fs); },
+    async rmdir(o) { const fs = load(), k = key(o); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
+    async rename(o) {
+      const fs = load(), from = o.directory + ':' + o.from, to = o.toDirectory + ':' + o.to;
+      if (!fs[from]) return fail('missing');
+      for (const p of Object.keys(fs)) if (p === from || p.startsWith(from + '/')) { fs[to + p.slice(from.length)] = fs[p]; delete fs[p]; }
+      save(fs);
+      window.__fsLog.push('rename ' + o.from + ' → ' + o.to);
+    }
+  };
+  window.FluoriteMobile = {
+    platform: 'android',
+    Filesystem,
+    Directory: { Documents: 'DOCUMENTS', Data: 'DATA' },
+    Encoding: { UTF8: 'utf8' },
+    Capacitor: { convertFileSrc: (u) => u.replace('file://', 'https://localhost/_capacitor_file_') },
+    SystemBars: { setStyle: async (s) => { window.__barStyle = s.style; } },
+    App: {
+      getInfo: async () => ({ version: '9.9.9' }),
+      addListener: (name, fn) => { (listeners[name] = listeners[name] || []).push(fn); return { remove() {} }; },
+      minimizeApp: async () => { window.__minimized = (window.__minimized || 0) + 1; }
+    }
+  };
+}
+
+(async () => {
+  const b = await chromium.launch();
+  const ok = (m) => console.log('  ✓ ' + m);
+  const page = async (opts = {}) => {
+    const ctx = await b.newContext({ ...devices['Pixel 7'], locale: 'ko-KR' });
+    const p = await ctx.newPage();
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    await p.addInitScript(fakeCapacitor, opts);
+    await p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
+    await p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 });
+    await p.waitForTimeout(200);
+    return { p, ctx, errs };
+  };
+  const fsGet = (p, k) => p.evaluate((k) => (JSON.parse(localStorage.getItem('__fakefs') || '{}')[k] || {}).data, k);
+  const fire = (p, name, arg) => p.evaluate(([n, a]) => (window.__events[n] || []).forEach((f) => f(a || {})), [name, arg]);
+
+  // 1. 첫 실행: 문서/Fluorite 에 안내 노트
+  const { p, ctx, errs } = await page();
+  const st = await p.evaluate(() => ({ mobile: document.body.classList.contains('is-mobile'), cur: fluorite.current }));
+  assert.ok(st.mobile, 'is-mobile');
+  assert.strictEqual(st.cur, 'Fluorite에 오신 것을 환영합니다.md');
+  assert.ok((await fsGet(p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md')).includes('Fluorite'), '안내 노트 파일');
+  assert.ok(await fsGet(p, 'DOCUMENTS:Fluorite/광물 노트/형석.md'));
+  ok('첫 실행 시 문서/Fluorite 보관함과 안내 노트 생성, 휴대폰 화면(is-mobile)');
+
+  // 2. 새 노트 · 입력 · 저장
+  await p.evaluate(async () => { await fluorite.createFile('휴대폰 메모.md', ''); fluorite.open('휴대폰 메모.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(150);
+  await p.evaluate(() => fluorite.editor.view.focus());
+  await p.keyboard.type('지하철에서 쓴 메모 ==중요==');
+  await p.waitForTimeout(900);
+  assert.strictEqual(await fsGet(p, 'DOCUMENTS:Fluorite/휴대폰 메모.md'), '지하철에서 쓴 메모 ==중요==');
+  ok('새 노트를 만들고 쓰면 파일로 저장');
+
+  // 3. 키보드 위 편집 도구: 눌러도 키보드(포커스)가 닫히지 않음
+  assert.ok(await p.isVisible('#mobile-toolbar'), '편집 중 편집 도구 보임');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); });
+  await p.tap('#mobile-toolbar [data-cmd="fmt:bold"]');
+  await p.waitForTimeout(100);
+  assert.strictEqual(await p.evaluate(() => fluorite.editor.getText()), '**지하철에서 쓴 메모 ==중요==**');
+  assert.ok(await p.evaluate(() => fluorite.editor.view.hasFocus), '도구를 눌러도 편집기 포커스 유지');
+  await p.tap('#mobile-toolbar [data-cmd="editor:undo"]');
+  assert.strictEqual(await p.evaluate(() => fluorite.editor.getText()), '지하철에서 쓴 메모 ==중요==');
+  await p.tap('#mobile-toolbar [data-cmd="editor:hide-keyboard"]');
+  await p.waitForTimeout(100);
+  assert.ok(!(await p.isVisible('#mobile-toolbar')), '키보드 닫기 → 편집 도구 숨김');
+  ok('키보드 위 편집 도구: 굵게·실행 취소, 눌러도 포커스 유지, 키보드 닫기');
+
+  // 4. 앱이 백그라운드로 가면(pause) 바로 저장
+  await p.evaluate(() => fluorite.editor.view.focus());
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.keyboard.type(' 끝');
+  await fire(p, 'pause');
+  await p.waitForTimeout(150);
+  assert.strictEqual(await fsGet(p, 'DOCUMENTS:Fluorite/휴대폰 메모.md'), '지하철에서 쓴 메모 ==중요== 끝');
+  ok('앱이 뒤로 가면(pause) 기다리지 않고 바로 저장');
+
+  // 5. 이름 바꾸기 → 파일 이동
+  await p.evaluate(() => fluorite.rename('휴대폰 메모.md', '메모/휴대폰 메모 2.md'));
+  await p.waitForTimeout(200);
+  assert.strictEqual(await fsGet(p, 'DOCUMENTS:Fluorite/메모/휴대폰 메모 2.md'), '지하철에서 쓴 메모 ==중요== 끝');
+  assert.strictEqual(await fsGet(p, 'DOCUMENTS:Fluorite/휴대폰 메모.md'), undefined);
+  ok('이름 바꾸기·폴더로 옮기기 → 파일 이동');
+
+  // 6. 그림 붙여넣기 → 첨부 폴더, 화면에는 앱 주소(convertFileSrc)로 표시
+  await p.evaluate(async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+    const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.length } });
+    await fluorite.attachFiles([new File([png], '사진.png', { type: 'image/png' })], null, false);
+    fluorite.runCommand('view:read');
+  });
+  await p.waitForTimeout(300);
+  assert.ok(await fsGet(p, 'DOCUMENTS:Fluorite/첨부/사진.png'), '그림 파일');
+  const src = await p.$eval('#preview img', (i) => i.getAttribute('src'));
+  assert.ok(src.startsWith('https://localhost/_capacitor_file_/storage/DOCUMENTS/Fluorite/'), src);
+  ok('그림 첨부 → 첨부/사진.png 저장, 앱 안 주소로 표시');
+
+  // 7. 뒤로 단추: 서랍 닫기 → 명령 팔레트 닫기 → 이전 노트 → 앱 내리기
+  await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
+  assert.ok(await p.isVisible('#left'));
+  await fire(p, 'backButton');
+  await p.waitForTimeout(100);
+  assert.ok(!(await p.isVisible('#left')), '뒤로 → 서랍 닫힘');
+  await p.evaluate(() => fluorite.runCommand('palette:open'));
+  await fire(p, 'backButton');
+  assert.ok(await p.evaluate(() => document.querySelector('#modal').hidden), '뒤로 → 팔레트 닫힘');
+  await p.evaluate(() => { fluorite.open('Fluorite 문법 안내.md'); });
+  await p.waitForTimeout(100);
+  await fire(p, 'backButton');
+  await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => fluorite.current), '메모/휴대폰 메모 2.md', '뒤로 → 이전 노트');
+  const before = await p.evaluate(() => window.__minimized || 0);
+  for (let i = 0; i < 6; i++) { await fire(p, 'backButton'); await p.waitForTimeout(60); }
+  assert.ok((await p.evaluate(() => window.__minimized || 0)) > before, '더 갈 곳이 없으면 앱을 내린다');
+  ok('뒤로 단추: 서랍·팔레트 닫기, 이전 노트, 마지막엔 앱 내리기');
+
+  // 8. 서랍: 어두운 곳을 누르면 닫히고, 노트를 고르면 닫힘
+  await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
+  await p.mouse.click(400, 500);
+  await p.waitForTimeout(100);
+  assert.ok(!(await p.isVisible('#left')), '바깥을 누르면 서랍이 닫힘');
+  await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
+  await p.click('#tree .tree-item.is-file >> text=Fluorite 문법 안내');
+  await p.waitForTimeout(150);
+  assert.ok(!(await p.isVisible('#left')) && (await p.evaluate(() => fluorite.current)) === 'Fluorite 문법 안내.md');
+  ok('서랍: 바깥을 누르거나 노트를 고르면 닫힘');
+
+  // 9. 내보내기는 보관함의 내보내기 폴더로, PDF·인쇄는 숨김
+  await p.evaluate(() => fluorite.runCommand('export:md'));
+  await p.waitForTimeout(200);
+  assert.ok((await fsGet(p, 'DOCUMENTS:Fluorite/내보내기/Fluorite 문법 안내.md')).includes('Fluorite'));
+  const cmds = await p.evaluate(() => fluorite.commands.filter((c) => !c.when || c.when()).map((c) => c.id));
+  assert.ok(!cmds.includes('export:pdf') && !cmds.includes('export:print') && !cmds.includes('vault:open-folder'), JSON.stringify(cmds.filter((c) => /export|vault/.test(c))));
+  ok('내보내기 → 문서/Fluorite/내보내기, Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
+
+  // 10. 다른 앱이 바꾼 파일은 앱으로 돌아올 때(resume) 반영, 설정에 버전·위치
+  await p.evaluate(() => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs['DOCUMENTS:Fluorite/동기화로 생긴 노트.md'] = { type: 'file', data: '다른 기기에서 씀', mtime: Date.now() }; localStorage.setItem('__fakefs', JSON.stringify(fs)); });
+  await fire(p, 'resume');
+  await p.waitForTimeout(300);
+  assert.ok(await p.evaluate(() => fluorite.files().has('동기화로 생긴 노트.md')));
+  await p.evaluate(() => fluorite.runCommand('app:settings'));
+  const general = await p.$eval('.settings-body', (e) => e.textContent);
+  assert.ok(/Fluorite 9\.9\.9 · Android 앱/.test(general) && /문서\/Fluorite/.test(general) && !/null/.test(general), general.slice(0, 200));
+  ok('앱으로 돌아오면(resume) 바뀐 파일 반영, 설정에 버전·보관함 위치');
+
+  // 11. 다시 켜면 같은 보관함·노트
+  await p.reload();
+  await p.waitForFunction(() => window.fluorite && window.fluorite.current);
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => fluorite.files().has('메모/휴대폰 메모 2.md')));
+  ok('다시 켜면 같은 보관함과 노트');
+  assert.deepStrictEqual(errs, []);
+  await ctx.close();
+
+  // 12. 문서 폴더 권한이 없으면 앱 저장소로
+  const q = await page({ denyDocuments: true });
+  assert.ok(await q.p.evaluate(() => fluorite.files().size > 0));
+  assert.ok(await fsGet(q.p, 'DATA:Fluorite/Fluorite 문법 안내.md'));
+  ok('문서 폴더에 쓸 수 없으면 앱 저장소(Data)에 보관함');
+  assert.deepStrictEqual(q.errs, []);
+  await q.ctx.close();
+
+  console.log('  페이지 오류 없음');
+  await b.close();
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });

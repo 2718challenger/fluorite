@@ -15,6 +15,8 @@
   let nativeConfig = {};                       // 메인 프로세스 설정 (토큰은 가려서 온다)
   let updateStatus = { state: 'idle' };
   if (native) document.body.classList.add('is-native');
+  const mobile = window.FluoriteMobile || null;   // Android 앱(Capacitor)에서만 있다
+  if (mobile) document.body.classList.add('is-mobile');
 
   const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
   // 마크다운 파서 (표 켜고 끄기 설정이 바뀌면 다시 만든다)
@@ -178,6 +180,89 @@
     }
     removeFolder(folder) { return native.vault.removeDir(this.root, folder); }
   }
+  // Android 앱: 문서/Fluorite 폴더 (권한이 없으면 앱 전용 저장소)를 보관함으로 쓴다
+  const ATTACH_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
+  class MobileVault {
+    constructor(directory, root) {
+      this.kind = 'mobile';
+      this.dir = directory;
+      this.root = root;
+      this.name = 'Fluorite';
+      this.where = (directory === mobile.Directory.Documents ? '문서/' : '앱 저장소/') + root;
+    }
+    get fs() { return mobile.Filesystem; }
+    full(p) { return p ? this.root + '/' + p : this.root; }
+    opts(p, extra) { return Object.assign({ path: this.full(p), directory: this.dir }, extra); }
+    async load() {
+      const files = new Map();
+      this.assets = new Map();
+      const walk = async (rel) => {
+        let list;
+        try { list = (await this.fs.readdir(this.opts(rel))).files; } catch (e) { if (!rel) throw e; return; }
+        for (const ent of list) {
+          const name = ent.name;
+          if (name.startsWith('.')) continue;
+          const p = rel ? rel + '/' + name : name;
+          if (ent.type === 'directory') await walk(p);
+          else if (/\.(md|markdown)$/i.test(name)) {
+            const r = await this.fs.readFile(this.opts(p, { encoding: mobile.Encoding.UTF8 }));
+            files.set(p, { content: r.data, mtime: ent.mtime || Date.now() });
+          } else if (ATTACH_RE.test(name)) this.assets.set(p, ent.uri);
+        }
+      };
+      await walk('');
+      this.files = files;
+      return files;
+    }
+    write(path, content) { return this.fs.writeFile(this.opts(path, { data: content, encoding: mobile.Encoding.UTF8, recursive: true })); }
+    remove(path) { return this.fs.deleteFile(this.opts(path)); }
+    async ensureDir(rel) {
+      if (!rel) return;
+      try { await this.fs.mkdir(this.opts(rel, { recursive: true })); } catch (e) { /* 이미 있음 */ }
+    }
+    async rename(from, to, content) {
+      await this.ensureDir(folderOf(to));
+      try { await this.fs.rename({ from: this.full(from), to: this.full(to), directory: this.dir, toDirectory: this.dir }); }
+      catch (e) { try { await this.remove(from); } catch (e2) { /* 없음 */ } }
+      await this.write(to, content);
+    }
+    async renameFolder(from, to) {
+      await this.ensureDir(folderOf(to));
+      await this.fs.rename({ from: this.full(from), to: this.full(to), directory: this.dir, toDirectory: this.dir });
+    }
+    async writeBinary(path, data) {
+      let bin = '';
+      for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000));
+      const r = await this.fs.writeFile(this.opts(path, { data: btoa(bin), recursive: true }));
+      this.assets.set(path, r.uri);
+    }
+    async removeFolder(folder) { try { await this.fs.rmdir(this.opts(folder, { recursive: true })); } catch (e) { /* 없음 */ } }
+    assetUrl(path) { const u = this.assets.get(path); return u ? mobile.Capacitor.convertFileSrc(u) : ''; }
+  }
+  // 문서/Fluorite 를 쓸 수 있으면 그곳, 아니면 앱 전용 저장소. 처음이면 안내 노트를 넣는다.
+  async function openMobileVault() {
+    const { Filesystem, Directory } = mobile;
+    const tryDir = async (directory) => {
+      const v = new MobileVault(directory, 'Fluorite');
+      let created = false;
+      try { await Filesystem.readdir(v.opts('')); }
+      catch (e) { await Filesystem.mkdir(v.opts('', { recursive: true })); created = true; }
+      if (!created && !(await Filesystem.readdir(v.opts(''))).files.some((f) => !f.name.startsWith('.'))) created = true;
+      if (created) {
+        for (const [p, c] of Object.entries(window.FL_WELCOME || {})) await v.write(p, c);
+        settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { ['mobile:Fluorite']: 'Fluorite에 오신 것을 환영합니다.md' });
+      }
+      return v;
+    };
+    try {
+      const perm = await Filesystem.checkPermissions().catch(() => ({ publicStorage: 'granted' }));
+      if (perm.publicStorage !== 'granted') await Filesystem.requestPermissions().catch(() => null);
+      return await tryDir(Directory.Documents);
+    } catch (e) {
+      notice('문서 폴더에 쓸 수 없어 앱 저장소에 보관합니다. (' + e.message + ')', 6000);
+      return tryDir(Directory.Data);
+    }
+  }
   const vaultKey = (v) => v.kind + ':' + (v.root || v.name);
 
   /* ------------------------------------------------------------------
@@ -295,6 +380,7 @@
       for (const p of assets.keys()) if (p.split('/').pop().toLowerCase() === name) { hit = p; break; }
     }
     if (!hit) return link;
+    if (vault.assetUrl) return vault.assetUrl(hit);
     const v = assets.get(hit);
     if (typeof v === 'string') return v;   // 브라우저 폴더: blob URL
     const root = vault.root.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -1277,6 +1363,7 @@
     if (!t) { try { t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch (e) { t = 'dark'; } }
     document.documentElement.dataset.theme = t;
     $$('[data-icon="theme"]').forEach((b) => { b.innerHTML = flIcon('theme'); });
+    if (mobile && mobile.SystemBars) mobile.SystemBars.setStyle({ style: t === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
     if (native) {
       const cs = getComputedStyle(document.documentElement);
       native.setTitleBar({ color: cs.getPropertyValue('--bg-secondary-alt').trim(), symbolColor: cs.getPropertyValue('--text-muted').trim() });
@@ -1496,6 +1583,11 @@
       editor.setAutoPair(settings.autoPair);
       notice('자동 짝 맞추기 ' + (settings.autoPair ? '켬' : '끔'), 1200);
     }, { keywords: 'auto pair brackets close' }),
+    C('editor:undo', '편집기', '실행 취소', () => run('undo'), { hotkey: 'Mod+KeyZ', when: hasEditor, icon: 'undo', keywords: 'undo' }),
+    C('editor:redo', '편집기', '다시 실행', () => run('redo'), { hotkey: 'Mod+Shift+KeyZ', when: hasEditor, icon: 'redo', keywords: 'redo' }),
+    C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
+    C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
+    C('editor:hide-keyboard', '편집기', '키보드 닫기', () => editor.view.contentDOM.blur(), { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
     C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
     C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
     C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
@@ -1526,16 +1618,16 @@
     C('fmt:callout', '서식', '콜아웃 넣기  > [!note]', () => insertCallout(), { when: hasEditor, icon: 'info', keywords: 'callout admonition note' }),
 
     C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
-    C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', keywords: 'open folder directory disk vault' }),
-    C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && vault.kind !== 'local', keywords: 'browser local' }),
+    C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', when: () => !mobile, keywords: 'open folder directory disk vault' }),
+    C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && !mobile && vault.kind !== 'local', keywords: 'browser local' }),
     C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
     C('export:html', '내보내기', 'HTML 파일로 내보내기', exportHTML, { icon: 'download', when: () => !!current, keywords: 'export html' }),
     C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md' }),
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
-    C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current, keywords: 'export pdf save' }),
+    C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
     C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
-    C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current, keywords: 'print' }),
+    C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
     C('app:update-check', '앱', '업데이트 확인', () => { openSettings('general'); native.update.check(); }, { when: () => !!(native && native.update), keywords: 'update 업데이트' }),
     C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => native.update.install(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
 
@@ -1793,7 +1885,9 @@
   async function vaultMenu() {
     const r = el.vaultName.getBoundingClientRect();
     const items = [{ label: '보관함' }];
-    if (native) {
+    if (mobile) {
+      items.push({ title: vault.where || 'Fluorite', icon: 'vault', checked: true, run: () => {} });
+    } else if (native) {
       const cfg = await native.config.get();
       const roots = [vault.root].concat((cfg.recentVaults || []).filter((p) => p !== vault.root)).slice(0, 6);
       roots.forEach((root) => items.push({
@@ -1817,6 +1911,7 @@
     el.menu.style.top = Math.max(8, r.top - mr.height - 4) + 'px';
   }
   async function openFolder() {
+    if (mobile) { notice('Android 앱은 ' + (vault.where || '문서/Fluorite') + ' 폴더를 보관함으로 씁니다.', 5000); return; }
     if (native) {
       const root = await native.vault.pick();
       if (root) await openNativeVault(root);
@@ -1949,6 +2044,11 @@
 
   /* 내보내기 */
   function download(name, text, type) {
+    if (mobile && vault.kind === 'mobile') {
+      const rel = '내보내기/' + name;
+      vault.write(rel, text).then(() => notice('저장했습니다: ' + vault.where + '/' + rel, 5000), (e) => notice('저장하지 못했습니다: ' + e.message, 6000));
+      return;
+    }
     if (native) {
       native.saveFile(name, text).then((saved) => { if (saved) notice('저장했습니다: ' + saved); });
       return;
@@ -2169,10 +2269,10 @@
   }
 
   function general(b) {
-    b.append(
-      item('버전', 'Fluorite ' + esc(APP_VERSION || '') + (native ? ' · 데스크톱 앱' : ' · 브라우저'), button('안내 노트 최신판으로', restoreWelcome)),
-      item('보관함', esc(vault.root || vault.name) + '<br>노트 ' + files.size + '개',
-        h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
+    b.append(...[
+      item('버전', 'Fluorite ' + esc(APP_VERSION || '') + (native ? ' · 데스크톱 앱' : mobile ? ' · Android 앱' : ' · 브라우저'), button('안내 노트 최신판으로', restoreWelcome)),
+      item('보관함', esc(vault.where || vault.root || vault.name) + '<br>노트 ' + files.size + '개',
+        mobile ? null : h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
       item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 다시 엽니다.', toggle('restoreTabs', true)),
       item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트는 바뀌지 않습니다.', button('초기화', () => {
         confirmAsk('설정을 모두 처음 값으로 되돌릴까요?', '초기화', () => {
@@ -2185,7 +2285,7 @@
         });
       }, 'mod-warning')),
       native && native.update ? updateSection() : null
-    );
+    ].filter(Boolean));
   }
 
   /* 자동 업데이트 – 설정은 메인 프로세스의 fluorite.json 에만 저장한다 (토큰은 화면으로 돌아오지 않는다) */
@@ -2438,6 +2538,15 @@
     } else if (e.key === 'Escape') { el.title.value = baseName(current); editor.focus(); }
   });
   el.title.addEventListener('blur', commitTitle);
+  // 휴대폰: 편집기에 커서가 있을 때만 키보드 위 편집 도구를 보인다 (도구를 눌러도 키보드가 닫히지 않게)
+  const mobileToolbar = $('#mobile-toolbar');
+  ['pointerdown', 'mousedown'].forEach((t) => mobileToolbar.addEventListener(t, (e) => e.preventDefault()));
+  editor.view.contentDOM.addEventListener('focus', () => document.body.classList.add('is-editing'));
+  editor.view.contentDOM.addEventListener('blur', () => document.body.classList.remove('is-editing'));
+  // 휴대폰: 열린 사이드바 바깥(어둡게 덮인 곳)을 누르면 닫는다
+  el.app.addEventListener('click', (e) => {
+    if (e.target === el.app && isPhone() && settings.left) { settings.left = false; saveSettings(); renderView(); }
+  });
   // 제목은 여러 줄로 감싸 보이지만 줄바꿈은 넣지 않는다
   function sizeTitle() { el.title.style.height = 'auto'; el.title.style.height = el.title.scrollHeight + 'px'; }
   el.title.addEventListener('input', () => {
@@ -2730,6 +2839,26 @@
   if (isPhone()) settings.left = false;
   applyTheme();
 
+  // Android 앱 시작: 문서/Fluorite 보관함, 뒤로 단추, 앱이 뒤로 갈 때 저장
+  async function startMobile() {
+    try { APP_VERSION = (await mobile.App.getInfo()).version || APP_VERSION; } catch (e) { /* 그대로 */ }
+    mobile.App.addListener('pause', () => { flushAll(); });
+    mobile.App.addListener('resume', () => { rescan(); });
+    mobile.App.addListener('backButton', onBackButton);
+    try { await switchVault(await openMobileVault()); }
+    catch (e) { notice('보관함을 열지 못했습니다: ' + e.message, 8000); await switchVault(vault); }
+  }
+  function onBackButton() {
+    if (modal.cfg) { modal.close(); return; }
+    if (settingsOpen()) { closeSettings(); return; }
+    if (!el.menu.hidden) { hideMenu(); return; }
+    if (graph) { closeGraph(); return; }
+    if (isPhone() && settings.left) { settings.left = false; saveSettings(); renderView(); return; }
+    const hist = tab() && tab().history;
+    if (hist && hist.i > 0) { runCommand('nav:back'); return; }
+    flushAll().then(() => mobile.App.minimizeApp());
+  }
+
   async function start() {
     if (native && native.version) { try { APP_VERSION = await native.version(); } catch (e) { /* 그대로 */ } }
     if (native && native.update) {
@@ -2741,6 +2870,7 @@
         if (st.state === 'ready' && was !== 'ready') notice('새 버전 ' + st.version + ' 을 내려받았습니다. 앱을 끄면 설치됩니다. (명령: 업데이트 설치)', 8000);
       });
     }
+    if (mobile) { await startMobile(); return; }
     if (!native) { await switchVault(vault); return; }
     // 데스크톱: 마지막 보관함 → 없으면 문서\Fluorite 를 만들고 안내 노트를 넣는다
     try {

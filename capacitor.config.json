@@ -1,0 +1,13 @@
+{
+  "appId": "app.fluorite.notes",
+  "appName": "Fluorite",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native"
+    }
+  }
+}

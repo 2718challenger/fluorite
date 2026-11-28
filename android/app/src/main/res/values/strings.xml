@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Fluorite</string>
+    <string name="title_activity_main">Fluorite</string>
+    <string name="package_name">app.fluorite.notes</string>
+    <string name="custom_url_scheme">app.fluorite.notes</string>
+</resources>
