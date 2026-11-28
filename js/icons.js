@@ -47,6 +47,7 @@
     'outdent': '<path d="M21 12H11M21 6H11M21 18H11M7 8l-4 4 4 4"/>',
     'check-square': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/>',
     'bold': '<path d="M6 12h9a4 4 0 0 1 0 8H6V4h8a4 4 0 0 1 0 8"/>',
+    'wand': '<path d="m15 3 1.3 3L19.5 7.5 16.3 9 15 12l-1.3-3L10.5 7.5 13.7 6 15 3Z"/><path d="M4 20 13 11M5 4v3M3.5 5.5h3"/>',
     'brackets': '<path d="M8 3H5v18h3M16 3h3v18h-3"/>',
     'sigma': '<path d="M18 7V4H6l6 8-6 8h12v-3"/>',
     'code': '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',

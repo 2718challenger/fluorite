@@ -640,6 +640,23 @@ textarea.inline-title { resize: none; overflow: hidden; }
 /* 바깥 콜아웃의 마지막 줄이 안쪽 콜아웃의 마지막 줄이기도 하면: 안쪽 상자는 바깥 여백(12px)만큼 위에서 끝낸다 */
 .cm-line.cm-fl-callout.cm-fl-callout-end.cm-fl-callout-n-end { padding-bottom: 22px; background-size: calc(100% - 36px) calc(100% - 12px); }
 .cm-line.cm-fl-callout.cm-fl-callout-n-title.cm-fl-callout-end { padding-bottom: 22px; background-size: calc(100% - 36px) calc(100% - 12px); }
+/* 세 번째 단계(> > > [!x]) – 상자를 한 겹 더 안쪽에 겹쳐 그린다 */
+.cm-line.cm-fl-callout-n2 {
+  padding-left: 64px;
+  background-image:
+    linear-gradient(rgba(var(--callout-inner2), .17), rgba(var(--callout-inner2), .17)),
+    linear-gradient(rgba(var(--callout-inner), .13), rgba(var(--callout-inner), .13));
+  background-repeat: no-repeat;
+  background-position: 42px 0, 22px 0;
+  background-size: calc(100% - 58px) 100%, calc(100% - 36px) 100%;
+}
+.cm-line.cm-fl-callout-n2-title { padding-top: 10px; color: rgb(var(--callout-inner2)); font-weight: 600; }
+.cm-line.cm-fl-callout-n2-end { padding-bottom: 10px; }
+/* 세 단계가 한 줄에서 함께 끝날 때: 안쪽 상자부터 위에서 끝내고 아래 여백을 남긴다 */
+.cm-line.cm-fl-callout-n.cm-fl-callout-n2-end.cm-fl-callout-n-end { padding-bottom: 20px; background-size: calc(100% - 58px) calc(100% - 10px), calc(100% - 36px) 100%; }
+.cm-line.cm-fl-callout.cm-fl-callout-n.cm-fl-callout-n2-end.cm-fl-callout-n-end.cm-fl-callout-end { padding-bottom: 32px; background-size: calc(100% - 58px) calc(100% - 22px), calc(100% - 36px) calc(100% - 12px); }
+/* 세 번째 단계 줄의 코드 블록은 한 단계 더 들여 그린다 */
+.cm-line.cm-fl-callout-n2.cm-fl-codeblock { padding-left: 80px; }
 .cm-line.cm-fl-quote-n {
   padding-left: 46px;
   background-image: linear-gradient(var(--accent), var(--accent));

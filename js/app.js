@@ -1607,6 +1607,8 @@
     C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
     C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
     C('editor:hide-keyboard', '편집기', '키보드 닫기', () => editor.view.contentDOM.blur(), { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
+    C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { editor.focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
+      { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
     C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
     C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
     C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
@@ -1794,6 +1796,11 @@
   function focusTitle() {
     if (!current) return;
     if (settings.mode === 'read') setMode(settings.lastEditMode || 'split');
+    // 설정에서 노트 제목을 숨겼으면 제목 칸에 커서를 둘 수 없으므로 이름 입력 창으로 바꾼다
+    if (getComputedStyle(el.title).display === 'none') {
+      ask('노트 이름', baseName(current), (name) => { el.title.value = name; commitTitle(); });
+      return;
+    }
     el.title.focus();
     el.title.select();
   }
@@ -2459,7 +2466,7 @@
     }
     ref.append(grid);
     b.append(...[
-      h('p', { class: 'settings-note' }, 'Obsidian 의 LaTeX Suite 플러그인처럼, 수식 <code>$ $</code> 안에서 짧은 글자를 치면 LaTeX 로 바뀝니다. 글 안에서는 <code>mk</code> → <code>$ $</code>, <code>dm</code> → <code>$$ $$</code>.'),
+      h('p', { class: 'settings-note', html: 'Obsidian 의 LaTeX Suite 플러그인처럼, 수식 <code>$ $</code> 안에서 짧은 글자를 치면 LaTeX 로 바뀝니다. 글 안에서는 <code>mk</code> → <code>$ $</code>, <code>dm</code> → <code>$$ $$</code>.' }),
       item('LaTeX Suite', '수식을 빠르게 쓰는 자동 완성 전체를 켜고 끕니다.', toggle('latexSuite', true, () => renderSettings())),
       settings.latexSuite === false ? null : heading('자동 완성'),
       settings.latexSuite === false ? null : item('스니펫', '<code>@a</code> → <code>\\alpha</code>, <code>sr</code> → <code>^{2}</code>, <code>sum</code> → <code>\\sum_{n=1}^{\\infty}</code>, <code>pmat</code> → 행렬 … 아래 목록을 보세요.', ref),

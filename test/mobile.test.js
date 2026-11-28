@@ -145,6 +145,14 @@ function fakeCapacitor(opts) {
   assert.ok(!(await p.isVisible('#mobile-toolbar')), '키보드 닫기 → 편집 도구 숨김');
   ok('키보드 위 편집 도구: 굵게·실행 취소, 눌러도 포커스 유지, 키보드 닫기');
 
+  // 3-1. 휴대폰 키보드는 글자를 조합 입력으로 넣어 스니펫이 바로 안 바뀔 수 있으므로, 도구 막대의 “스니펫 펼치기” 로 바꾼다
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '$sum$' }, selection: { anchor: 4 } }); });
+  await p.tap('#mobile-toolbar [data-cmd="latex:expand"]'); await p.waitForTimeout(100);
+  assert.strictEqual(await p.evaluate(() => fluorite.editor.getText()), '$\\sum_{n=1}^{\\infty} $');
+  assert.ok(await p.evaluate(() => fluorite.editor.view.hasFocus), '단추를 눌러도 키보드 유지');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '지하철에서 쓴 메모 ==중요==' } }); });
+  ok('편집 도구의 “수식 스니펫 펼치기” 단추: sum → \\sum_{…}, 키보드 유지');
+
   // 4. 앱이 백그라운드로 가면(pause) 바로 저장
   await p.evaluate(() => fluorite.editor.view.focus());
   await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });

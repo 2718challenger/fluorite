@@ -137,6 +137,8 @@ function inCode(state, pos) {
   for (let n = tree.resolveInner(pos, -1); n; n = n.parent) if (CODE_NODES.has(n.name)) return true;
   return false;
 }
+// \begin{ \end{ \mathbb{ \operatorname{ … 처럼 이름·글자를 받는 명령의 중괄호 안(이름을 치는 중)인지
+const NAME_ARG = /\\(?:begin|end|operatorname\*?|mathbb|mathrm|mathcal|mathbf|mathit|mathsf|mathtt|mathfrak|boldsymbol|label|ref|eqref|tag|color|textcolor|pagecolor)\{[^{}]*$/;
 // \text{ … } 안인지 (한 줄 안에서 닫히지 않은 \text{ 가 있으면 글)
 function inTextCmd(before) {
   const i = Math.max(before.lastIndexOf('\\text{'), before.lastIndexOf('\\mathrm{'), before.lastIndexOf('\\textbf{'));
@@ -156,7 +158,17 @@ export function findNumerator(text) {
     let depth = 0;
     for (let j = i - 1; j >= 0; j--) {
       if (text[j] === ')') depth++;
-      else if (text[j] === '(') { depth--; if (depth === 0) return { start: j, numer: text.slice(j + 1, i - 1) }; }
+      else if (text[j] === '(') {
+        depth--;
+        if (depth === 0) {
+          // \left( … \right) 이면 \left 부터 통째로 분자 (괄호를 벗기지 않는다)
+          if (text.slice(0, j).endsWith('\\left') && text.slice(0, i - 1).endsWith('\\right')) {
+            const st = j - '\\left'.length;
+            return { start: st, numer: text.slice(st, i) };
+          }
+          return { start: j, numer: text.slice(j + 1, i - 1) };
+        }
+      }
     }
     return null;
   }
@@ -179,6 +191,89 @@ export function findNumerator(text) {
 
 const escTpl = (t) => t.replace(/[{}]/g, '\\$&');          // 템플릿 안에서 글자 그대로의 중괄호
 const needsSpace = (rep) => /\\[A-Za-z]+$/.test(rep);
+
+// 템플릿 넣기. Tab 으로 옮겨 다닐 칸(${1} …)이 없으면(마지막 자리 ${0} 만 있으면) 스니펫 상태를 남기지 않고 바로 넣는다.
+// (남겨 두면 그 뒤 Tab 이 스니펫 끝으로 튀어 행렬 Tab → & 같은 동작을 가로챈다)
+export function applyTemplate(view, from, to, template) {
+  const fields = new Set();
+  template.replace(/[#$]\{(\d*)(?::[^{}]*)?\}/g, (m, d) => { fields.add(d || 'x'); return m; });
+  fields.delete('0');
+  if (fields.size) { snippet(template)(view, null, from, to); return true; }
+  const state = view.state;
+  const line = state.doc.lineAt(from);
+  const q = /^(\s{0,3}>[ \t]?)+/.exec(line.text);
+  const prefix = q ? q[0] : '';                                   // 콜아웃·인용문 줄이면 새 줄에도 > 를 붙인다
+  const base = /^\s*/.exec(line.text.slice(prefix.length))[0];
+  const unit = state.facet(indentUnit);
+  let out = '', cursor = -1;
+  template.split('\n').forEach((ln, i) => {
+    const tabs = /^\t*/.exec(ln)[0].length;
+    out += i ? '\n' + prefix + base + unit.repeat(tabs) : '';
+    ln.slice(tabs).split(/([#$]\{0\})|\\([{}])/).forEach((part, k, arr) => {
+      if (part === undefined) return;
+      if (/^[#$]\{0\}$/.test(part)) cursor = out.length;
+      else out += part;
+    });
+  });
+  view.dispatch({ changes: { from, to, insert: out }, selection: { anchor: from + (cursor < 0 ? out.length : cursor) }, scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
+
+/**
+ * 커서(from) 앞의 글 + 방금 친 글자(text)가 스니펫이면 { from, to, template } 를 돌려준다.
+ * text 가 '' 이면(명령으로 펼치기) 커서 앞의 글만 본다.
+ */
+export function expansionAt(state, from, text, o) {
+  const line = state.doc.lineAt(from);
+  const math = mathAt(state, from);
+  if (!math) {
+    if (inCode(state, from)) return null;
+    const cur = state.sliceDoc(line.from, from) + text;
+    for (const [t, r] of TEXT_SNIPPETS) {
+      if (cur.endsWith(t) && (cur.length === t.length || /[\s(]/.test(cur[cur.length - t.length - 1]) || /^[>\s]*$/.test(cur.slice(0, cur.length - t.length)))) {
+        return { from: from - (t.length - text.length), to: from, template: r };
+      }
+    }
+    return null;
+  }
+  if (from > math.inner.to || from < math.inner.from) return null;
+  const mBefore = state.sliceDoc(Math.max(math.inner.from, line.from), from);
+  if (inTextCmd(mBefore) || NAME_ARG.test(mBefore)) return null;
+  const cur = mBefore + text;
+  const after = state.sliceDoc(from, Math.min(line.to, from + 1));
+  // 스니펫 (긴 트리거 먼저). 사용자 스니펫이 있으면 먼저
+  const list = (o.custom || []).concat(MATH_SNIPPETS).sort((a, b) => b[0].length - a[0].length);
+  for (const [t, r] of list) {
+    if (!cur.endsWith(t)) continue;
+    const prev = cur[cur.length - t.length - 1];
+    // 글자로 된 트리거(text, sum …)는 앞이 글자·백슬래시가 아닐 때만. 기호(@a, //, <= …)는 아무 데서나
+    if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) continue;
+    let rep = r;
+    if (needsSpace(rep) && !/^\s/.test(after)) rep += ' ';        // \infty 뒤에 글자가 붙지 않게
+    return { from: from - (t.length - text.length), to: from, template: rep };
+  }
+  // 함수 이름 앞에 \
+  if (o.functions !== false && (text === '' || /[A-Za-z]/.test(text))) {
+    for (const fn of FUNCTIONS) {
+      if (!cur.endsWith(fn)) continue;
+      const prev = cur[cur.length - fn.length - 1];
+      if (prev && /[A-Za-z\\]/.test(prev)) continue;
+      return { from: from - (fn.length - text.length), to: from, template: '\\' + fn + ' ' };
+    }
+  }
+  return null;
+}
+
+/** 명령: 커서 바로 앞의 트리거(sum, @a, mk …)를 펼친다. 조합 입력(휴대폰 키보드)처럼 글자를 칠 때 바로 안 바뀌는 경우에 쓴다 */
+export function expandAtCursor(view, o) {
+  const sel = view.state.selection.main;
+  if (!sel.empty || view.state.readOnly) return false;
+  const ex = expansionAt(view.state, sel.head, '', Object.assign({ functions: true, custom: [] }, o || {}));
+  if (!ex) return false;
+  applyTemplate(view, ex.from, ex.to, ex.template);
+  return true;
+}
+
 
 /** 사용자 스니펫 글(한 줄에 `트리거 => 바꿀 글`)을 목록으로 */
 export function parseCustomSnippets(text) {
@@ -228,32 +323,7 @@ const mathTipField = StateField.define({
 export function latexSuite(getOpts, getRender) {
   const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [] }, getOpts() || {});
 
-  // 템플릿 넣기. Tab 으로 옮겨 다닐 칸(${1} …)이 없으면(마지막 자리 ${0} 만 있으면) 스니펫 상태를 남기지 않고 바로 넣는다.
-  // (남겨 두면 그 뒤 Tab 이 스니펫 끝으로 튀어 행렬 Tab → & 같은 동작을 가로챈다)
-  const apply = (view, from, to, template) => {
-    const fields = new Set();
-    template.replace(/[#$]\{(\d*)(?::[^{}]*)?\}/g, (m, d) => { fields.add(d || 'x'); return m; });
-    fields.delete('0');
-    if (fields.size) { snippet(template)(view, null, from, to); return true; }
-    const state = view.state;
-    const line = state.doc.lineAt(from);
-    const q = /^(\s{0,3}>[ \t]?)+/.exec(line.text);
-    const prefix = q ? q[0] : '';                                   // 콜아웃·인용문 줄이면 새 줄에도 > 를 붙인다
-    const base = /^\s*/.exec(line.text.slice(prefix.length))[0];
-    const unit = state.facet(indentUnit);
-    let out = '', cursor = -1;
-    template.split('\n').forEach((ln, i) => {
-      const tabs = /^\t*/.exec(ln)[0].length;
-      out += i ? '\n' + prefix + base + unit.repeat(tabs) : '';
-      ln.slice(tabs).split(/([#$]\{0\})|\\([{}])/).forEach((part, k, arr) => {
-        if (part === undefined) return;
-        if (/^[#$]\{0\}$/.test(part)) cursor = out.length;
-        else out += part;
-      });
-    });
-    view.dispatch({ changes: { from, to, insert: out }, selection: { anchor: from + (cursor < 0 ? out.length : cursor) }, scrollIntoView: true, userEvent: 'input' });
-    return true;
-  };
+  const apply = applyTemplate;
 
   const inputHandler = EditorView.inputHandler.of((view, from, to, text) => {
     const o = opt();
@@ -273,20 +343,13 @@ export function latexSuite(getOpts, getRender) {
 
     if (!math) {
       // 글 안: mk, dm  (코드 안에서는 하지 않는다)
-      if (inCode(state, from)) return false;
-      const cur = before + text;
-      for (const [t, r] of TEXT_SNIPPETS) {
-        if (cur.endsWith(t) && (cur.length === t.length || /[\s(]/.test(cur[cur.length - t.length - 1]) || /^[>\s]*$/.test(cur.slice(0, cur.length - t.length)))) {
-          return apply(view, from - (t.length - 1), from, r);
-        }
-      }
-      return false;
+      const ex = expansionAt(state, from, text, o);
+      if (!ex) return false;
+      return apply(view, ex.from, ex.to, ex.template);
     }
     if (from > math.inner.to || from < math.inner.from) return false;
     const mBefore = state.sliceDoc(Math.max(math.inner.from, line.from), from);   // 수식 안 커서 앞
-    if (inTextCmd(mBefore)) return false;
-    const cur = mBefore + text;
-    const after = state.sliceDoc(from, Math.min(line.to, from + 1));
+    if (inTextCmd(mBefore) || NAME_ARG.test(mBefore)) return false;
 
     // 자동으로 붙인 명령 뒤 공백(\alpha␣) 뒤에 또 공백을 치면 하나로
     if (text === ' ' && /\\[A-Za-z]+ $/.test(mBefore)) return true;
@@ -303,27 +366,9 @@ export function latexSuite(getOpts, getRender) {
       const f = findNumerator(mBefore);
       if (f) return apply(view, from - (mBefore.length - f.start), from, '\\frac{' + escTpl(f.numer) + '}{${1}}${0}');
     }
-    // 스니펫 (긴 트리거 먼저). 사용자 스니펫이 있으면 먼저
-    const list = o.custom.concat(MATH_SNIPPETS).sort((a, b) => b[0].length - a[0].length);
-    for (const [t, r] of list) {
-      if (!cur.endsWith(t)) continue;
-      const prev = cur[cur.length - t.length - 1];
-      // 글자로 된 트리거(text, sum …)는 앞이 글자·백슬래시가 아닐 때만. 기호(@a, //, <= …)는 아무 데서나
-      if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) continue;
-      if (t === 'dd' && /[A-Za-z]$/.test(cur.slice(0, -2))) continue;
-      let rep = r;
-      if (needsSpace(rep) && !/^\s/.test(after)) rep += ' ';        // \infty 뒤에 글자가 붙지 않게
-      return apply(view, from - (t.length - 1), from, rep);
-    }
-    // 함수 이름 앞에 \
-    if (o.functions && /[A-Za-z]/.test(text)) {
-      for (const fn of FUNCTIONS) {
-        if (!cur.endsWith(fn)) continue;
-        const prev = cur[cur.length - fn.length - 1];
-        if (prev && /[A-Za-z\\]/.test(prev)) continue;
-        return apply(view, from - (fn.length - 1), from, '\\' + fn + ' ');
-      }
-    }
+    // 스니펫, 함수 이름 앞의 \
+    const ex = expansionAt(state, from, text, o);
+    if (ex) return apply(view, ex.from, ex.to, ex.template);
     return false;
   });
 

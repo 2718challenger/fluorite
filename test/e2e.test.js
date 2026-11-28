@@ -778,6 +778,47 @@ const url = require('url');
   assert.ok(!icons.some((i) => i.includes('M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5') || i.includes('M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38')), 'Obsidian(Lucide) 연필·불꽃 도안이 아님');
   ok('콜아웃: 안쪽 콜아웃이 끝줄일 때 바깥 아래 여백 유지, 아이콘 13종은 Fluorite 도안(서로 다르고 Obsidian 과 다름)');
 
+  // 실험에서 찾은 문제: 환경·글꼴 이름을 손으로 칠 때 스니펫이 끼어들지 않음, \left( \right)/ 분수, 펼치기 명령, 제목 숨김 상태의 이름 바꾸기
+  await setDoc('$$\n', 3);
+  for (const t of ['\\begin{cases}', '\\begin{pmatrix}', '\\mathbb{RR}', '\\operatorname{max}']) { await setDoc('$$\n', 3); await typeIn(t); assert.strictEqual(await docNow(), '$$\n' + t, t + ' 을 칠 때 그대로: ' + JSON.stringify(await docNow())); }
+  await setDoc('$$', 1); await typeIn('\\left(a\\right)/');
+  assert.strictEqual(await docNow(), '$\\frac{\\left(a\\right)}{}$', '\\left( \\right) 분자');
+  // 펼치기 명령 (조합 입력처럼 글자가 이미 들어가 있을 때)
+  await setDoc('$sum$', 4); await p.evaluate(() => fluorite.runCommand('latex:expand'));
+  assert.strictEqual(await docNow(), '$\\sum_{n=1}^{\\infty} $', '펼치기: sum');
+  await setDoc('$@l sin$', 7); await p.evaluate(() => fluorite.runCommand('latex:expand'));
+  assert.strictEqual(await docNow(), '$@l \\sin $', '펼치기: sin');
+  await setDoc('글 mk', 4); await p.evaluate(() => fluorite.runCommand('latex:expand'));
+  assert.strictEqual(await docNow(), '글 $$', '펼치기: 글 안의 mk');
+  await setDoc('$x$', 2); await p.evaluate(() => fluorite.runCommand('latex:expand'));
+  assert.strictEqual(await docNow(), '$x$', '펼칠 게 없으면 그대로');
+  ok('LaTeX Suite 보강: \\begin{cases}·\\mathbb{RR}·\\operatorname{max} 를 칠 때 끼어들지 않음, \\left(a\\right)/ 분수, “수식 스니펫 펼치기” 명령 (휴대폰 조합 입력용)');
+
+  await p.evaluate(() => fluorite.open('수식 입력.md')); await p.waitForTimeout(100);
+  await p.evaluate(() => document.body.classList.add('no-inline-title'));      // 설정에서 제목 숨기기와 같은 상태
+  await p.evaluate(() => fluorite.runCommand('note:rename')); await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => !document.querySelector('#modal').hidden), '제목이 숨겨져 있으면 이름 입력 창');
+  await p.keyboard.type('이름창으로 바꿈'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  assert.strictEqual(await cur(), '이름창으로 바꿈.md');
+  await p.evaluate(() => document.body.classList.remove('no-inline-title'));
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]');
+  const note = await p.$eval('.settings-note', (e) => [e.textContent, e.querySelectorAll('code').length]);
+  assert.ok(!/<code>/.test(note[0]) && note[1] >= 3, '설정 안내에 태그가 글자로 보이지 않음: ' + note[0]);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('제목을 숨긴 상태에서 이름 바꾸기 → 이름 입력 창, LaTeX 설정 안내의 <code> 가 글자로 보이지 않음');
+
+  // 3단 중첩 콜아웃: 단계마다 상자가 겹쳐 그려지고, 세 단계가 한 줄에서 끝나면 안쪽부터 위에서 끝내 여백을 남김
+  await p.evaluate(async () => { await fluorite.createFile('3단.md', '> [!example] 1단\n> > [!bug] 2단\n> > > [!warning] 3단\n> > > 안쪽 글\n\n끝\n'); fluorite.open('3단.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.waitForTimeout(300);
+  const nest3 = await p.evaluate(() => {
+    const lines = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n2'));
+    const last = lines[lines.length - 1];
+    return { n: lines.length, pad: last && getComputedStyle(last).paddingBottom, layers: last && getComputedStyle(last).backgroundImage.split('linear-gradient').length - 1, title: !!document.querySelector('.cm-fl-callout-n2-title') };
+  });
+  assert.ok(nest3.n >= 2 && nest3.pad === '32px' && nest3.layers === 2, JSON.stringify(nest3));
+  ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 32px');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

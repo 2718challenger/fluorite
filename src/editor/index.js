@@ -14,7 +14,7 @@ import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
-import { latexSuite } from './latex-suite.js';
+import { latexSuite, expandAtCursor } from './latex-suite.js';
 export { parseCustomSnippets, MATH_SNIPPETS } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
@@ -554,9 +554,9 @@ function buildLivePreview(state, opts, range) {
     const m = re.exec(first.text);
     if (m) {
       const info = opts.calloutInfo(m[1]);
-      const inner = depth > 0;
-      const base = inner ? 'cm-fl-callout-n' : 'cm-fl-callout';
-      const style = (inner ? '--callout-inner: ' : '--callout-color: ') + info.color;
+      // 깊이 0: 바깥 콜아웃, 1: 안쪽(n), 2 이상: 그 안쪽(n2) – 단계마다 따로 상자를 겹쳐 그린다
+      const base = depth === 0 ? 'cm-fl-callout' : depth === 1 ? 'cm-fl-callout-n' : 'cm-fl-callout-n2';
+      const style = (depth === 0 ? '--callout-color: ' : depth === 1 ? '--callout-inner: ' : '--callout-inner2: ') + info.color;
       for (let l = first.number; l <= last.number; l++) {
         const line = doc.line(l);
         addLine(line.from, lineCls(base + (l === first.number ? ' ' + base + '-title' : '') + (l === last.number ? ' ' + base + '-end' : ''), { style }));
@@ -804,6 +804,7 @@ const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/;
 const keepQuote = (fn) => (line, l) => { const q = /^(\s{0,3}>[ \t]?)*/.exec(line)[0]; return q + fn(line.slice(q.length), l); };
 const commands = {
   wrap: toggleWrap,
+  latexExpand: (view, o) => expandAtCursor(view, o),
   undo: (view) => undo(view),
   redo: (view) => redo(view),
   indent: (view) => indentMore(view),
