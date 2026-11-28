@@ -3,7 +3,7 @@
 import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
-  lineNumbers, highlightActiveLineGutter
+  lineNumbers, highlightActiveLineGutter, highlightActiveLine
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentMore, indentLess, undo, redo } from '@codemirror/commands';
 import {
@@ -14,6 +14,8 @@ import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
+import { latexSuite } from './latex-suite.js';
+export { parseCustomSnippets, MATH_SNIPPETS } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
@@ -939,6 +941,8 @@ export function create(opts) {
   const optCompartment = new Compartment();
   const optionExtensions = () => [
     o.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+    o.wrap === false ? [] : EditorView.lineWrapping,
+    o.activeLine ? highlightActiveLine() : [],
     indentUnit.of(o.indent === 'tab' || !o.indent ? '\t' : ' '.repeat(+o.indent)),
     EditorState.tabSize.of(o.indent === 'tab' || !o.indent ? 4 : +o.indent),
     o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
@@ -955,8 +959,8 @@ export function create(opts) {
     drawSelection(),
     dropCursor(),
     rectangularSelection(),
-    EditorView.lineWrapping,
     optCompartment.of(optionExtensions()),
+    latexSuite(() => o.latex, () => o.renderMath),
     phrases,
     langCompartment.of(markdownLang()),
     syntaxHighlighting(highlightStyle),
@@ -1102,6 +1106,24 @@ export function create(opts) {
       });
     },
     cursorLine() { return view.state.doc.lineAt(view.state.selection.main.head).number - 1; },
+    // 커서가 화면 위에서 얼마나 떨어져 있는지 기억해 두었다가, 나중에 그 자리에 다시 놓는다.
+    // (픽셀 위치 scrollTop 은 위젯 높이가 바뀌면 엉뚱한 곳을 가리키므로 커서 위치로 맞춘다)
+    anchor(scroller) {
+      const head = view.state.selection.main.head;
+      const rect = scroller.getBoundingClientRect();
+      const top = view.lineBlockAt(head).top + view.documentTop - rect.top;     // 커서 줄의 위쪽이 창 위에서 떨어진 거리
+      const visible = top > -4 && top < scroller.clientHeight - 24;
+      if (visible) return { pos: head, off: Math.max(0, top), cursor: true };
+      // 커서가 화면 밖이면 보이는 맨 윗줄을 기준으로
+      const block = view.lineBlockAtHeight(Math.max(0, rect.top - view.documentTop));
+      return { pos: block.from, off: Math.max(0, block.top + view.documentTop - rect.top), cursor: false };
+    },
+    restoreAnchor(a, scroller) {
+      if (!a) return;
+      const pos = Math.min(a.pos, view.state.doc.length);
+      const off = Math.min(Math.max(0, a.off), Math.max(0, scroller.clientHeight - 48));
+      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: off }) });
+    },
     run(name, ...args) { return commands[name](view, ...args); }
   };
   return api;

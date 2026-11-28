@@ -380,34 +380,35 @@
    *    > [!tip]- 접힌 콜아웃 / > [!tip]+ 펼쳐진 접이식 콜아웃
    * ------------------------------------------------------------------ */
   var CALLOUTS = {
-    note: { color: '2, 122, 255', icon: 'pencil' },
-    abstract: { color: '83, 223, 221', icon: 'clipboard', alias: ['summary', 'tldr'] },
-    info: { color: '2, 122, 255', icon: 'info' },
-    todo: { color: '2, 122, 255', icon: 'check-circle' },
-    tip: { color: '83, 223, 221', icon: 'flame', alias: ['hint', 'important'] },
-    success: { color: '68, 207, 110', icon: 'check', alias: ['check', 'done'] },
-    question: { color: '236, 117, 0', icon: 'help', alias: ['help', 'faq'] },
-    warning: { color: '236, 117, 0', icon: 'alert', alias: ['caution', 'attention'] },
-    failure: { color: '233, 49, 71', icon: 'x', alias: ['fail', 'missing'] },
-    danger: { color: '233, 49, 71', icon: 'zap', alias: ['error'] },
-    bug: { color: '233, 49, 71', icon: 'bug' },
-    example: { color: '120, 82, 238', icon: 'list' },
-    quote: { color: '158, 158, 158', icon: 'quote', alias: ['cite'] }
+    note: { color: '2, 122, 255', icon: 'notebook' },
+    abstract: { color: '83, 223, 221', icon: 'layers', alias: ['summary', 'tldr'] },
+    info: { color: '2, 122, 255', icon: 'speech-i' },
+    todo: { color: '2, 122, 255', icon: 'box-check' },
+    tip: { color: '83, 223, 221', icon: 'bulb', alias: ['hint', 'important'] },
+    success: { color: '68, 207, 110', icon: 'shield-check', alias: ['check', 'done'] },
+    question: { color: '236, 117, 0', icon: 'hex-question', alias: ['help', 'faq'] },
+    warning: { color: '236, 117, 0', icon: 'diamond-alert', alias: ['caution', 'attention'] },
+    failure: { color: '233, 49, 71', icon: 'octagon-x', alias: ['fail', 'missing'] },
+    danger: { color: '233, 49, 71', icon: 'skull', alias: ['error'] },
+    bug: { color: '233, 49, 71', icon: 'beetle' },
+    example: { color: '120, 82, 238', icon: 'flask' },
+    quote: { color: '158, 158, 158', icon: 'quote-marks', alias: ['cite'] }
   };
+  // 아이콘은 Fluorite 가 직접 그린 것 (24×24 선 아이콘)
   var CALLOUT_ICONS = {
-    pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
-    clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
-    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
-    'check-circle': '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
-    flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
-    check: '<path d="M20 6 9 17l-5-5"/>',
-    help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3M12 17h.01"/>',
-    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3ZM12 9v4M12 17h.01"/>',
-    x: '<path d="M18 6 6 18M6 6l12 12"/>',
-    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
-    bug: '<path d="m8 2 1.88 1.88M14.12 3.88 16 2M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6M12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
-    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-    quote: '<path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2H4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .01-1 1.03V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2h-4c-1.25 0-2 .75-2 1.97V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/>'
+    notebook: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3.5"/>',
+    layers: '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 17 8.5 4.5 8.5-4.5"/>',
+    'speech-i': '<path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M12 8h.01M12 11v3"/>',
+    'box-check': '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/>',
+    bulb: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/>',
+    'shield-check': '<path d="M12 3 4.5 6v5.5c0 4.4 3 7.6 7.5 9.5 4.5-1.9 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m8.8 12 2.4 2.4 4-4.4"/>',
+    'hex-question': '<path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z"/><path d="M9.8 9.8a2.3 2.3 0 1 1 3.3 2.1c-.7.4-1.1.8-1.1 1.6M12 16.4h.01"/>',
+    'diamond-alert': '<path d="M12 3 21 12l-9 9-9-9 9-9Z"/><path d="M12 8v5M12 16h.01"/>',
+    'octagon-x': '<path d="M8.6 3h6.8L21 8.6v6.8L15.4 21H8.6L3 15.4V8.6L8.6 3Z"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/>',
+    skull: '<path d="M12 3c4.4 0 8 2.9 8 6.9 0 2.4-1.2 4.3-3 5.5V19H7v-3.6C5.2 14.2 4 12.3 4 9.9 4 5.9 7.6 3 12 3Z"/><path d="M9.3 10h.01M14.7 10h.01M10 19v2M14 19v2"/>',
+    beetle: '<ellipse cx="12" cy="14" rx="5" ry="6.5"/><path d="M12 7.5V20.5M7.2 12H3M16.8 12H21M7.8 17.5 4.5 19.5M16.2 17.5l3.3 2M9.2 7.8 7.2 4.5M14.8 7.8l2-3.3"/>',
+    flask: '<path d="M9 3h6M10 3v6.2L5 18.6A1.8 1.8 0 0 0 6.6 21h10.8a1.8 1.8 0 0 0 1.6-2.4L14 9.2V3"/><path d="M7.6 15h8.8"/>',
+    'quote-marks': '<path d="M6.5 7.5h3.5v4.2c0 3-1.6 4.6-3.8 5.3M14 7.5h3.5v4.2c0 3-1.6 4.6-3.8 5.3"/>'
   };
   function calloutInfo(type) {
     var t = String(type).toLowerCase();

@@ -636,6 +636,148 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-content .katex')).some((k) => />/.test(k.textContent))), false, '콜아웃 수식에 > 가 들어가지 않음');
   ok('수식 고치는 중: LaTeX 원문 색(명령·변수·숫자·괄호·주석), 아래에 결과를 바로 그림, 콜아웃 안 수식의 > 제거');
 
+  // 탭을 옮겼다 돌아와도, Ctrl+E 로 보기를 바꿔도 편집하던 자리(커서 줄이 화면 위에서 떨어진 거리)가 그대로
+  const posDoc = Array.from({ length: 160 }, (_, i) => {
+    if (i % 17 === 5) return '> [!note] 콜아웃 ' + i + '\n> 안의 글 $x^2$\n';
+    if (i % 23 === 7) return '$$\n\\frac{' + i + '}{2}\n$$\n';
+    if (i % 29 === 11) return '| a | b |\n|---|---|\n| ' + i + ' | 2 |\n';
+    return '본문 줄 ' + i + ' 입니다. 조금 길게 써서 줄이 바뀔 수도 있는 문장입니다. '.repeat(i % 3 + 1) + '\n';
+  }).join('\n');
+  await p.evaluate(async (d) => {
+    await fluorite.createFile('위치 시험.md', d); await fluorite.createFile('위치 다른 노트.md', '다른 노트\n\n내용\n');
+    fluorite.open('위치 시험.md'); fluorite.runCommand('view:edit');
+  }, posDoc);
+  await p.waitForTimeout(400);
+  const curY = () => p.evaluate(() => { const v = fluorite.editor.view; const c = v.coordsAtPos(v.state.selection.main.head); return c ? Math.round(c.top - document.querySelector('#editor-pane').getBoundingClientRect().top) : null; });
+  const curLine = () => p.evaluate(() => fluorite.editor.view.state.doc.lineAt(fluorite.editor.view.state.selection.main.head).text.slice(0, 20));
+  await p.evaluate(() => { const v = fluorite.editor.view; const t = v.state.doc.toString(); const at = t.indexOf('본문 줄 120 '); v.focus(); v.dispatch({ selection: { anchor: at + 4 } }); fluorite.editor.scrollToLine(v.state.doc.lineAt(at).number - 1, false); });
+  await p.waitForTimeout(500);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); });
+  const y0 = await curY(); const l0 = await curLine();
+  assert.ok(y0 != null && y0 >= 0 && y0 < 800 && /본문 줄 120/.test(l0), 'y0=' + y0 + ' ' + l0);
+  // (1) 다른 탭에서 편집하고 돌아오기
+  await p.evaluate(() => fluorite.runCommand('tab:new'));
+  await p.evaluate(() => fluorite.open('위치 다른 노트.md')); await p.waitForTimeout(200);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: v.state.doc.length, insert: '추가' } }); });
+  await p.evaluate(() => fluorite.runCommand('tab:prev')); await p.waitForTimeout(700);
+  const y1 = await curY(); const l1 = await curLine();
+  assert.ok(/본문 줄 120/.test(l1) && y1 != null && Math.abs(y1 - y0) <= 12, '탭 복귀: y0=' + y0 + ' y1=' + y1 + ' ' + l1);
+  // (2) Ctrl+E (편집 → 읽기 → 편집)
+  await p.keyboard.press('Control+E'); await p.waitForTimeout(500);
+  const readInfo = await p.evaluate(() => {
+    const pane = document.querySelector('#preview-pane'), pr = pane.getBoundingClientRect();
+    const hit = Array.from(document.querySelectorAll('#preview p')).find((e) => /본문 줄 120 /.test(e.textContent));
+    return hit ? { off: Math.round(hit.getBoundingClientRect().top - pr.top), h: pr.height } : null;
+  });
+  assert.ok(readInfo && readInfo.off > -40 && readInfo.off < readInfo.h - 20, '읽기 보기에서 같은 줄이 화면 안: ' + JSON.stringify(readInfo));
+  await p.keyboard.press('Control+E'); await p.waitForTimeout(700);
+  const y2 = await curY();
+  assert.ok(y2 != null && Math.abs(y2 - y0) <= 12, 'Ctrl+E 왕복: y0=' + y0 + ' y2=' + y2);
+  await p.evaluate(() => fluorite.runCommand('tab:close')); await p.waitForTimeout(150);
+  ok('편집 위치 유지: 다른 탭에서 편집하고 돌아와도, Ctrl+E 로 읽기 보기에 다녀와도 커서 줄이 화면에서 같은 자리 (' + y0 + 'px → ' + y1 + ' · ' + y2 + ')');
+
+  // ---------- LaTeX Suite ----------
+  await p.evaluate(async () => { await fluorite.createFile('수식 입력.md', ''); fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(200);
+  const setDoc = (t, at) => p.evaluate(([t, at]) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: at == null ? t.length : at } }); }, [t, at]);
+  const typeIn = async (str) => { await p.keyboard.type(str, { delay: 10 }); await p.waitForTimeout(50); };
+  const docNow = () => p.evaluate(() => fluorite.editor.getText());
+  await setDoc(''); await typeIn('mk'); await typeIn('x1'); await typeIn('2');
+  assert.strictEqual(await docNow(), '$x_{12}$', 'mk → $ $, x1 → x_{1}, 2 → x_{12}');
+  await setDoc('$$', 1); await typeIn('@a + @b');
+  assert.strictEqual(await docNow(), '$\\alpha + \\beta $', '그리스 문자 @a → \\alpha, 겹 공백 없음');
+  await setDoc('$$', 1); await typeIn('a/b'); await p.keyboard.press('Tab'); await typeIn('+c');
+  assert.strictEqual(await docNow(), '$\\frac{a}{b}+c$', '자동 분수와 Tab 으로 칸 이동');
+  await setDoc('$$', 1); await typeIn('(a+b)/');
+  assert.strictEqual(await docNow(), '$\\frac{a+b}{}$', '괄호 분자');
+  await setDoc('$$', 1); await typeIn('sin x + sum');
+  assert.strictEqual(await docNow(), '$\\sin x + \\sum_{n=1}^{\\infty} $', '함수 이름 \\sin, 스니펫 sum');
+  await setDoc('$$', 1); await typeIn('x -> y <= z');
+  assert.strictEqual(await docNow(), '$x \\to y \\leq z$');
+  await setDoc(''); await typeIn('dm'); await typeIn('pmat'); await typeIn('1'); await p.keyboard.press('Tab'); await typeIn('2'); await p.keyboard.press('Enter'); await typeIn('3'); await p.keyboard.press('Tab'); await typeIn('4');
+  assert.strictEqual(await docNow(), '$$\n\\begin{pmatrix}\n\t1 & 2 \\\\\n\t3 & 4\n\\end{pmatrix}\n$$\n', '행렬: Tab → &, Enter → \\\\');
+  await setDoc('$x+1$'); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 1, head: 4 } })); await p.keyboard.type('/'); await typeIn('a');
+  assert.strictEqual(await docNow(), '$\\frac{x+1}{a}$', '고른 글자를 / 로 분수로 감싸기');
+  await setDoc('$(a)$ 끝', 3); await p.keyboard.press('Tab'); await p.keyboard.press('Tab'); await typeIn('Z');
+  assert.strictEqual(await docNow(), '$(a)$Z 끝', 'Tab 으로 괄호와 $ 밖으로');
+  await setDoc('```\n'); await typeIn('mk'); await setDoc('한글 '); await typeIn('sin');
+  assert.strictEqual(await docNow(), '한글 sin', '코드·글 안에서는 바뀌지 않음');
+  await setDoc('$\\text{', 7); await typeIn('sin');
+  assert.ok((await docNow()).endsWith('\\text{sin'), '\\text{ } 안에서는 함수 이름을 바꾸지 않음');
+  ok('LaTeX Suite: mk · x1→x_{12} · @a · 자동 분수 · \\sin · sum · -> · dm+pmat+Tab/Enter 행렬 · 고른 글자 감싸기 · Tab 나가기, 코드·글 안은 그대로');
+
+  // 인라인 수식 말풍선
+  await setDoc('값 $x^2 + \\frac{1}{2}$ 끝', 6);
+  await p.waitForTimeout(120);
+  assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '바로는 안 뜸');
+  await p.waitForSelector('.cm-fl-math-tip .katex', { timeout: 3000 });
+  await p.keyboard.type('a');
+  assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '입력하면 사라짐');
+  await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 0 } }));
+  await p.waitForTimeout(700);
+  assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '수식 밖에서는 안 뜸');
+  ok('인라인 수식에 커서를 잠시 두면 위에 말풍선 미리보기, 입력하거나 벗어나면 사라짐');
+
+  // 설정: LaTeX 항목, 내 스니펫, 끄기
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]'); await p.waitForTimeout(100);
+  assert.ok(await p.$('.latex-ref-grid'), '기본 스니펫 목록');
+  await p.fill('textarea[data-key="latexCustom"]', '// 내 것\nvv => \\vec{$1}$0\nbbR => \\mathbb{R}');
+  await p.waitForTimeout(500);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  await setDoc('$$', 1); await typeIn('vv'); await typeIn('v'); await p.keyboard.press('Tab'); await typeIn('bbR');
+  assert.strictEqual(await docNow(), '$\\vec{v}\\mathbb{R}$', '내 스니펫 vv, bbR');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]');
+  await p.click('.toggle[data-key="latexSuite"]'); await p.waitForTimeout(200);
+  assert.strictEqual(await p.$('.toggle[data-key="latexFraction"]'), null, '끄면 세부 항목이 숨음');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  await setDoc('$$', 1); await typeIn('@a a/b');
+  assert.strictEqual(await docNow(), '$@a a/b$', 'LaTeX Suite 를 끄면 그대로');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]');
+  await p.click('.toggle[data-key="latexSuite"]'); await p.waitForTimeout(200);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('설정 → 수식·LaTeX: 기본 스니펫 목록, 내 스니펫(vv, bbR) 적용, 끄면 세부 항목이 숨고 동작도 꺼짐');
+
+  // 더 다양한 설정: 읽기 폭, 줄 바꿈, 제목 숨기기, 코드 이름표, 수식 크기, 자동 저장 간격
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.evaluate(() => { const r = document.querySelector('input[data-key="readableWidth"]'); r.value = 900; r.dispatchEvent(new Event('input')); });
+  await p.click('.toggle[data-key="showTitle"]'); await p.click('.toggle[data-key="codeLabel"]'); await p.click('.toggle[data-key="wrap"]'); await p.click('.toggle[data-key="activeLine"]');
+  await p.selectOption('select[data-key="autosaveMs"]', '1500');
+  await p.click('.settings-nav-item[data-section="latex"]');
+  await p.evaluate(() => { const r = document.querySelector('input[data-key="mathScale"]'); r.value = 130; r.dispatchEvent(new Event('input')); });
+  await p.waitForTimeout(150);
+  const cfg = await p.evaluate(() => ({
+    width: document.documentElement.style.getPropertyValue('--line-width'), scale: document.documentElement.style.getPropertyValue('--math-scale'),
+    noTitle: document.body.classList.contains('no-inline-title'), noLabel: document.body.classList.contains('no-code-label'),
+    titleShown: getComputedStyle(document.querySelector('#title')).display, wrap: getComputedStyle(document.querySelector('.cm-content')).whiteSpace,
+    active: !!document.querySelector('.cm-activeLine')
+  }));
+  assert.deepStrictEqual([cfg.width, cfg.scale, cfg.noTitle, cfg.noLabel, cfg.titleShown], ['900px', '1.3', true, true, 'none'], JSON.stringify(cfg));
+  assert.ok(/pre/.test(cfg.wrap) && !/wrap/.test(cfg.wrap) || cfg.wrap === 'pre', '줄 바꿈 끔: ' + cfg.wrap);
+  assert.ok(cfg.active, '현재 줄 강조');
+  // 되돌리기
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.evaluate(() => { const r = document.querySelector('input[data-key="readableWidth"]'); r.value = 700; r.dispatchEvent(new Event('input')); });
+  for (const k of ['showTitle', 'codeLabel', 'wrap', 'activeLine']) await p.click('.toggle[data-key="' + k + '"]');
+  await p.selectOption('select[data-key="autosaveMs"]', '450');
+  await p.click('.settings-nav-item[data-section="latex"]');
+  await p.evaluate(() => { const r = document.querySelector('input[data-key="mathScale"]'); r.value = 100; r.dispatchEvent(new Event('input')); });
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('설정 추가: 읽기 폭, 줄 바꿈, 현재 줄 강조, 제목 숨기기, 코드 언어 이름, 수식 크기, 자동 저장 간격이 바로 적용');
+
+  // 콜아웃: 안쪽 콜아웃이 마지막 줄이면 바깥 아래 여백(22px)이 남고, 아이콘은 종류마다 다르며 Obsidian 연필·불꽃이 아님
+  await p.evaluate(async () => { await fluorite.createFile('콜아웃 여백.md', '> [!example] 바깥\n> > [!bug] 안쪽\n> > 내용\n\n끝\n'); fluorite.open('콜아웃 여백.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.waitForTimeout(300);
+  const pad = await p.evaluate(() => { const l = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n-end.cm-fl-callout-end'))[0]; return l && [getComputedStyle(l).paddingBottom, getComputedStyle(l).backgroundSize]; });
+  assert.ok(pad && pad[0] === '22px' && /calc|px/.test(pad[1]), '바깥 아래 여백: ' + JSON.stringify(pad));
+  const icons = await p.evaluate(() => ['note', 'abstract', 'info', 'todo', 'tip', 'success', 'question', 'warning', 'failure', 'danger', 'bug', 'example', 'quote'].map((t) => FluoriteSyntax.calloutIconSvg(t)));
+  assert.strictEqual(new Set(icons).size, 13, '아이콘 13종이 모두 다름');
+  assert.ok(!icons.some((i) => i.includes('M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5') || i.includes('M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38')), 'Obsidian(Lucide) 연필·불꽃 도안이 아님');
+  ok('콜아웃: 안쪽 콜아웃이 끝줄일 때 바깥 아래 여백 유지, 아이콘 13종은 Fluorite 도안(서로 다르고 Obsidian 과 다름)');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

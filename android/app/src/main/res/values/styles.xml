@@ -13,6 +13,8 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- 폰이 라이트 모드여도 앱 다크 테마일 때 상태 표시줄 뒤가 흰색으로 보이지 않게 -->
+        <item name="android:windowBackground">@color/fluorite_window_bg</item>
     </style>
 
 

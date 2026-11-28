@@ -391,7 +391,8 @@
   /* ------------------------------------------------------------------
    * 저장
    * ------------------------------------------------------------------ */
-  function scheduleSave(path, delay = 450) {
+  function scheduleSave(path, delay) {
+    if (delay == null) delay = settings.autosaveMs || 450;
     clearTimeout(pending.get(path));
     pending.set(path, setTimeout(() => flush(path), delay));
     renderStatus();
@@ -535,12 +536,21 @@
    * 탭
    * ------------------------------------------------------------------ */
   function saveScroll() {
-    if (current) scrollMemo.set(current, { e: el.editorPane.scrollTop, p: el.previewPane.scrollTop });
+    if (!current) return;
+    const old = scrollMemo.get(current) || {};
+    // 편집기가 보이는 동안만 커서 기준 위치를 새로 적는다 (읽기 보기에서는 지난 값을 그대로)
+    const a = editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : old.a;
+    scrollMemo.set(current, { e: el.editorPane.scrollTop, p: el.previewPane.scrollTop, a });
   }
   function restoreScroll(path) {
     const memo = scrollMemo.get(path);
     el.editorPane.scrollTop = memo ? memo.e : 0;
     el.previewPane.scrollTop = memo ? memo.p : 0;
+    // 픽셀 위치는 위젯이 그려지면서 어긋나므로, 커서 위치로 다시 맞춘다
+    if (memo && memo.a && editorVisible()) {
+      const a = memo.a;
+      requestAnimationFrame(() => { if (current === path && editorVisible()) editor.restoreAnchor(a, el.editorPane); });
+    }
   }
   function saveTabs() {
     settings.tabsByVault = Object.assign({}, settings.tabsByVault, {
@@ -1364,6 +1374,15 @@
     document.documentElement.dataset.theme = t;
     $$('[data-icon="theme"]').forEach((b) => { b.innerHTML = flIcon('theme'); });
     if (mobile && mobile.SystemBars) mobile.SystemBars.setStyle({ style: t === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
+    if (mobile && mobile.WindowBackground) {
+      // 상태 표시줄 뒤 창 바탕색을 탭 막대 색에 맞춘다 (폰이 라이트 모드여도 앱이 다크면 흰 띠가 보이지 않게)
+      const probe = document.createElement('i');
+      probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--bg-secondary-alt').trim() || '#1e1e1e';
+      document.body.appendChild(probe);
+      const m = /(\d+)[, ]+(\d+)[, ]+(\d+)/.exec(getComputedStyle(probe).color);
+      probe.remove();
+      if (m) mobile.WindowBackground.setColor({ color: '#' + [m[1], m[2], m[3]].map((n) => (+n).toString(16).padStart(2, '0')).join('') }).catch(() => {});
+    }
     if (native) {
       const cs = getComputedStyle(document.documentElement);
       native.setTitleBar({ color: cs.getPropertyValue('--bg-secondary-alt').trim(), symbolColor: cs.getPropertyValue('--text-muted').trim() });
@@ -1796,8 +1815,27 @@
     confirmAsk('“' + baseName(path) + '” 노트를 삭제할까요?', '삭제', () => deletePath(path));
   }
 
+  // 보기 방식을 바꿔도 보던 자리(커서 줄과 화면 위에서의 거리)를 그대로 둔다
+  let modeAnchor = null;       // 편집기를 떠날 때 기억한 자리 { a: 편집기 기준, previewTop: 읽기 화면에 맞춘 scrollTop }
+  function previewLineAtTop() {
+    const blocks = previewBlocks();
+    const base = el.previewPane.getBoundingClientRect().top - el.previewPane.scrollTop;
+    const top = el.previewPane.scrollTop;
+    let line = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const y = blocks[i].getBoundingClientRect().top - base;
+      if (y <= top + 2) line = +blocks[i].dataset.line; else break;
+    }
+    return line;
+  }
   function setMode(m) {
     if (!current) return;
+    const prev = settings.mode;
+    const leavingEditor = editorVisible() && m === 'read';
+    const wasRead = prev === 'read';
+    const a = editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : null;
+    const readTop = wasRead ? el.previewPane.scrollTop : null;
+    const readLine = wasRead && current && previewVisible() ? previewLineAtTop() : 0;   // 다시 그리기 전에 읽기 화면이 보던 줄
     if (m !== 'read') settings.lastEditMode = m;
     settings.mode = m;
     saveSettings();
@@ -1805,6 +1843,24 @@
     renderPreview();
     renderStatus();
     if (m !== 'read') editor.focus();
+    if (leavingEditor && a) {
+      // 편집 → 읽기: 커서 줄이 같은 높이에 오도록 읽기 화면을 맞춘다
+      const line = editor.view.state.doc.lineAt(a.pos).number - 1;
+      requestAnimationFrame(() => {
+        const top = Math.max(0, previewTopFor(line) - a.off);
+        el.previewPane.scrollTop = top;
+        modeAnchor = { a, path: current, previewTop: el.previewPane.scrollTop };
+      });
+    } else if (wasRead && m !== 'read') {
+      // 읽기 → 편집: 읽기 화면을 건드리지 않았으면 떠날 때 자리 그대로, 스크롤했으면 보던 줄로
+      const same = modeAnchor && modeAnchor.path === current && readTop != null && Math.abs(readTop - modeAnchor.previewTop) < 4;
+      const line = readLine;
+      requestAnimationFrame(() => {
+        if (same) editor.restoreAnchor(modeAnchor.a, el.editorPane);
+        else if (readTop != null && readTop < 4) el.editorPane.scrollTop = 0;
+        else editor.restoreAnchor({ pos: editor.view.state.doc.line(Math.min(editor.view.state.doc.lines, line + 1)).from, off: 0 }, el.editorPane);
+      });
+    }
   }
   function toggleLive() {
     settings.livePreview = settings.livePreview === false;
@@ -2175,14 +2231,29 @@
     applyCss();
     if (typeof editor !== 'undefined') {
       editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
-        spellcheck: !!settings.spellcheck, tables: settings.tables !== false });
+        spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
+        wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions() });
     }
+  }
+  // LaTeX Suite 설정 → 편집기
+  function latexOptions() {
+    return {
+      suite: settings.latexSuite !== false, autoFraction: settings.latexFraction !== false, subscript: settings.latexSubscript !== false,
+      functions: settings.latexFunctions !== false, tabout: settings.latexTabout !== false, matrix: settings.latexMatrix !== false,
+      tip: settings.mathTip !== false, tipDelay: settings.mathTipDelay || 400,
+      custom: editorLib && editorLib.parseCustomSnippets ? editorLib.parseCustomSnippets(settings.latexCustom) : []
+    };
   }
   function applyCss() {
     const root = document.documentElement.style;
     const accent = ACCENTS.find((a) => a[0] === settings.accent);
     root.setProperty('--accent-h', String(settings.accent === 'custom' && settings.accentHue != null ? settings.accentHue : (accent ? accent[2] : 152)));
     root.setProperty('--font-size', settings.fontSize + 'px');
+    root.setProperty('--line-width', (settings.readableWidth || 700) + 'px');
+    root.setProperty('--math-scale', String((settings.mathScale || 100) / 100));
+    document.body.classList.toggle('no-inline-title', settings.showTitle === false);
+    document.body.classList.toggle('no-code-label', settings.codeLabel === false);
+    document.body.classList.toggle('no-mobile-toolbar', settings.mobileToolbar === false);
     root.setProperty('--line-height', String(settings.lineHeight || 1.5));
     root.setProperty('--font-text', settings.fontText ? quoteFont(settings.fontText) + ', ' + DEFAULT_TEXT_FONT : DEFAULT_TEXT_FONT);
     root.setProperty('--font-mono', settings.fontMono ? quoteFont(settings.fontMono) + ', ' + DEFAULT_MONO_FONT : DEFAULT_MONO_FONT);
@@ -2240,6 +2311,13 @@
     r.addEventListener('input', () => { out.textContent = fmt(+r.value); changed(key, +r.value, after); });
     return h('div', { class: 'slider' }, r, out);
   }
+  function textArea(key, placeholder, after, rows) {
+    const ta = h('textarea', { class: 'text-input text-area', placeholder, rows: rows || 6, spellcheck: 'false', 'data-key': key });
+    ta.value = settings[key] || '';
+    let t = 0;
+    ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => changed(key, ta.value, after), 300); });
+    return ta;
+  }
   function textInput(key, placeholder, after, listId) {
     const inp = h('input', { type: 'text', class: 'text-input', placeholder, value: settings[key] || '', spellcheck: 'false', 'data-key': key, list: listId || null });
     let t = 0;
@@ -2250,7 +2328,7 @@
   const heading = (text) => h('div', { class: 'setting-heading' }, text);
 
   const SECTIONS = [
-    ['general', '일반', 'info'], ['editor', '편집기', 'pencil'], ['appearance', '모양', 'sun'],
+    ['general', '일반', 'info'], ['editor', '편집기', 'pencil'], ['latex', '수식 · LaTeX', 'sigma'], ['appearance', '모양', 'sun'],
     ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['hotkeys', '단축키', 'command']
   ];
   function renderSettings() {
@@ -2265,7 +2343,7 @@
     body.scrollTop = 0;
     const title = SECTIONS.find((s) => s[0] === settingsTab)[1];
     body.append(h('h2', { class: 'settings-title' }, title));
-    ({ general, editor: editorSection, appearance, files: filesSection, daily, hotkeys: hotkeySection })[settingsTab](body);
+    ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, hotkeys: hotkeySection })[settingsTab](body);
   }
 
   function general(b) {
@@ -2343,12 +2421,21 @@
   }
 
   function editorSection(b) {
-    b.append(
+    b.append(...[
       item('보기 방식', '노트를 보여 주는 방식입니다. <code>Ctrl+E</code> 로 편집과 읽기를 오갑니다.', dropdown('mode', [['edit', '편집'], ['split', '분할 (편집 + 미리보기)'], ['read', '읽기']], 'split', () => setMode(settings.mode))),
       item('라이브 프리뷰', '편집하면서 서식을 바로 그립니다. 끄면 마크다운 원문만 보이는 소스 모드가 됩니다.',
         toggle('livePreview', true, () => { editor.setLivePreview(settings.livePreview); renderStatus(); })),
       item('읽기 폭 제한', '글 줄이 너무 길어지지 않게 가운데 좁게 보여 줍니다.', toggle('readable', true, renderView)),
+      heading('화면'),
       item('줄 번호', '편집기 왼쪽에 줄 번호를 보여 줍니다.', toggle('lineNumbers', false)),
+      item('긴 줄 바꿈', '화면보다 긴 줄을 다음 줄로 넘겨 보여 줍니다. 끄면 옆으로 스크롤합니다.', toggle('wrap', true)),
+      item('현재 줄 강조', '커서가 있는 줄의 바탕을 살짝 밝게 합니다.', toggle('activeLine', false)),
+      item('노트 제목 보이기', '본문 위에 노트 제목(파일 이름)을 크게 보여 줍니다. 끄면 이름은 상단 경로에서 바꿉니다.', toggle('showTitle', true, () => renderView())),
+      item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
+      item('코드 블록 언어 이름', '코드 블록 오른쪽 위에 언어 이름(Python, C++ …)을 붙입니다.', toggle('codeLabel', true)),
+      item('자동 저장 간격', '글을 고친 뒤 파일로 저장하기까지 기다리는 시간입니다. 앱을 닫거나 다른 앱으로 가면 바로 저장합니다.',
+        dropdown('autosaveMs', [['200', '빠르게 (0.2초)'], ['450', '보통 (0.45초)'], ['1500', '느리게 (1.5초)'], ['4000', '아주 느리게 (4초)']], '450', () => { settings.autosaveMs = +settings.autosaveMs; saveSettings(); })),
+      mobile ? item('편집 도구 막대', '키보드 위에 서식 단추(굵게·형광펜·수식 …)를 보입니다.', toggle('mobileToolbar', true)) : null,
       heading('입력'),
       item('자동완성', '<code>[[</code> 노트, <code>#</code> 태그, <code>> [!</code> 콜아웃, <code>```</code> 언어, 수식의 <code>\\</code> 명령 후보를 띄웁니다.', toggle('autocomplete', true)),
       item('괄호·기호 짝 맞추기', '괄호를 자동으로 닫고, 글자를 고른 채 <code>*</code> <code>=</code> 등을 치면 감쌉니다.',
@@ -2359,7 +2446,38 @@
       item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
         toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
       item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false))
-    );
+    ].filter(Boolean));
+  }
+
+  /* 수식 · LaTeX Suite */
+  function latexSection(b) {
+    const snippets = editorLib && editorLib.MATH_SNIPPETS ? editorLib.MATH_SNIPPETS : [];
+    const ref = h('details', { class: 'latex-ref' }, h('summary', {}, '기본 스니펫 ' + snippets.length + '개 보기'));
+    const grid = h('div', { class: 'latex-ref-grid' });
+    for (const [t, r] of snippets) {
+      grid.append(h('code', { class: 'latex-ref-key' }, t), h('code', { class: 'latex-ref-val' }, r.replace(/\$\{\d+(?::([^{}]*))?\}/g, (m, d) => d || '▢').replace(/\n\t?/g, ' ↵ ')));
+    }
+    ref.append(grid);
+    b.append(...[
+      h('p', { class: 'settings-note' }, 'Obsidian 의 LaTeX Suite 플러그인처럼, 수식 <code>$ $</code> 안에서 짧은 글자를 치면 LaTeX 로 바뀝니다. 글 안에서는 <code>mk</code> → <code>$ $</code>, <code>dm</code> → <code>$$ $$</code>.'),
+      item('LaTeX Suite', '수식을 빠르게 쓰는 자동 완성 전체를 켜고 끕니다.', toggle('latexSuite', true, () => renderSettings())),
+      settings.latexSuite === false ? null : heading('자동 완성'),
+      settings.latexSuite === false ? null : item('스니펫', '<code>@a</code> → <code>\\alpha</code>, <code>sr</code> → <code>^{2}</code>, <code>sum</code> → <code>\\sum_{n=1}^{\\infty}</code>, <code>pmat</code> → 행렬 … 아래 목록을 보세요.', ref),
+      settings.latexSuite === false ? null : item('자동 분수', '분자 뒤에 <code>/</code> 를 치면 <code>\\frac{분자}{ }</code> 가 됩니다. <code>(a+b)/</code> 처럼 괄호도 됩니다.', toggle('latexFraction', true)),
+      settings.latexSuite === false ? null : item('글자 아래첨자', '<code>x1</code> → <code>x_{1}</code>, 이어서 <code>2</code> → <code>x_{12}</code>.', toggle('latexSubscript', true)),
+      settings.latexSuite === false ? null : item('함수 이름 앞의 \\', '<code>sin</code> → <code>\\sin </code>, <code>arcsin</code>, <code>log</code>, <code>exp</code> … 를 쳐도 \\ 가 붙습니다.', toggle('latexFunctions', true)),
+      settings.latexSuite === false ? null : heading('이동'),
+      settings.latexSuite === false ? null : item('Tab 으로 괄호 밖으로', '닫는 괄호·<code>\\right)</code>·<code>$</code> 바로 앞에서 <code>Tab</code> 을 누르면 그 밖으로 나갑니다.', toggle('latexTabout', true)),
+      settings.latexSuite === false ? null : item('행렬 · cases 단축키', '<code>\\begin{pmatrix}</code>·<code>cases</code>·<code>aligned</code> 안에서 <code>Tab</code> → <code>&</code>, <code>Enter</code> → <code>\\\\</code> 와 줄바꿈.', toggle('latexMatrix', true)),
+      settings.latexSuite === false ? null : item('고른 글자 감싸기', '수식 안에서 글자를 고르고 <code>/</code> (분수), <code>U</code> (밑괄호), <code>O</code> (윗괄호), <code>B</code> (상자), <code>S</code> (제곱근) 를 칩니다.', null),
+      heading('수식 미리보기'),
+      item('말풍선 미리보기', '인라인 수식 <code>$ $</code> 에 커서를 잠시 두면 위에 작게 그려진 결과를 보여 줍니다. ($$ 블록은 아래에 바로 그려집니다)', toggle('mathTip', true)),
+      item('말풍선이 뜨기까지', '커서를 두고 기다리는 시간입니다.', slider('mathTipDelay', 150, 1500, 50, 400, (v) => v + 'ms')),
+      item('수식 크기', '화면에 그려지는 수식의 글자 크기 비율입니다.', slider('mathScale', 80, 150, 5, 100, (v) => v + '%')),
+      settings.latexSuite === false ? null : heading('내 스니펫'),
+      settings.latexSuite === false ? null : item('직접 만들기', '한 줄에 하나씩 <code>트리거 => 바꿀 글</code> 로 씁니다. 수식 안에서 트리거를 치면 바뀝니다. <code>$1</code> <code>$2</code> 는 <code>Tab</code> 으로 옮겨 다니는 칸, <code>$0</code> 은 마지막 커서 자리입니다. <code>//</code> 로 시작하는 줄은 주석입니다.<br>예: <code>bbR => \\mathbb{R}</code> · <code>dd => \\frac{d$1}{d$2}$0</code>',
+        textArea('latexCustom', 'vv => \\vec{$1}$0\nbbR => \\mathbb{R}', () => applySettings(), 7))
+    ].filter(Boolean));
   }
 
   function appearance(b) {

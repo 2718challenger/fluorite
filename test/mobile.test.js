@@ -77,6 +77,7 @@ function fakeCapacitor(opts) {
     Encoding: { UTF8: 'utf8' },
     Capacitor: { convertFileSrc: (u) => u.replace('file://', 'https://localhost/_capacitor_file_') },
     SystemBars: { setStyle: async (s) => { window.__barStyle = s.style; } },
+    WindowBackground: { setColor: async (o) => { (window.__bgLog = window.__bgLog || []).push(o.color); } },
     App: {
       getInfo: async () => ({ version: '9.9.9' }),
       addListener: (name, fn) => { (listeners[name] = listeners[name] || []).push(fn); return { remove() {} }; },
@@ -110,6 +111,16 @@ function fakeCapacitor(opts) {
   assert.ok((await fsGet(p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md')).includes('Fluorite'), '안내 노트 파일');
   assert.ok(await fsGet(p, 'DOCUMENTS:Fluorite/광물 노트/형석.md'));
   ok('첫 실행 시 문서/Fluorite 보관함과 안내 노트 생성, 휴대폰 화면(is-mobile)');
+
+  // 1-1. 창 바탕색(상태 표시줄 뒤)이 앱 테마와 같다 → 폰이 라이트 모드여도 다크 앱의 위쪽에 흰 띠가 없다
+  const bg = await p.evaluate(() => ({ log: window.__bgLog, bar: window.__barStyle, theme: document.documentElement.dataset.theme, css: getComputedStyle(document.documentElement).getPropertyValue('--bg-secondary-alt').trim() }));
+  assert.ok(bg.log && /^#[0-9a-f]{6}$/.test(bg.log[bg.log.length - 1]), JSON.stringify(bg));
+  await p.evaluate(() => fluorite.runCommand('app:toggle-theme')); await p.waitForTimeout(150);
+  const bg2 = await p.evaluate(() => ({ log: window.__bgLog, bar: window.__barStyle, theme: document.documentElement.dataset.theme }));
+  assert.notStrictEqual(bg2.log[bg2.log.length - 1], bg.log[bg.log.length - 1], '테마를 바꾸면 창 바탕색도 바뀜');
+  assert.strictEqual(bg2.bar, bg2.theme === 'dark' ? 'DARK' : 'LIGHT');
+  await p.evaluate(() => fluorite.runCommand('app:toggle-theme')); await p.waitForTimeout(100);
+  ok('Android 창 바탕색이 테마를 따라 바뀜 (' + bg.theme + ' ' + bg.log[bg.log.length - 1] + ' → ' + bg2.theme + ' ' + bg2.log[bg2.log.length - 1] + '), 상태 표시줄 글자색도 함께');
 
   // 2. 새 노트 · 입력 · 저장
   await p.evaluate(async () => { await fluorite.createFile('휴대폰 메모.md', ''); fluorite.open('휴대폰 메모.md'); fluorite.runCommand('view:edit'); });

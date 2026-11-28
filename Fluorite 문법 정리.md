@@ -6,7 +6,7 @@ Fluorite 에서 쓸 수 있는 마크다운 문법을 모았습니다. 각 항�
 > [!info] 목차
 > 1. 기본 문법 (CommonMark)
 > 2. 코드
-> 3. 수식 (LaTeX)
+> 3. 수식 (LaTeX) · LaTeX Suite
 > 4. 표 · 각주
 > 5. Obsidian 문법 (형광펜 · 링크 · 콜아웃 · 태그 · 주석)
 > 6. Fluorite 만의 문법
@@ -577,6 +577,60 @@ $$
 &\text{미적분의 기본 정리} && \int_a^b f'(x)\,dx = f(b) - f(a)
 \end{aligned}
 $$
+
+### 말풍선 미리보기
+
+인라인 수식 `$ $` 안에 커서를 잠시(기본 0.4초) 두면 수식 위에 작게 그려진 결과가 뜹니다. 글자를 치거나 커서를 옮기면 사라집니다.
+`$$ … $$` 블록은 원문 바로 아래에 결과가 그려집니다. (설정 → 수식·LaTeX 에서 켜고 끄고, 뜨는 시간과 수식 크기를 바꿉니다)
+
+### LaTeX Suite – 짧게 치면 LaTeX 로 바뀝니다
+
+Obsidian 의 LaTeX Suite 플러그인처럼, 수식 안에서 짧은 글자를 치면 바로 바뀝니다. **글 안**과 **코드 블록 안**에서는 바뀌지 않습니다.
+
+| 어디서 | 치는 글자 | 바뀌는 것 |
+|---|---|---|
+| 글 안 | `mk` | `$ $` (인라인 수식, 커서는 안) |
+| 글 안 | `dm` | `$$ $$` (블록 수식) |
+| 수식 안 | `a/` 뒤에 `b` | `\frac{a}{b}` (자동 분수. `(a+b)/` 처럼 괄호도 됨) |
+| 수식 안 | `//` | `\frac{ }{ }` (분자 칸부터) |
+| 수식 안 | `x1`, 이어서 `2` | `x_{1}`, `x_{12}` (글자 아래첨자) |
+| 수식 안 | `sin` `cos` `log` `exp` `arcsin` … | `\sin ` `\cos ` … (앞에 `\` 자동) |
+| 수식 안 | `sr` `cb` `td` `rd` `__` | `^{2}` `^{3}` `^{ }` `^{( )}` `_{ }` |
+| 수식 안 | `sq` `ee` `invs` `conj` | `\sqrt{ }` `e^{ }` `^{-1}` `^{*}` |
+| 수식 안 | `@a` `@b` `@g` `@d` … `@w` | `\alpha` `\beta` `\gamma` `\delta` … `\omega` (대문자는 `@G` `@D` …) |
+| 수식 안 | `->` `=>` `<=` `>=` `!=` `~~` `xx` `**` `...` | `\to` `\implies` `\leq` `\geq` `\neq` `\approx` `\times` `\cdot` `\dots` |
+| 수식 안 | `RR` `ZZ` `NN` `QQ` `CC` | `\mathbb{R}` `\mathbb{Z}` … |
+| 수식 안 | `mbb` `mcal` `mbf` `text` | `\mathbb{ }` `\mathcal{ }` `\mathbf{ }` `\text{ }` |
+| 수식 안 | `hat` `bar` `vec` `dot` `und` `box` | `\hat{ }` `\overline{ }` `\vec{ }` `\dot{ }` `\underline{ }` `\boxed{ }` |
+| 수식 안 | `sum` `prod` `lim` `int` `dint` | `\sum_{n=1}^{\infty}` `\prod` `\lim_{n \to \infty}` `\int` `\int_{0}^{1} … \mathrm{d}x` |
+| 수식 안 | `part` `dv` | `\frac{\partial }{\partial }` `\frac{\mathrm{d}}{\mathrm{d}}` |
+| 수식 안 | `lr(` `lr[` `lr{` `lr\|` `lra` | `\left( \right)` … (크기가 맞는 괄호) |
+| 수식 안 | `pmat` `bmat` `vmat` `cases` `align` `beg` | 행렬·경우 나누기·정렬 환경 |
+
+`$1` `$2` 처럼 칸이 여러 개인 것(`//`, `sum` 등)은 `Tab` 으로 다음 칸으로 갑니다.
+
+**이동과 편집**
+
+- **Tab 으로 밖으로**: 닫는 괄호 `)` `]` `}`, `\right)`, `$` 바로 앞에서 `Tab` 을 누르면 그 밖으로 나갑니다.
+- **행렬 안**(`pmatrix` `bmatrix` `cases` `aligned` …): `Tab` → ` & `, `Enter` → ` \\ ` 와 줄바꿈.
+- **고른 글자 감싸기**: 수식 안에서 글자를 고르고 `/` (분수), `U` (밑괄호), `O` (윗괄호), `B` (상자), `S` (제곱근), `C` (취소선).
+
+```latex
+% 이렇게 칩니다                      → 이렇게 됩니다
+mk                                   → $|$
+a/b  Tab  + c                        → $\frac{a}{b} + c$
+x1                                   → $x_{1}$
+@l  sin  @t                          → $\lambda \sin \theta$
+dm  pmat  1 Tab 2 Enter 3 Tab 4      → 2×2 행렬
+```
+
+**내 스니펫**: 설정 → 수식·LaTeX → "내 스니펫" 에 한 줄에 하나씩 `트리거 => 바꿀 글` 로 씁니다. `$1` `$2` 는 `Tab` 칸, `$0` 은 마지막 커서 자리입니다.
+
+```text
+vv => \vec{$1}$0
+bbR => \mathbb{R}
+dd => \frac{d$1}{d$2}$0
+```
 
 ### 콜아웃 · 표 안의 수식
 

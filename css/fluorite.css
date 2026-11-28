@@ -637,6 +637,9 @@ textarea.inline-title { resize: none; overflow: hidden; }
 }
 .cm-line.cm-fl-callout-n-title { padding-top: 10px; color: rgb(var(--callout-inner)); font-weight: 600; }
 .cm-line.cm-fl-callout-n-end { padding-bottom: 10px; margin-bottom: 0; }
+/* 바깥 콜아웃의 마지막 줄이 안쪽 콜아웃의 마지막 줄이기도 하면: 안쪽 상자는 바깥 여백(12px)만큼 위에서 끝낸다 */
+.cm-line.cm-fl-callout.cm-fl-callout-end.cm-fl-callout-n-end { padding-bottom: 22px; background-size: calc(100% - 36px) calc(100% - 12px); }
+.cm-line.cm-fl-callout.cm-fl-callout-n-title.cm-fl-callout-end { padding-bottom: 22px; background-size: calc(100% - 36px) calc(100% - 12px); }
 .cm-line.cm-fl-quote-n {
   padding-left: 46px;
   background-image: linear-gradient(var(--accent), var(--accent));
@@ -1008,3 +1011,32 @@ body.is-mobile.is-editing .mobile-toolbar { display: flex; }
 .cm-fl-math-preview { margin: 2px 0 6px; padding: .5em; border: 1px solid var(--border); border-radius: var(--radius-m, 8px); background: var(--bg-primary); }
 /* 인용문·콜아웃 안에서도 수식 색이 이기도록 (안쪽 tok-quote 색 무시) */
 [class^="cm-fl-tex-"] * { color: inherit !important; font-style: inherit; }
+
+/* ---------- 설정으로 켜고 끄는 화면 요소 ---------- */
+body.no-inline-title .inline-title { display: none; }
+body.no-code-label .fl-code-lang, body.no-code-label .cm-fl-code-lang { display: none; }
+body.no-mobile-toolbar .mobile-toolbar { display: none !important; }
+.katex { font-size: calc(1.21em * var(--math-scale, 1)); }
+.cm-activeLine { background: color-mix(in srgb, var(--text-normal) 5%, transparent); }
+
+/* 설정 – LaTeX */
+.text-area { width: 100%; min-height: 120px; resize: vertical; font-family: var(--font-mono); font-size: var(--font-ui-small); line-height: 1.5; }
+.setting-control:has(.text-area) { flex: 1 1 100%; max-width: none; }
+.latex-ref summary { cursor: pointer; color: var(--text-accent); font-size: var(--font-ui-small); }
+.latex-ref-grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin-top: 8px; max-height: 260px; overflow: auto; padding: 8px 10px; background: var(--bg-secondary); border-radius: var(--radius-s); font-size: 12px; }
+.latex-ref-key { color: var(--text-accent); }
+.latex-ref-val { color: var(--text-muted); white-space: pre-wrap; word-break: break-all; }
+
+/* 인라인 수식에 커서를 두면 뜨는 말풍선 */
+.cm-tooltip.cm-fl-math-tip, .cm-fl-math-tip {
+  padding: 6px 12px;
+  background: var(--bg-secondary);
+  color: var(--text-normal);
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  max-width: min(90vw, 640px);
+  overflow-x: auto;
+  white-space: normal;
+}
+.cm-tooltip:has(.cm-fl-math-tip) { background: transparent; border: 0; }
