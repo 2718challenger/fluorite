@@ -251,18 +251,33 @@
       return null;
     } catch (e) { return String((e && e.message) || e); }
   }
-  let mobileWhy = '';        // 문서 폴더를 못 쓰고 앱 전용 폴더로 온 이유
-  // 노트를 둘 곳을 정한다: 문서/Fluorite (쓸 수 있을 때) → 앱 전용 폴더 → 앱 내부 저장소. 비어 있으면 안내 노트를 넣는다.
+  let mobileWhy = '';        // 문서 폴더를 쓰지 않고 앱 전용 폴더로 온 이유
+  // 휴대폰의 저장소 접근 상태 { sdk, allFiles } (플러그인이 없으면 null)
+  async function mobileStorageStatus() {
+    try { return await mobile.StorageAccess.status(); } catch (e) { return null; }
+  }
+  // 문서/Fluorite 를 믿고 쓸 수 있는가: Android 11+ 는 “모든 파일 접근”이 있어야 한다.
+  // (없으면 예전 설치가 만든 파일이 보이지 않고 덮어쓸 수도 없어 EACCES 가 난다 – 새 파일 시험 쓰기만으로는 알 수 없다)
+  async function documentsUsable() {
+    const { Filesystem, Directory } = mobile;
+    const st = await mobileStorageStatus();
+    if (st && st.sdk >= 30 && !st.allFiles) return '“모든 파일 접근”이 허용되지 않았습니다';
+    if (!st || st.sdk < 30) {
+      try {                                                    // Android 10 이하는 저장소 권한을 요청
+        const perm = await Filesystem.checkPermissions().catch(() => ({ publicStorage: 'granted' }));
+        if (perm.publicStorage !== 'granted') await Filesystem.requestPermissions().catch(() => null);
+      } catch (e) { /* 그대로 */ }
+    }
+    return mobileProbe(Directory.Documents);
+  }
+  // 노트를 둘 곳을 정한다: 문서/Fluorite (모든 파일 접근이 있을 때) → 앱 전용 폴더 → 앱 내부 저장소.
+  // 비어 있으면 (1.7.2 이전에 문서/Fluorite 에 만든 노트를 읽을 수 있으면 가져오고) 안내 노트를 넣는다.
   async function openMobileVault() {
     const { Filesystem, Directory } = mobile;
     let chosen = null;
     mobileWhy = '';
     if (settings.mobileLocation !== 'app') {
-      try {                                                    // Android 10 이하는 저장소 권한을 요청
-        const perm = await Filesystem.checkPermissions().catch(() => ({ publicStorage: 'granted' }));
-        if (perm.publicStorage !== 'granted') await Filesystem.requestPermissions().catch(() => null);
-      } catch (e) { /* 그대로 */ }
-      const err = await mobileProbe(Directory.Documents);
+      const err = await documentsUsable();
       if (!err) chosen = Directory.Documents; else mobileWhy = err;
     }
     for (const d of chosen ? [] : [Directory.External, Directory.Data].filter(Boolean)) {
@@ -275,18 +290,29 @@
     let list = [];
     try { list = (await Filesystem.readdir(v.opts(''))).files; } catch (e) { /* 새로 만든 폴더 */ }
     if (!list.some((f) => !f.name.startsWith('.'))) {
-      for (const [p, c] of Object.entries(window.FL_WELCOME || {})) await v.write(p, c);
-      settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { ['mobile:Fluorite']: 'Fluorite에 오신 것을 환영합니다.md' });
+      let imported = 0;
+      if (!v.isDocuments) {                                    // 예전 판이 문서/Fluorite 에 만든 노트 중 읽히는 것은 가져온다
+        try {
+          const old = await new MobileVault(Directory.Documents, 'Fluorite').load();
+          for (const [p, f] of old) { try { await v.write(p, f.content); imported++; } catch (e) { /* 하나 실패해도 계속 */ } }
+        } catch (e) { /* 읽을 수 없음 */ }
+      }
+      if (!imported) {
+        for (const [p, c] of Object.entries(window.FL_WELCOME || {})) {
+          try { await v.write(p, c); } catch (e) { console.warn('안내 노트를 만들지 못함', p, e); }
+        }
+        settings.lastOpenByVault = Object.assign({}, settings.lastOpenByVault, { ['mobile:Fluorite']: 'Fluorite에 오신 것을 환영합니다.md' });
+        saveSettings();
+      }
     }
     return v;
   }
   // 앱 전용 폴더의 노트를 문서/Fluorite 로 옮긴다 (같은 이름이 이미 있으면 덮어쓰지 않고 “(앱 보관함)” 사본으로)
   async function moveMobileToDocuments() {
     const { Directory } = mobile;
-    const err = await mobileProbe(Directory.Documents);
+    const err = await documentsUsable();
     if (err) {
-      let st = null;
-      try { st = await mobile.StorageAccess.status(); } catch (e) { /* 구버전 */ }
+      const st = await mobileStorageStatus();
       if (st && st.sdk >= 30 && !st.allFiles) {
         confirmAsk('문서/Fluorite 에 저장하려면 이 앱에 “모든 파일 접근”을 허용해야 합니다. 설정 화면을 열까요?', '설정 열기', () => {
           mobileAskedAllFiles = true;
@@ -3041,14 +3067,22 @@
       rescan();
       if (mobileAskedAllFiles && vault.kind === 'mobile' && !vault.isDocuments) {      // 설정에서 허용하고 돌아왔는지
         mobileAskedAllFiles = false;
-        if (!(await mobileProbe(mobile.Directory.Documents))) { notice('허용되었습니다. 설정 → 일반 → “문서/Fluorite 로 옮기기”를 누르세요.', 9000); openSettings('general'); }
+        if (!(await documentsUsable())) { notice('허용되었습니다. 설정 → 일반 → “문서/Fluorite 로 옮기기”를 누르세요.', 9000); openSettings('general'); }
       }
     });
     mobile.App.addListener('backButton', onBackButton);
     try {
       await switchVault(await openMobileVault());
-      if (!vault.isDocuments && settings.mobileLocation !== 'app') notice('문서 폴더에 쓸 권한이 없어 앱 전용 폴더에 저장합니다. 설정 → 일반에서 문서/Fluorite 로 옮길 수 있습니다.', 9000);
-    } catch (e) { notice('보관함을 열지 못했습니다: ' + e.message, 8000); await switchVault(vault); }
+      if (!vault.isDocuments && settings.mobileLocation === 'documents') notice('“모든 파일 접근”이 꺼져 있어 앱 전용 폴더에 저장합니다. 설정 → 일반에서 다시 옮길 수 있습니다.', 9000);
+      else if (!vault.isDocuments && settings.mobileLocation !== 'app' && !settings.mobileToldApp) {   // 처음 한 번만 알린다
+        settings.mobileToldApp = true; saveSettings();
+        notice('노트를 앱 전용 폴더에 저장합니다. 문서/Fluorite 에 두려면 설정 → 일반 → 저장 위치에서 옮기세요.', 9000);
+      }
+    } catch (e) {
+      console.warn(e);
+      try { await switchVault(new MobileVault(mobile.Directory.External || mobile.Directory.Data, 'Fluorite')); }
+      catch (e2) { notice('보관함을 열지 못했습니다: ' + ((e2 && e2.message) || e.message), 8000); await switchVault(vault); }
+    }
   }
   function onBackButton() {
     if (modal.cfg) { modal.close(); return; }

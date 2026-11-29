@@ -22,6 +22,9 @@ function fakeCapacitor(opts) {
   const deny = (o) => !window.__allowDocs && opts.denyDocuments && o.directory === 'DOCUMENTS';
   const denyW = (o) => !window.__allowDocs && (opts.denyWrite || opts.denyDocuments) && o.directory === 'DOCUMENTS';
   const EACCES = (o) => fail(o.path + ': open failed: EACCES (Permission denied)');
+  // foreign: 예전 설치(다른 서명)가 문서/Fluorite 에 남긴 파일 – 목록에 안 보이고 읽기·덮어쓰기는 EACCES, 새 파일 쓰기는 된다
+  if (opts.seed && !localStorage.getItem(KEY)) save(opts.seed);
+  const hidden = (e) => e && e.foreign && !window.__allowDocs;
   const Filesystem = {
     async checkPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async requestPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
@@ -33,7 +36,7 @@ function fakeCapacitor(opts) {
       for (const [p, e] of Object.entries(fs)) {
         if (!p.startsWith(k + '/')) continue;
         const rest = p.slice(k.length + 1);
-        if (rest.includes('/')) continue;
+        if (rest.includes('/') || hidden(e)) continue;
         out.push({ name: rest, type: e.type, size: (e.data || '').length, mtime: e.mtime, uri: 'file:///storage/' + p.replace(':', '/') });
       }
       return { files: out };
@@ -48,12 +51,14 @@ function fakeCapacitor(opts) {
     },
     async readFile(o) {
       const fs = load(), e = fs[key(o)];
+      if (hidden(e)) return EACCES(o);
       if (!e || e.type !== 'file') return fail('File does not exist');
       return { data: e.data };
     },
     async writeFile(o) {
       if (deny(o) || denyW(o)) return EACCES(o);
       const fs = load(), k = key(o);
+      if (hidden(fs[k])) return EACCES(o);
       const parts = k.split('/');
       for (let i = 1; i < parts.length; i++) {
         const d = parts.slice(0, i).join('/');
@@ -82,7 +87,7 @@ function fakeCapacitor(opts) {
     Capacitor: { convertFileSrc: (u) => u.replace('file://', 'https://localhost/_capacitor_file_') },
     SystemBars: { setStyle: async (s) => { window.__barStyle = s.style; } },
     StorageAccess: {
-      status: async () => ({ sdk: 34, allFiles: !!window.__allowDocs }),
+      status: async () => ({ sdk: 34, allFiles: !!window.__allowDocs || !(opts.denyWrite || opts.denyDocuments || opts.foreign) }),
       openSettings: async () => { window.__openedSettings = (window.__openedSettings || 0) + 1; }
     },
     WindowBackground: { setColor: async (o) => { (window.__bgLog = window.__bgLog || []).push(o.color); } },
@@ -267,7 +272,7 @@ function fakeCapacitor(opts) {
   // 설정에 저장 위치와 이유, 옮기기 단추
   await w.p.evaluate(() => fluorite.runCommand('app:settings')); await w.p.waitForTimeout(150);
   const where = await w.p.$eval('.settings-body', (e) => e.textContent);
-  assert.ok(/앱 전용 폴더/.test(where) && /EACCES/.test(where) && /문서\/Fluorite 로 옮기기/.test(where), where.slice(0, 300));
+  assert.ok(/앱 전용 폴더/.test(where) && /모든 파일 접근/.test(where) && /문서\/Fluorite 로 옮기기/.test(where), where.slice(0, 300));
   // 옮기기 → 권한이 없으면 설정 열기를 묻는다 → 허용 뒤 다시 누르면 옮겨짐
   await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")'); await w.p.waitForTimeout(200);
   assert.ok(await w.p.evaluate(() => !document.querySelector('#modal').hidden), '모든 파일 접근 안내');
@@ -291,6 +296,45 @@ function fakeCapacitor(opts) {
   assert.deepStrictEqual(w.errs, []);
   ok('문서/Fluorite 가 쓰기 금지(EACCES)인 휴대폰: 오류 알림 없이 앱 전용 폴더로 시작, 이유·안내 표시, 권한 허용 후 문서/Fluorite 로 옮기기 (' + after.count + '개)');
   await w.ctx.close();
+
+  // 14. 사용자가 겪은 상황: 앱을 지우고 다시 깔아 문서/Fluorite 에 예전 설치의 파일이 남아 있음 (보이지 않고 덮어쓰기 EACCES)
+  //     → 오류 없이 앱 전용 폴더에 안내 노트, 다시 켜도 노트가 그대로 (예전에는 매번 사라졌다)
+  const now = Date.now();
+  const seed = {
+    'DOCUMENTS:Fluorite': { type: 'directory', mtime: now },
+    'DOCUMENTS:Fluorite/Fluorite에 오신 것을 환영합니다.md': { type: 'file', data: '예전', mtime: now, foreign: true },
+    'DOCUMENTS:Fluorite/Fluorite 문법 안내.md': { type: 'file', data: '예전', mtime: now, foreign: true }
+  };
+  const f = await page({ foreign: true, seed });
+  const fInfo = async () => f.p.evaluate(() => ({ where: fluorite.vault && fluorite.vault.where, cur: fluorite.current, n: fluorite.files().size,
+    notices: Array.from(document.querySelectorAll('.notice')).map((n) => n.textContent) }));
+  let fi = await fInfo();
+  assert.ok(fi.n >= 3 && fi.cur === 'Fluorite에 오신 것을 환영합니다.md', JSON.stringify(fi));
+  assert.ok(!fi.notices.some((t) => /EACCES|열지 못했습니다|만들지 못했습니다/.test(t)), JSON.stringify(fi.notices));
+  assert.ok((await fsGet(f.p, 'EXTERNAL:Fluorite/Fluorite 문법 안내.md')).includes('Fluorite'), '안내 노트는 앱 전용 폴더에');
+  assert.strictEqual(await fsGet(f.p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md'), '예전', '예전 파일은 건드리지 않음');
+  await f.p.evaluate(async () => { await fluorite.createFile('남아야 할 메모.md', '지워지면 안 됨'); }); await f.p.waitForTimeout(150);
+  const firstN = (await fInfo()).n;
+  await f.p.reload();
+  await f.p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 }); await f.p.waitForTimeout(200);
+  fi = await fInfo();
+  assert.strictEqual(fi.n, firstN, '다시 켜도 노트 수 그대로 ' + JSON.stringify(fi));
+  assert.strictEqual(await fsGet(f.p, 'EXTERNAL:Fluorite/남아야 할 메모.md'), '지워지면 안 됨');
+  assert.ok(!fi.notices.some((t) => /EACCES|열지 못했습니다|앱 전용 폴더에 저장합니다/.test(t)), '두 번째 실행에는 알림 없음 ' + JSON.stringify(fi.notices));
+  assert.deepStrictEqual(f.errs, []);
+  ok('예전 설치의 파일이 문서/Fluorite 에 남은 휴대폰: 오류 없이 앱 전용 폴더에서 시작, 다시 켜도 노트 유지 (' + fi.n + '개)');
+  await f.ctx.close();
+
+  // 15. 1.7.2 가 문서/Fluorite 에 만든(읽을 수 있는) 노트는 앱 전용 폴더로 가져온다
+  const g = await page({ denyWrite: true, seed: {
+    'DOCUMENTS:Fluorite': { type: 'directory', mtime: now },
+    'DOCUMENTS:Fluorite/내 노트.md': { type: 'file', data: '1.7.2 에서 쓴 노트', mtime: now }
+  } });
+  assert.strictEqual(await fsGet(g.p, 'EXTERNAL:Fluorite/내 노트.md'), '1.7.2 에서 쓴 노트');
+  assert.ok(await g.p.evaluate(() => fluorite.files().has('내 노트.md')));
+  assert.deepStrictEqual(g.errs, []);
+  ok('예전 판이 문서/Fluorite 에 쓴 노트를 앱 전용 폴더로 가져옴');
+  await g.ctx.close();
 
   console.log('  페이지 오류 없음');
   await b.close();
