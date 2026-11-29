@@ -17,7 +17,11 @@ function fakeCapacitor(opts) {
   const listeners = {};
   window.__events = listeners;
   window.__fsLog = [];
-  const deny = (o) => opts.denyDocuments && o.directory === 'DOCUMENTS';
+  // denyDocuments: 문서 폴더가 아예 안 됨 / denyWrite: 읽기는 되는데 쓰기·폴더 만들기는 EACCES (Android 11+ 의 실제 모습)
+  // 둘 다 window.__allowDocs 가 true 가 되면(“모든 파일 접근” 허용) 풀린다
+  const deny = (o) => !window.__allowDocs && opts.denyDocuments && o.directory === 'DOCUMENTS';
+  const denyW = (o) => !window.__allowDocs && (opts.denyWrite || opts.denyDocuments) && o.directory === 'DOCUMENTS';
+  const EACCES = (o) => fail(o.path + ': open failed: EACCES (Permission denied)');
   const Filesystem = {
     async checkPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async requestPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
@@ -35,7 +39,7 @@ function fakeCapacitor(opts) {
       return { files: out };
     },
     async mkdir(o) {
-      if (deny(o)) return fail('Permission denied');
+      if (deny(o) || denyW(o)) return EACCES(o);
       const fs = load(), k = key(o);
       if (fs[k]) return fail('Directory exists');
       const parts = k.split('/');
@@ -48,7 +52,7 @@ function fakeCapacitor(opts) {
       return { data: e.data };
     },
     async writeFile(o) {
-      if (deny(o)) return fail('Permission denied');
+      if (deny(o) || denyW(o)) return EACCES(o);
       const fs = load(), k = key(o);
       const parts = k.split('/');
       for (let i = 1; i < parts.length; i++) {
@@ -73,10 +77,14 @@ function fakeCapacitor(opts) {
   window.FluoriteMobile = {
     platform: 'android',
     Filesystem,
-    Directory: { Documents: 'DOCUMENTS', Data: 'DATA' },
+    Directory: { Documents: 'DOCUMENTS', External: 'EXTERNAL', Data: 'DATA' },
     Encoding: { UTF8: 'utf8' },
     Capacitor: { convertFileSrc: (u) => u.replace('file://', 'https://localhost/_capacitor_file_') },
     SystemBars: { setStyle: async (s) => { window.__barStyle = s.style; } },
+    StorageAccess: {
+      status: async () => ({ sdk: 34, allFiles: !!window.__allowDocs }),
+      openSettings: async () => { window.__openedSettings = (window.__openedSettings || 0) + 1; }
+    },
     WindowBackground: { setColor: async (o) => { (window.__bgLog = window.__bgLog || []).push(o.color); } },
     App: {
       getInfo: async () => ({ version: '9.9.9' }),
@@ -239,13 +247,50 @@ function fakeCapacitor(opts) {
   assert.deepStrictEqual(errs, []);
   await ctx.close();
 
-  // 12. 문서 폴더 권한이 없으면 앱 저장소로
+  // 12. 문서 폴더가 아예 안 되면 앱 전용 폴더(External)에 보관함
   const q = await page({ denyDocuments: true });
   assert.ok(await q.p.evaluate(() => fluorite.files().size > 0));
-  assert.ok(await fsGet(q.p, 'DATA:Fluorite/Fluorite 문법 안내.md'));
-  ok('문서 폴더에 쓸 수 없으면 앱 저장소(Data)에 보관함');
+  assert.ok(await fsGet(q.p, 'EXTERNAL:Fluorite/Fluorite 문법 안내.md'));
+  ok('문서 폴더에 쓸 수 없으면 앱 전용 폴더(Android/data)에 보관함');
   assert.deepStrictEqual(q.errs, []);
   await q.ctx.close();
+
+  // 13. Android 11+ 의 실제 모습: 문서/Fluorite 는 읽기만 되고 새 파일은 EACCES → 오류 알림 없이 앱 전용 폴더, 안내와 “옮기기” 길 제공
+  const w = await page({ denyWrite: true });
+  const wInfo = await w.p.evaluate(() => ({ notes: fluorite.files().size, cur: fluorite.current, notices: Array.from(document.querySelectorAll('.notice')).map((n) => n.textContent) }));
+  assert.ok(wInfo.notes >= 3 && wInfo.cur, JSON.stringify(wInfo));
+  assert.ok(await fsGet(w.p, 'EXTERNAL:Fluorite/광물 노트/형석.md'), '안내 노트가 앱 전용 폴더에 생김');
+  assert.ok(wInfo.notices.some((t) => /앱 전용 폴더에 저장합니다/.test(t)) && !wInfo.notices.some((t) => /EACCES|만들지 못했습니다/.test(t)), JSON.stringify(wInfo.notices));
+  // 새 노트도 저장된다 (예전에는 writeFile EACCES 알림이 겹겹이 떴다)
+  await w.p.evaluate(async () => { await fluorite.createFile('폰 메모.md', '쓰기 시험'); }); await w.p.waitForTimeout(150);
+  assert.strictEqual(await fsGet(w.p, 'EXTERNAL:Fluorite/폰 메모.md'), '쓰기 시험');
+  // 설정에 저장 위치와 이유, 옮기기 단추
+  await w.p.evaluate(() => fluorite.runCommand('app:settings')); await w.p.waitForTimeout(150);
+  const where = await w.p.$eval('.settings-body', (e) => e.textContent);
+  assert.ok(/앱 전용 폴더/.test(where) && /EACCES/.test(where) && /문서\/Fluorite 로 옮기기/.test(where), where.slice(0, 300));
+  // 옮기기 → 권한이 없으면 설정 열기를 묻는다 → 허용 뒤 다시 누르면 옮겨짐
+  await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")'); await w.p.waitForTimeout(200);
+  assert.ok(await w.p.evaluate(() => !document.querySelector('#modal').hidden), '모든 파일 접근 안내');
+  await w.p.click('#modal-list .suggestion >> nth=0'); await w.p.waitForTimeout(150);
+  assert.strictEqual(await w.p.evaluate(() => window.__openedSettings), 1, '시스템 설정 화면 열기');
+  await w.p.evaluate(() => { window.__allowDocs = true; });                       // 사용자가 허용함
+  await w.p.evaluate(() => { fluorite.files(); (window.__events.resume || []).forEach((f) => f({})); }); await w.p.waitForTimeout(500);
+  assert.ok(await w.p.evaluate(() => /허용되었습니다/.test(document.body.textContent)), '돌아오면 안내');
+  await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")').catch(() => {});
+  await w.p.evaluate(() => fluorite.runCommand('app:settings')).catch(() => {});
+  await w.p.waitForTimeout(100);
+  if (!(await fsGet(w.p, 'DOCUMENTS:Fluorite/폰 메모.md'))) {
+    await w.p.evaluate(() => fluorite.runCommand('app:settings')); await w.p.waitForTimeout(150);
+    await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")'); await w.p.waitForTimeout(800);
+  }
+  assert.strictEqual(await fsGet(w.p, 'DOCUMENTS:Fluorite/폰 메모.md'), '쓰기 시험', '노트가 문서/Fluorite 로 옮겨짐');
+  assert.ok(await fsGet(w.p, 'DOCUMENTS:Fluorite/광물 노트/형석.md'));
+  const after = await w.p.evaluate(() => ({ loc: JSON.parse(localStorage.getItem('fluorite.settings')).mobileLocation, count: fluorite.files().size }));
+  assert.strictEqual(after.loc, 'documents');
+  assert.ok(after.count >= 4, JSON.stringify(after));
+  assert.deepStrictEqual(w.errs, []);
+  ok('문서/Fluorite 가 쓰기 금지(EACCES)인 휴대폰: 오류 알림 없이 앱 전용 폴더로 시작, 이유·안내 표시, 권한 허용 후 문서/Fluorite 로 옮기기 (' + after.count + '개)');
+  await w.ctx.close();
 
   console.log('  페이지 오류 없음');
   await b.close();

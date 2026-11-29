@@ -7,5 +7,6 @@ import { App } from '@capacitor/app';
 if (Capacitor.isNativePlatform()) {
   // 창 바탕색(상태 표시줄 뒤)을 앱 테마에 맞추는 자체 플러그인 (android/…/WindowBackgroundPlugin.java)
   const WindowBackground = registerPlugin('WindowBackground');
-  window.FluoriteMobile = { WindowBackground, Capacitor, Filesystem, Directory, Encoding, App, SystemBars, SystemBarsStyle, platform: Capacitor.getPlatform() };
+  const StorageAccess = registerPlugin('StorageAccess');       // 모든 파일 접근 권한 상태·설정 화면
+  window.FluoriteMobile = { WindowBackground, StorageAccess, Capacitor, Filesystem, Directory, Encoding, App, SystemBars, SystemBarsStyle, platform: Capacitor.getPlatform() };
 }

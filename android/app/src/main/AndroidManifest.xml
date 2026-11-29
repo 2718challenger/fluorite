@@ -43,4 +43,6 @@
     <!-- 문서/Fluorite 폴더에 노트를 저장 (Android 10 이하에서만 권한이 필요) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Android 11 이상: 문서/Fluorite 폴더에 노트를 쓰려면 "모든 파일 접근"(설정에서 사용자가 허용) 이 필요하다 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 </manifest>

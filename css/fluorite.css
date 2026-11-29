@@ -1057,3 +1057,4 @@ body.no-mobile-toolbar .mobile-toolbar { display: none !important; }
   white-space: normal;
 }
 .cm-tooltip:has(.cm-fl-math-tip) { background: transparent; border: 0; }
+.setting-warn { color: var(--red); }
