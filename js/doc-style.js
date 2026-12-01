@@ -5,7 +5,7 @@
   var CSS = [
     '.markdown-preview{font-family:var(--font-text);font-size:var(--font-size);line-height:var(--line-height);color:var(--text-normal);overflow-wrap:break-word;word-break:keep-all}',
     '.markdown-preview>*:first-child{margin-top:0}',
-    '.markdown-preview p,.markdown-preview ul,.markdown-preview ol,.markdown-preview blockquote,.markdown-preview pre,.markdown-preview .fl-block,.markdown-preview details{margin:0 0 1em}',
+    '.markdown-preview p,.markdown-preview ul,.markdown-preview ol,.markdown-preview blockquote,.markdown-preview pre,.markdown-preview .fl-block,.markdown-preview details{margin:0 0 var(--p-spacing,1em)}',
     '.markdown-preview h1,.markdown-preview h2,.markdown-preview h3,.markdown-preview h4,.markdown-preview h5,.markdown-preview h6{color:var(--heading);line-height:1.2;margin:1.2em 0 .5em;font-weight:600}',
     '.markdown-preview h1{font-size:var(--h1-size);font-weight:700}',
     '.markdown-preview h2{font-size:var(--h2-size)}',

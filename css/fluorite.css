@@ -1043,6 +1043,36 @@ body.no-mobile-toolbar .mobile-toolbar { display: none !important; }
 .latex-ref-grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin-top: 8px; max-height: 260px; overflow: auto; padding: 8px 10px; background: var(--bg-secondary); border-radius: var(--radius-s); font-size: 12px; }
 .latex-ref-key { color: var(--text-accent); }
 .latex-ref-val { color: var(--text-muted); white-space: pre-wrap; word-break: break-all; }
+button.latex-ref-key { all: unset; cursor: pointer; font-family: var(--font-mono); color: var(--text-accent); border-radius: 3px; padding: 0 3px; justify-self: start; }
+button.latex-ref-key:hover { background: var(--bg-modifier-hover, rgba(127,127,127,.15)); }
+button.latex-ref-key:focus-visible { outline: 2px solid var(--text-accent); }
+.latex-ref-key.is-off, .latex-ref-val.is-off { text-decoration: line-through; opacity: .45; }
+.latex-ref-tools { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.latex-ref-filter { flex: 1; min-width: 0; }
+/* 내 스니펫 편집기 */
+.snippet-editor { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.snippet-list { display: flex; flex-direction: column; gap: 10px; }
+.snippet-row { border: 1px solid var(--border); border-radius: var(--radius-m, 8px); padding: 10px; background: var(--bg-secondary); display: flex; flex-direction: column; gap: 6px; }
+.snippet-row.has-warn { border-color: rgba(var(--callout-warning, 236, 117, 0), .55); }
+.snippet-row.has-error { border-color: var(--red); }
+.snippet-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.snippet-num { min-width: 1.6em; color: var(--text-faint, var(--text-muted)); font-size: 12px; text-align: right; }
+.snippet-trigger { width: 9em; font-family: var(--font-mono); }
+.snippet-arrow { color: var(--text-muted); }
+.snippet-row .snippet-head .dropdown { flex: 0 1 auto; width: auto; min-width: 0; }
+.snippet-row .snippet-head .snippet-trigger { min-width: 0; width: 9em; flex: 0 1 9em; }
+.snippet-head .clickable-icon { margin-left: auto; }
+.snippet-head .snippet-del { margin-left: 0; }
+.snippet-up svg { transform: rotate(90deg); }
+.snippet-repl { width: 100%; resize: vertical; font-family: var(--font-mono); font-size: var(--font-ui-small); line-height: 1.5; min-height: 2.2em; }
+.snippet-preview { padding: 4px 8px; background: var(--bg-primary); border-radius: var(--radius-s); overflow-x: auto; }
+.snippet-msg { font-size: 12px; line-height: 1.45; }
+.snippet-msg.is-error { color: var(--red); }
+.snippet-msg.is-warn { color: var(--orange, #e0a030); }
+.snippet-msg.is-info { color: var(--text-muted); }
+.snippet-tools { gap: 8px; }
+.snippet-io-box summary { cursor: pointer; color: var(--text-accent); font-size: var(--font-ui-small); }
+.snippet-io-box .control-row { margin-top: 6px; gap: 8px; }
 
 /* 인라인 수식에 커서를 두면 뜨는 말풍선 */
 .cm-tooltip.cm-fl-math-tip, .cm-fl-math-tip {
@@ -1058,3 +1088,17 @@ body.no-mobile-toolbar .mobile-toolbar { display: none !important; }
 }
 .cm-tooltip:has(.cm-fl-math-tip) { background: transparent; border: 0; }
 .setting-warn { color: var(--red); }
+
+/* 집중 모드 · 타자기 스크롤 */
+.cm-line.cm-fl-dim { opacity: .32; transition: opacity .15s; }
+.cm-fl-typewriter .cm-content { padding-bottom: 45vh; }
+.cm-content, .markdown-preview pre { tab-size: var(--tab-size, 4); }
+/* 제목 번호 매기기 (미리보기) – ## 부터 */
+body.fl-heading-numbers .markdown-preview { counter-reset: fl-h2; }
+body.fl-heading-numbers .markdown-preview h2 { counter-reset: fl-h3; }
+body.fl-heading-numbers .markdown-preview h3 { counter-reset: fl-h4; }
+body.fl-heading-numbers .markdown-preview h2::before { counter-increment: fl-h2; content: counter(fl-h2) ". "; color: var(--text-muted); }
+body.fl-heading-numbers .markdown-preview h3::before { counter-increment: fl-h3; content: counter(fl-h2) "." counter(fl-h3) " "; color: var(--text-muted); }
+body.fl-heading-numbers .markdown-preview h4::before { counter-increment: fl-h4; content: counter(fl-h2) "." counter(fl-h3) "." counter(fl-h4) " "; color: var(--text-muted); }
+.status-picked { color: var(--text-accent); }
+.setting-item.setting-wide { display: block; }

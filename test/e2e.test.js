@@ -722,11 +722,61 @@ const url = require('url');
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
   await p.click('.settings-nav-item[data-section="latex"]'); await p.waitForTimeout(100);
   assert.ok(await p.$('.latex-ref-grid'), '기본 스니펫 목록');
-  await p.fill('textarea[data-key="latexCustom"]', '// 내 것\nvv => \\vec{$1}$0\nbbR => \\mathbb{R}');
-  await p.waitForTimeout(500);
+  // 글로 가져오기 (예전 형식)
+  await p.click('.snippet-io-box summary');
+  await p.fill('.snippet-io', '// 내 것\nvv => \\vec{$1}$0\nbbR => \\mathbb{R}\nset => \\{ $1 \\}$0\n[글] ;hi => 안녕하세요\n[글, Tab] sig => 홍길동 드림\nv1 => \\vec{v}_1');
+  await p.click('.snippet-io-box button:has-text("목록 뒤에 붙이기")'); await p.waitForTimeout(400);
+  assert.strictEqual(await p.$$eval('.snippet-row', (r) => r.length), 6, '스니펫 6개가 목록에');
+  // 편집기에서 새 줄 추가: 여러 줄 바꿀 글, Tab 으로 펼치기
+  await p.click('.snippet-tools button:has-text("스니펫 추가")');
+  await p.keyboard.type('eqs');
+  const lastSn = '.snippet-row >> nth=6';
+  await p.fill(lastSn + ' >> .snippet-repl', '\\begin{aligned}\n\t$1 &= $2\n\\end{aligned}');
+  await p.selectOption(lastSn + ' >> .snippet-auto', 'tab'); await p.waitForTimeout(400);
+  assert.ok(await p.$eval(lastSn + ' >> .snippet-preview', (e) => !e.hidden && !!e.querySelector('.katex')), '수식 미리보기');
+  assert.ok(await p.$eval('.snippet-row >> nth=0 >> .snippet-preview', (e) => !e.querySelector('.katex-error') && !!e.querySelector('.katex-html') && !/\\/.test(e.querySelector('.katex-html').textContent)), 'vv 미리보기가 오류 없이 그려짐');
+  // 문제 알림: 기본 스니펫 sr 과 같은 트리거 → 안내, 빈 바꿀 글 → 오류, ve 가 먼저 바뀌어 vec 못 침 → 경고
+  await p.click('.snippet-tools button:has-text("스니펫 추가")'); await p.keyboard.type('sr'); await p.waitForTimeout(300);
+  assert.ok(await p.$eval('.snippet-row >> nth=7', (e) => e.classList.contains('has-error') && /비어/.test(e.textContent)), '빈 바꿀 글 오류');
+  await p.fill('.snippet-row >> nth=7 >> .snippet-repl', '^{2}'); await p.waitForTimeout(300);
+  assert.ok(/기본 스니펫 “sr” 대신/.test(await p.$eval('.snippet-row >> nth=7', (e) => e.textContent)), '기본 스니펫 대신 안내');
+  await p.click('.snippet-tools button:has-text("스니펫 추가")'); await p.keyboard.type('vve');
+  await p.fill('.snippet-row >> nth=8 >> .snippet-repl', 'x'); await p.waitForTimeout(300);
+  assert.ok(/내 스니펫 “vv” 가 먼저 바뀌어/.test(await p.$eval('.snippet-row >> nth=8', (e) => e.textContent)), '가려지는 트리거 경고');
+  await p.click('.snippet-row >> nth=8 >> .snippet-del'); await p.click('.snippet-row >> nth=7 >> .snippet-del'); await p.waitForTimeout(300);
+  // 기본 스니펫 끄기: @b
+  await p.click('.latex-ref summary');
+  await p.fill('.latex-ref-filter', '@b');
+  await p.click('button.latex-ref-key[data-trigger="@b"]'); await p.waitForTimeout(300);
+  assert.ok(/1개 꺼짐/.test(await p.$eval('.latex-ref summary', (e) => e.textContent)), '꺼진 개수');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  const savedSn = await p.evaluate(() => JSON.parse(localStorage.getItem('fluorite.settings')).latexSnippets.length);
+  assert.strictEqual(savedSn, 7, '설정에 저장');
   await setDoc('$$', 1); await typeIn('vv'); await typeIn('v'); await p.keyboard.press('Tab'); await typeIn('bbR');
   assert.strictEqual(await docNow(), '$\\vec{v}\\mathbb{R}$', '내 스니펫 vv, bbR');
+  await setDoc('$$', 1); await typeIn('set'); await typeIn('x');
+  assert.strictEqual(await docNow(), '$\\{ x \\}$', '\\{ \\} 가 그대로 남음 (예전에는 { } 로 바뀜)');
+  await setDoc('$$', 1); await typeIn('v1');
+  assert.strictEqual(await docNow(), '$\\vec{v}_1$', '내 스니펫이 자동 아래첨자보다 먼저');
+  await setDoc('$$', 1); await typeIn('@b');
+  assert.strictEqual(await docNow(), '$@b$', '끈 기본 스니펫은 바뀌지 않음');
+  await setDoc(''); await typeIn('인사 ;hi');
+  assert.strictEqual(await docNow(), '인사 안녕하세요', '글 안 스니펫');
+  await setDoc('$;hi$', 4); await typeIn('');
+  await setDoc(''); await typeIn('sig');
+  assert.strictEqual(await docNow(), 'sig', 'Tab 스니펫은 바로 안 바뀜');
+  await p.keyboard.press('Tab');
+  assert.strictEqual(await docNow(), '홍길동 드림', 'Tab 으로 펼침');
+  await setDoc('$$\n\n$$', 3); await typeIn('eqs'); await p.keyboard.press('Tab'); await typeIn('y'); await p.keyboard.press('Tab'); await typeIn('1');
+  assert.strictEqual(await docNow(), '$$\n\\begin{aligned}\n\ty &= 1\n\\end{aligned}\n$$', '여러 줄 Tab 스니펫과 칸 이동');
+  // 내보내기
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]'); await p.waitForTimeout(100);
+  await p.click('.snippet-io-box summary'); await p.click('.snippet-io-box button:has-text("지금 목록 내보내기")');
+  const exported = await p.$eval('.snippet-io', (e) => e.value);
+  assert.ok(exported.includes('[글, Tab] sig => 홍길동 드림') && exported.includes('[Tab] eqs => \\begin{aligned}⏎'), exported);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  ok('내 스니펫 편집기: 글로 가져오기·내보내기, 줄 추가·지우기, 수식 미리보기, 문제 알림(빈 칸·기본 대신·가려짐), \\{ \\} 보존, 아래첨자보다 먼저, 글 안·Tab 스니펫, 기본 스니펫 끄기');
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
   await p.click('.settings-nav-item[data-section="latex"]');
   await p.click('.toggle[data-key="latexSuite"]'); await p.waitForTimeout(200);
@@ -818,6 +868,90 @@ const url = require('url');
   });
   assert.ok(nest3.n >= 2 && nest3.pad === '32px' && nest3.layers === 2, JSON.stringify(nest3));
   ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 32px');
+
+  // 새 설정들: 집중 모드 · 타자기 스크롤 · 주소 붙여넣기 · 줄바꿈 · 제목 번호 · 문단 간격 · 상태 표시줄 · 내 CSS · 새 노트 이름 · 제외 폴더
+  const setS = (k, v) => p.evaluate(([k, v]) => { const s = JSON.parse(localStorage.getItem('fluorite.settings')); s[k] = v; localStorage.setItem('fluorite.settings', JSON.stringify(s)); }, [k, v]);
+  await p.evaluate(async () => { await fluorite.createFile('설정 시험.md', '첫 문단 한 줄\n둘째 줄\n\n둘째 문단\n\n## 가\n### 나\n## 다\n'); fluorite.open('설정 시험.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(200);
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.toggle[data-key="focusMode"]');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(4).from } }); });
+  await p.waitForTimeout(150);
+  const dim = await p.evaluate(() => Array.from(document.querySelectorAll('.cm-line')).map((l) => [l.textContent, l.classList.contains('cm-fl-dim')]));
+  assert.ok(dim.find((d) => d[0] === '첫 문단 한 줄')[1] && !dim.find((d) => d[0] === '둘째 문단')[1], JSON.stringify(dim));
+  await p.evaluate(() => fluorite.runCommand('editor:toggle-focus')); await p.waitForTimeout(100);
+  assert.strictEqual(await p.$('.cm-fl-dim'), null, '명령으로 집중 모드 끄기');
+  ok('집중 모드: 커서 문단만 또렷, 나머지 흐림, 명령으로 끄기');
+
+  // 타자기 스크롤: 긴 글 끝에서 치면 커서 줄이 화면 가운데 쯤
+  await p.evaluate(() => fluorite.runCommand('editor:toggle-typewriter'));
+  await p.evaluate(async () => { await fluorite.createFile('긴 글.md', Array.from({ length: 200 }, (_, i) => '줄 ' + i).join('\n')); fluorite.open('긴 글.md'); });
+  await p.waitForTimeout(200);
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(120).to } }); });
+  await p.keyboard.type('x'); await p.waitForTimeout(300);
+  const tw = await p.evaluate(() => {
+    const v = fluorite.editor.view, r = v.coordsAtPos(v.state.selection.main.head), box = v.scrollDOM.getBoundingClientRect();
+    return { mid: (r.top - box.top) / box.height, cls: v.dom.classList.contains('cm-fl-typewriter') };
+  });
+  assert.ok(tw.cls && tw.mid > 0.35 && tw.mid < 0.65, JSON.stringify(tw));
+  await p.evaluate(() => fluorite.runCommand('editor:toggle-typewriter'));
+  ok('타자기 스크롤: 글을 치면 커서 줄이 화면 가운데 (' + tw.mid.toFixed(2) + ')');
+
+  // 주소 붙여넣기 → [고른 글](주소)
+  await p.evaluate(() => fluorite.open('설정 시험.md')); await p.waitForTimeout(100);
+  const pasted = await p.evaluate(() => {
+    const v = fluorite.editor.view; v.focus();
+    v.dispatch({ selection: { anchor: 0, head: 2 } });
+    const dt = new DataTransfer(); dt.setData('text/plain', 'https://obsidian.md');
+    v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    return v.state.doc.line(1).text;
+  });
+  assert.strictEqual(pasted, '[첫 ](https://obsidian.md)문단 한 줄');
+  ok('글자를 고른 채 주소를 붙여 넣으면 [글](주소)');
+
+  // 줄바꿈 그대로 · 제목 번호 · 문단 간격 (읽기 보기)
+  await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$$eval('#preview p br', (b) => b.length), 0, '기본은 CommonMark (줄바꿈 없음)');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.toggle[data-key="breaks"]'); await p.click('.toggle[data-key="headingNumbers"]');
+  await p.click('.toggle[data-key="statusReading"]');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+  const rv2 = await p.evaluate(() => ({
+    br: document.querySelectorAll('#preview p br').length,
+    h3: getComputedStyle(document.querySelector('#preview h3'), '::before').content,
+    h2b: getComputedStyle(document.querySelectorAll('#preview h2')[1], '::before').content,
+    status: document.querySelector('#status').textContent
+  }));
+  assert.ok(rv2.br >= 1 && /counter\(fl-h2\) "\." counter\(fl-h3\)/.test(rv2.h3) && /counter\(fl-h2\)/.test(rv2.h2b) && /읽는 시간 1분/.test(rv2.status), JSON.stringify(rv2));
+  ok('줄바꿈 그대로 보이기, 제목 번호(## 1. / ### 1.1 규칙), 상태 표시줄 읽는 시간');
+
+  // 내 CSS
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="appearance"]');
+  await p.fill('textarea[data-key="userCss"]', '#preview h2 { color: rgb(1, 2, 3); }'); await p.waitForTimeout(500);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  assert.strictEqual(await p.$eval('#preview h2', (e) => getComputedStyle(e).color), 'rgb(1, 2, 3)', '내 CSS 적용');
+
+  // 새 노트 이름 · 제외할 폴더
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="files"]');
+  await p.fill('input[data-key="newNoteName"]', '{{YYYY}} 메모'); await p.waitForTimeout(400);
+  assert.strictEqual(await p.$eval('.setting-preview', (e) => e.textContent), new Date().getFullYear() + ' 메모');
+  await p.fill('textarea[data-key="excluded"]', '광물 노트'); await p.waitForTimeout(500);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await p.evaluate(() => fluorite.runCommand('note:new')); await p.waitForTimeout(300);
+  assert.strictEqual(await cur(), new Date().getFullYear() + ' 메모.md', '새 노트 이름 형식');
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Control+Shift+F'); await p.waitForTimeout(150);
+  await p.keyboard.type('형석'); await p.waitForTimeout(300);
+  const found = await p.$$eval('#modal-list .suggestion', (r) => r.map((x) => (x.querySelector('.s-group') || {}).textContent || '').join('|'));
+  assert.ok(!/광물 노트/.test(found) && (await p.$$('#modal-list .suggestion')).length > 0, '제외 폴더의 노트는 검색에서 빠짐: ' + found);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await setS('excluded', ''); await setS('userCss', ''); await setS('breaks', false); await setS('headingNumbers', false); await setS('newNoteName', '');
+  ok('내 CSS, 새 노트 이름 {{YYYY}} 메모, 제외할 폴더는 전체 검색에서 빠짐');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

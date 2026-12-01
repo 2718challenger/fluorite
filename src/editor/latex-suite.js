@@ -219,20 +219,35 @@ export function applyTemplate(view, from, to, template) {
   return true;
 }
 
+// 기본 스니펫을 사용자 스니펫과 같은 모양으로 (끈 것은 뺀다)
+const builtinList = (arr, o) => {
+  const off = new Set(o.disabled || []);
+  return arr.filter(([t]) => !off.has(t)).map(([t, r]) => ({ t, r, builtin: true }));
+};
+// 사용자 스니펫 중 이 자리(수식/글)에 맞는 것. only: 'tab' → Tab 으로 펼치는 것만, 그 밖 → 바로 펼치는 것만
+const customFor = (o, where, only) => (o.custom || []).filter((s) =>
+  s && s.t && (s.scope === 'both' || (s.scope || 'math') === where) && (only === 'tab' ? s.auto === false : s.auto !== false));
+const LETTER = /[\p{L}\p{N}]/u;
+
 /**
  * 커서(from) 앞의 글 + 방금 친 글자(text)가 스니펫이면 { from, to, template } 를 돌려준다.
  * text 가 '' 이면(명령으로 펼치기) 커서 앞의 글만 본다.
+ * only: undefined → 바로 펼치는 것 전부 / 'custom' → 바로 펼치는 사용자 스니펫만 / 'tab' → Tab 으로 펼치는 사용자 스니펫만
  */
-export function expansionAt(state, from, text, o) {
+export function expansionAt(state, from, text, o, only) {
   const line = state.doc.lineAt(from);
   const math = mathAt(state, from);
   if (!math) {
     if (inCode(state, from)) return null;
     const cur = state.sliceDoc(line.from, from) + text;
-    for (const [t, r] of TEXT_SNIPPETS) {
-      if (cur.endsWith(t) && (cur.length === t.length || /[\s(]/.test(cur[cur.length - t.length - 1]) || /^[>\s]*$/.test(cur.slice(0, cur.length - t.length)))) {
-        return { from: from - (t.length - text.length), to: from, template: r };
-      }
+    const list = customFor(o, 'text', only).concat(only ? [] : builtinList(TEXT_SNIPPETS, o)).sort((a, b) => b.t.length - a.t.length);
+    for (const sn of list) {
+      const t = sn.t;
+      if (!cur.endsWith(t)) continue;
+      const before = cur.slice(0, cur.length - t.length), prev = before[before.length - 1];
+      // 기본(mk, dm): 줄 처음·공백·( 뒤에서만. 사용자: 글자로 시작하는 트리거는 앞이 글자가 아닐 때만
+      if (sn.builtin ? !(cur.length === t.length || /[\s(]/.test(prev) || /^[>\s]*$/.test(before)) : (prev && LETTER.test(t[0]) && LETTER.test(prev))) continue;
+      return { from: from - (t.length - text.length), to: from, template: sn.r };
     }
     return null;
   }
@@ -241,17 +256,19 @@ export function expansionAt(state, from, text, o) {
   if (inTextCmd(mBefore) || NAME_ARG.test(mBefore)) return null;
   const cur = mBefore + text;
   const after = state.sliceDoc(from, Math.min(line.to, from + 1));
-  // 스니펫 (긴 트리거 먼저). 사용자 스니펫이 있으면 먼저
-  const list = (o.custom || []).concat(MATH_SNIPPETS).sort((a, b) => b[0].length - a[0].length);
-  for (const [t, r] of list) {
+  // 스니펫 (긴 트리거 먼저, 길이가 같으면 사용자 스니펫 먼저)
+  const list = customFor(o, 'math', only).concat(only ? [] : builtinList(MATH_SNIPPETS, o)).sort((a, b) => b.t.length - a.t.length);
+  for (const sn of list) {
+    const t = sn.t;
     if (!cur.endsWith(t)) continue;
     const prev = cur[cur.length - t.length - 1];
     // 글자로 된 트리거(text, sum …)는 앞이 글자·백슬래시가 아닐 때만. 기호(@a, //, <= …)는 아무 데서나
     if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) continue;
-    let rep = r;
-    if (needsSpace(rep) && !/^\s/.test(after)) rep += ' ';        // \infty 뒤에 글자가 붙지 않게
-    return { from: from - (t.length - text.length), to: from, template: rep };
+    let r = sn.r;
+    if (needsSpace(r) && !/^\s/.test(after)) r += ' ';        // \infty 뒤에 글자가 붙지 않게
+    return { from: from - (t.length - text.length), to: from, template: r };
   }
+  if (only) return null;
   // 함수 이름 앞에 \
   if (o.functions !== false && (text === '' || /[A-Za-z]/.test(text))) {
     for (const fn of FUNCTIONS) {
@@ -268,28 +285,123 @@ export function expansionAt(state, from, text, o) {
 export function expandAtCursor(view, o) {
   const sel = view.state.selection.main;
   if (!sel.empty || view.state.readOnly) return false;
-  const ex = expansionAt(view.state, sel.head, '', Object.assign({ functions: true, custom: [] }, o || {}));
+  const opts = Object.assign({ functions: true, custom: [] }, o || {});
+  const ex = expansionAt(view.state, sel.head, '', opts) || expansionAt(view.state, sel.head, '', opts, 'tab');
   if (!ex) return false;
   applyTemplate(view, ex.from, ex.to, ex.template);
   return true;
 }
 
 
-/** 사용자 스니펫 글(한 줄에 `트리거 => 바꿀 글`)을 목록으로 */
-export function parseCustomSnippets(text) {
+/* ------------------------------------------------------------------
+ * 사용자 스니펫
+ *   { trigger, replacement, scope: 'math' | 'text' | 'both', auto: true(바로) | false(Tab 으로) }
+ *   바꿀 글: $1 $2 … 는 Tab 으로 옮겨 다니는 칸, $0 은 마지막 커서 자리, ${1:기본 글} 도 된다. 여러 줄 가능.
+ * ------------------------------------------------------------------ */
+/** 사람이 쓴 바꿀 글 → 편집기 템플릿 */
+export function snippetTemplate(text) {
+  return String(text)
+    .replace(/\r\n?/g, '\n')
+    // LaTeX 의 \{ \} 는 글자 그대로 남긴다 (템플릿에서 \{ 는 그냥 { 로 바뀌므로 백슬래시를 하나 더)
+    .replace(/\\([{}])/g, (m, b) => '\\\\' + b)
+    .replace(/\$(\d)/g, (m, d) => '${' + d + '}');
+}
+/** 설정에 저장된 스니펫 목록 → 편집기가 쓰는 모양 { t, r, scope, auto } (빈 것은 뺀다) */
+export function normalizeSnippets(list) {
   const out = [];
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.replace(/\s+$/, '');
-    if (!line || line.startsWith('//')) continue;
-    const at = line.indexOf(' => ');
-    if (at < 1) continue;
-    const trig = line.slice(0, at).trim();
-    let rep = line.slice(at + 4);
-    if (!trig || !rep) continue;
-    rep = rep.replace(/\$(\d)/g, (m, d) => '${' + d + '}');      // $0 $1 → ${0} ${1}
-    out.push([trig, rep]);
+  for (const sn of list || []) {
+    if (!sn) continue;
+    const t = String(sn.trigger || '').trim();
+    const r = String(sn.replacement || '');
+    if (!t || !r) continue;
+    out.push({ t, r: snippetTemplate(r), scope: sn.scope === 'text' || sn.scope === 'both' ? sn.scope : 'math', auto: sn.auto !== false });
   }
   return out;
+}
+
+// 글 형식의 옵션 [글] [둘 다] [Tab] (영문 t, mt, tab 도)
+const OPT_WORDS = { '글': 'text', t: 'text', text: 'text', '수식': 'math', m: 'math', math: 'math', '둘다': 'both', '둘 다': 'both', mt: 'both', tm: 'both', both: 'both', tab: 'tab', 'Tab': 'tab' };
+/**
+ * 글로 쓴 스니펫(한 줄에 하나) → 목록.  `[옵션] 트리거 => 바꿀 글`
+ *   옵션(생략 가능): 글 · 둘 다 · Tab (쉼표로 여러 개).  바꿀 글의 ⏎ 는 줄바꿈.  // 로 시작하면 주석
+ */
+export function parseSnippetText(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    let line = raw.replace(/\s+$/, '');
+    if (!line.trim() || line.trim().startsWith('//')) continue;
+    let scope = 'math', auto = true;
+    const om = /^\s*\[([^\]]+)\]\s+/.exec(line);
+    if (om) {
+      const words = om[1].split(/\s*,\s*/).map((w) => OPT_WORDS[w.trim()] || OPT_WORDS[w.trim().toLowerCase()]);
+      if (words.every(Boolean)) {
+        for (const w of words) { if (w === 'tab') auto = false; else scope = w; }
+        line = line.slice(om[0].length);
+      }
+    }
+    let at = line.indexOf(' => '), len = 4;
+    if (at < 1) { at = line.indexOf('=>', 1); len = 2; }              // 띄어 쓰지 않은 a=>b 도
+    if (at < 1) continue;
+    const trigger = line.slice(0, at).trim();
+    const replacement = line.slice(at + len).replace(/⏎/g, '\n');
+    if (!trigger || !replacement) continue;
+    out.push({ trigger, replacement, scope, auto });
+  }
+  return out;
+}
+/** 목록 → 글 (내보내기) */
+export function formatSnippetText(list) {
+  return (list || []).filter((sn) => sn && sn.trigger).map((sn) => {
+    const opts = [];
+    if (sn.scope === 'text') opts.push('글'); else if (sn.scope === 'both') opts.push('둘 다');
+    if (sn.auto === false) opts.push('Tab');
+    return (opts.length ? '[' + opts.join(', ') + '] ' : '') + sn.trigger + ' => ' + String(sn.replacement || '').replace(/\r?\n/g, '⏎');
+  }).join('\n');
+}
+/** 예전 형식 호환: 글 → 편집기 모양 */
+export function parseCustomSnippets(text) { return normalizeSnippets(parseSnippetText(text)); }
+
+/**
+ * 스니펫 목록의 문제를 찾는다 → 항목마다 [{ level: 'error'|'warn'|'info', text }]
+ *   빈 칸, 같은 트리거, 기본 스니펫을 대신함, 다른 트리거가 먼저 바뀌어 끝까지 칠 수 없음
+ */
+export function snippetProblems(list, o) {
+  o = Object.assign({ disabled: [], functions: true, subscript: true }, o || {});
+  const off = new Set(o.disabled || []);
+  const all = (list || []).map((sn, i) => ({ i, t: String((sn && sn.trigger) || '').trim(), r: String((sn && sn.replacement) || ''),
+    scope: sn && (sn.scope === 'text' || sn.scope === 'both') ? sn.scope : 'math', auto: !sn || sn.auto !== false }));
+  const meets = (a, b) => a === 'both' || b === 'both' || a === b;
+  const builtins = [];
+  for (const [t] of MATH_SNIPPETS) if (!off.has(t)) builtins.push({ t, scope: 'math', builtin: true });
+  for (const [t] of TEXT_SNIPPETS) if (!off.has(t)) builtins.push({ t, scope: 'text', builtin: true });
+  return all.map((a) => {
+    const out = [];
+    if (!a.t) out.push({ level: 'error', text: '트리거가 비어 있습니다' });
+    if (!a.r) out.push({ level: 'error', text: '바꿀 글이 비어 있습니다' });
+    if (!a.t || !a.r) return out;
+    if (/\s/.test(a.t)) out.push({ level: 'warn', text: '트리거에 띄어쓰기가 있습니다' });
+    const dup = all.find((b) => b.i < a.i && b.t === a.t && meets(a.scope, b.scope) && b.auto === a.auto);
+    if (dup) out.push({ level: 'warn', text: (dup.i + 1) + '번째 스니펫과 트리거가 같아 이 스니펫은 쓰이지 않습니다' });
+    const same = builtins.find((b) => b.t === a.t && meets(a.scope, b.scope));
+    if (same && a.auto) out.push({ level: 'info', text: '기본 스니펫 “' + a.t + '” 대신 이 스니펫을 씁니다' });
+    if (!a.auto) return out;
+    // 트리거를 한 글자씩 칠 때, 중간에 다른 트리거가 먼저 바뀌는지
+    const others = all.filter((b) => b.i !== a.i && b.t && b.r && b.auto && meets(a.scope, b.scope)).map((b) => ({ t: b.t, label: '내 스니펫 “' + b.t + '”' }))
+      .concat(builtins.filter((b) => meets(a.scope, b.scope)).map((b) => ({ t: b.t, label: '기본 스니펫 “' + b.t + '”', builtin: true })));
+    if (a.scope !== 'text' && o.functions !== false) for (const fn of FUNCTIONS) others.push({ t: fn, label: '함수 이름 “' + fn + '”' });
+    let hit = null;
+    for (let k = 1; k < a.t.length && !hit; k++) {
+      const typed = a.t.slice(0, k);
+      for (const b of others) {
+        if (!typed.endsWith(b.t)) continue;
+        const prev = typed[typed.length - b.t.length - 1];
+        if (/^[A-Za-z]/.test(b.t) && prev && /[A-Za-z\\]/.test(prev)) continue;
+        hit = b; break;
+      }
+    }
+    if (hit) out.push({ level: 'warn', text: hit.label + ' 가 먼저 바뀌어 “' + a.t + '” 를 끝까지 칠 수 없습니다. 펼치기를 “Tab” 으로 바꾸' + (hit.builtin ? '거나 그 기본 스니펫을 끄' : '') + '세요.' });
+    return out;
+  });
 }
 
 /* ------------------------------------------------------------------
@@ -321,7 +433,7 @@ const mathTipField = StateField.define({
  * 확장 본체.  getOpts() → { suite, autoFraction, subscript, functions, tabout, matrix, tip, tipDelay, custom: [[트리거, 글], …] }
  * ------------------------------------------------------------------ */
 export function latexSuite(getOpts, getRender) {
-  const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [] }, getOpts() || {});
+  const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [], disabled: [] }, getOpts() || {});
 
   const apply = applyTemplate;
 
@@ -353,6 +465,10 @@ export function latexSuite(getOpts, getRender) {
 
     // 자동으로 붙인 명령 뒤 공백(\alpha␣) 뒤에 또 공백을 치면 하나로
     if (text === ' ' && /\\[A-Za-z]+ $/.test(mBefore)) return true;
+
+    // 내 스니펫이 먼저 (v1, a/ 같은 트리거도 아래첨자·분수보다 앞선다)
+    const mine = expansionAt(state, from, text, o, 'custom');
+    if (mine) return apply(view, mine.from, mine.to, mine.template);
 
     // 글자 아래첨자: x1 → x_{1}, x_{1} + 2 → x_{12}
     if (o.subscript && /[0-9]/.test(text)) {
@@ -390,6 +506,10 @@ export function latexSuite(getOpts, getRender) {
     if (dir > 0 && hasNextSnippetField(state)) return false;       // 스니펫의 다음 칸이 있으면 그쪽으로
     const sel = state.selection.main;
     if (state.selection.ranges.length > 1) return false;
+    if (dir > 0 && sel.empty) {                                      // Tab 으로 펼치는 내 스니펫
+      const ex = expansionAt(state, sel.head, '', o, 'tab');
+      if (ex) return apply(view, ex.from, ex.to, ex.template);
+    }
     const math = mathAt(state, sel.head);
     if (!math) return false;
     if (dir > 0 && o.matrix && sel.empty && gridEnvAt(state, sel.head, math)) {

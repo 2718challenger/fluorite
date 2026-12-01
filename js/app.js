@@ -24,9 +24,9 @@
   function makeParsers() {
     const tables = settings.tables !== false;
     md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
-    md.set({ highlight: codeHighlight });
+    md.set({ highlight: codeHighlight, breaks: !!settings.breaks });
     mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
-    mdExport.set({ highlight: codeHighlight });
+    mdExport.set({ highlight: codeHighlight, breaks: !!settings.breaks });
   }
 
   /* ------------------------------------------------------------------
@@ -65,6 +65,11 @@
   };
   const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
   const saveSettings = () => store.set('fluorite.settings', settings);
+  // 예전 판의 “내 스니펫” 글(latexCustom)을 목록 모양으로 한 번 옮긴다
+  if (!Array.isArray(settings.latexSnippets)) {
+    const lib = window.FluoriteEditor;
+    settings.latexSnippets = settings.latexCustom && lib && lib.parseSnippetText ? lib.parseSnippetText(settings.latexCustom) : [];
+  }
   makeParsers();
 
   /* ------------------------------------------------------------------
@@ -738,6 +743,11 @@
     open(path, { heading, newTab: inNewTab });
   }
 
+  // 설정 → 파일과 링크 → 제외할 폴더 (한 줄에 하나). 파일 목록에는 보이지만 검색·빠른 전환·그래프·링크 후보에서 뺀다
+  function isExcluded(p) {
+    const list = String(settings.excluded || '').split(/\r?\n/).map((x) => x.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
+    return list.some((f) => p === f || p.startsWith(f + '/') || (/\.(md|markdown)$/i.test(f) && p === f));
+  }
   function recentPaths() {
     const seen = new Set();
     const out = [];
@@ -838,7 +848,7 @@
     highlightColor: FluoriteSyntax.highlightColor,
     calloutInfo: FluoriteSyntax.calloutInfo,
     calloutIcon: FluoriteSyntax.calloutIconSvg,
-    noteNames: () => Array.from(files.keys()).map(baseName),
+    noteNames: () => Array.from(files.keys()).filter((p) => !isExcluded(p)).map(baseName),
     linkTargets,
     noteHeadings: (name) => headingsOf(name ? resolve(name) : current),
     noteBlocks: (name) => blocksOf(name ? resolve(name) : current),
@@ -863,7 +873,9 @@
       else openExternal(target);
     },
     onTag: (tag) => showTag(tag),
-    onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted)
+    onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted),
+    // 글자를 고르거나 풀면 상태 표시줄의 단어·글자 수를 고른 부분 기준으로 (잦은 호출은 묶는다)
+    onSelection: (() => { let t = 0, was = false; return (r) => { const now = !r.empty; if (!now && !was) return; was = now; clearTimeout(t); t = setTimeout(renderStatus, 120); }; })()
   });
   const run = (name, ...args) => editor.run(name, ...args);
   // 렌더 결과 기억 (오래된 것부터 지운다)
@@ -1064,7 +1076,7 @@
     if (!pq.terms.length && !pq.re && !pq.tags.length && !pq.paths.length) return [];
     const hits = [];
     const recent = new Map(recentPaths().map((p, i) => [p, i]));
-    const order = Array.from(files.keys()).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9));
+    const order = Array.from(files.keys()).filter((p) => !isExcluded(p)).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9));
     for (const p of order) {
       const text = files.get(p).content;
       const low = (baseName(p) + '\n' + text).toLowerCase();
@@ -1124,7 +1136,7 @@
   const graphPos = new Map();      // 경로 → {x, y} (다시 열어도 자리를 기억)
   let graph = null;
   function graphData() {
-    const ids = Array.from(files.keys());
+    const ids = Array.from(files.keys()).filter((p) => !isExcluded(p));
     const edges = new Set();
     const add = (a, b) => { if (a && b && a !== b) edges.add(a < b ? a + '\u0000' + b : b + '\u0000' + a); };
     for (const p of ids) {
@@ -1443,15 +1455,24 @@
     if (!current) { el.status.innerHTML = ''; el.status.hidden = true; return; }
     el.status.hidden = false;
     const text = files.get(current).content;
-    const words = (text.match(/\S+/g) || []).length;
-    const chars = text.replace(/\s/g, '').length;
+    const sel = editorVisible() && editor.view ? editor.view.state.selection.main : null;
+    const picked = sel && !sel.empty ? editor.view.state.sliceDoc(sel.from, sel.to) : '';
+    const body = picked || text;
+    const words = (body.match(/\S+/g) || []).length;
+    const chars = body.replace(/\s/g, '').length;
+    // 읽는 시간: 한글 1분에 약 500자, 로마자 낱말 1분에 약 230개
+    const hangul = (text.match(/[\u3131-\uD79D]/g) || []).length;
+    const latinWords = (text.replace(/[\u3131-\uD79D]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
+    const minutes = Math.max(1, Math.round(hangul / 500 + latinWords / 230));
     const dirty = pending.size > 0;
     const bl = backlinks().length;
     el.status.innerHTML =
       (editorVisible() ? '<button data-cmd="editor:toggle-live" title="라이브 프리뷰 ↔ 소스 모드">' + (settings.livePreview !== false ? '라이브 프리뷰' : '소스 모드') + '</button>' : '') +
       '<button data-cmd="view:backlinks">백링크 ' + bl + '</button>' +
-      '<span>단어 ' + words.toLocaleString('ko-KR') + '</span>' +
-      '<span>글자 ' + chars.toLocaleString('ko-KR') + '</span>' +
+      (picked ? '<span class="status-picked">고른 글</span>' : '') +
+      (settings.statusWords === false ? '' : '<span>단어 ' + words.toLocaleString('ko-KR') + '</span>') +
+      (settings.statusChars === false ? '' : '<span>글자 ' + chars.toLocaleString('ko-KR') + '</span>') +
+      (settings.statusReading ? '<span title="한글 1분 500자, 영어 1분 230낱말 기준">읽는 시간 ' + minutes + '분</span>' : '') +
       '<span class="' + (dirty ? 'is-dirty' : '') + '">' + (dirty ? '저장 중…' : '저장됨') + '</span>';
   }
 
@@ -1699,6 +1720,8 @@
       { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
     C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
     C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
+    C('editor:toggle-focus', '편집기', '집중 모드 켜기/끄기', () => { changed('focusMode', !settings.focusMode); notice('집중 모드 ' + (settings.focusMode ? '켬' : '끔'), 1500); }, { icon: 'book', keywords: 'focus mode dim zen' }),
+    C('editor:toggle-typewriter', '편집기', '타자기 스크롤 켜기/끄기', () => { changed('typewriter', !settings.typewriter); notice('타자기 스크롤 ' + (settings.typewriter ? '켬' : '끔'), 1500); }, { icon: 'keyboard', keywords: 'typewriter scroll center' }),
     C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
 
     C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
@@ -1823,7 +1846,7 @@
       help: [['↑ ↓', '이동'], ['↵', '열기'], ['Shift ↵', '새로 만들기'], ['esc', '닫기']],
       onShiftEnter: (q) => q.trim() && navigate(q.trim()),
       items: (q) => {
-        const paths = recentPaths();
+        const paths = recentPaths().filter((p) => !isExcluded(p));
         let list;
         if (!q.trim()) list = paths.map((p) => ({ p, idx: [] }));
         else {
@@ -1860,8 +1883,14 @@
     const loc = settings.newNoteLocation || 'current';
     const fixed = (settings.newNoteFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
     const where = folder != null ? folder : loc === 'root' ? '' : loc === 'folder' ? fixed : (current ? folderOf(current) : '');
-    const path = uniquePath(where, '제목 없음');
+    const path = uniquePath(where, newNoteName());
     createFile(path, '').then(() => { open(path); focusTitle(); });
+  }
+  // 새 노트 이름: {{YYYYMMDDHHmm}} 처럼 중괄호 안의 날짜 형식을 지금 시각으로 (Obsidian 의 고유 노트 · Zettelkasten)
+  function newNoteName() {
+    const now = new Date();
+    const name = String(settings.newNoteName || '제목 없음').replace(/\{\{([^{}]+)\}\}/g, (m, f) => formatDate(now, f.trim()));
+    return cleanName(name) || '제목 없음';
   }
   function newFolder(parent = '') {
     ask('새 폴더 이름', '', (name) => {
@@ -2327,7 +2356,8 @@
     if (typeof editor !== 'undefined') {
       editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
         spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
-        wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions() });
+        wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions(),
+        focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4 });
     }
   }
   // LaTeX Suite 설정 → 편집기
@@ -2336,7 +2366,8 @@
       suite: settings.latexSuite !== false, autoFraction: settings.latexFraction !== false, subscript: settings.latexSubscript !== false,
       functions: settings.latexFunctions !== false, tabout: settings.latexTabout !== false, matrix: settings.latexMatrix !== false,
       tip: settings.mathTip !== false, tipDelay: settings.mathTipDelay || 400,
-      custom: editorLib && editorLib.parseCustomSnippets ? editorLib.parseCustomSnippets(settings.latexCustom) : []
+      custom: editorLib && editorLib.normalizeSnippets ? editorLib.normalizeSnippets(settings.latexSnippets) : [],
+      disabled: settings.latexDisabled || []
     };
   }
   function applyCss() {
@@ -2349,6 +2380,12 @@
     document.body.classList.toggle('no-inline-title', settings.showTitle === false);
     document.body.classList.toggle('no-code-label', settings.codeLabel === false);
     document.body.classList.toggle('no-mobile-toolbar', settings.mobileToolbar === false);
+    document.body.classList.toggle('fl-heading-numbers', !!settings.headingNumbers);
+    root.setProperty('--p-spacing', (settings.paragraphSpacing == null ? 1 : settings.paragraphSpacing) + 'em');
+    root.setProperty('--tab-size', String(+settings.tabSize || 4));
+    let userCss = document.getElementById('fl-user-css');
+    if (!userCss) { userCss = document.createElement('style'); userCss.id = 'fl-user-css'; document.head.append(userCss); }
+    userCss.textContent = settings.userCssOn === false ? '' : (settings.userCss || '');
     root.setProperty('--line-height', String(settings.lineHeight || 1.5));
     root.setProperty('--font-text', settings.fontText ? quoteFont(settings.fontText) + ', ' + DEFAULT_TEXT_FONT : DEFAULT_TEXT_FONT);
     root.setProperty('--font-mono', settings.fontMono ? quoteFont(settings.fontMono) + ', ' + DEFAULT_MONO_FONT : DEFAULT_MONO_FONT);
@@ -2535,6 +2572,8 @@
       item('노트 제목 보이기', '본문 위에 노트 제목(파일 이름)을 크게 보여 줍니다. 끄면 이름은 상단 경로에서 바꿉니다.', toggle('showTitle', true, () => renderView())),
       item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
       item('코드 블록 언어 이름', '코드 블록 오른쪽 위에 언어 이름(Python, C++ …)을 붙입니다.', toggle('codeLabel', true)),
+      item('집중 모드', '커서가 있는 문단만 또렷하게 보이고 나머지는 흐려집니다 (iA Writer · Typora). 명령 팔레트에서도 켜고 끕니다.', toggle('focusMode', false)),
+      item('타자기 스크롤', '글을 칠 때 커서 줄이 늘 화면 가운데에 오도록 스크롤합니다. 마우스로 누를 때는 움직이지 않습니다.', toggle('typewriter', false)),
       item('자동 저장 간격', '글을 고친 뒤 파일로 저장하기까지 기다리는 시간입니다. 앱을 닫거나 다른 앱으로 가면 바로 저장합니다.',
         dropdown('autosaveMs', [['200', '빠르게 (0.2초)'], ['450', '보통 (0.45초)'], ['1500', '느리게 (1.5초)'], ['4000', '아주 느리게 (4초)']], '450', () => { settings.autosaveMs = +settings.autosaveMs; saveSettings(); })),
       mobile ? item('편집 도구 막대', '키보드 위에 서식 단추(굵게·형광펜·수식 …)를 보입니다.', toggle('mobileToolbar', true)) : null,
@@ -2545,21 +2584,167 @@
       item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
         dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
       item('들여쓰기', '<code>Tab</code> 키로 넣는 들여쓰기입니다.', dropdown('indent', [['tab', '탭 문자'], ['2', '공백 2칸'], ['4', '공백 4칸']], 'tab')),
+      item('탭 너비', '탭 문자 하나를 몇 칸 너비로 보여 줄지 정합니다 (편집기·미리보기의 코드).', dropdown('tabSize', [['2', '2칸'], ['4', '4칸'], ['8', '8칸']], '4')),
+      item('주소를 붙여 넣으면 링크로', '글자를 고른 채 <code>https://…</code> 주소를 붙여 넣으면 <code>[고른 글](주소)</code> 링크가 됩니다.', toggle('pasteLink', true)),
       item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
         toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
-      item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false))
+      item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false)),
+      heading('읽기 보기 · 미리보기'),
+      item('줄바꿈 그대로 보이기', '엔터 한 번으로 바꾼 줄도 미리보기에서 줄을 바꿔 보여 줍니다. 끄면 CommonMark 규칙대로 빈 줄이 있어야 문단이 나뉩니다 (Obsidian 의 “엄격한 줄바꿈”을 끈 것과 같음).',
+        toggle('breaks', false, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
+      item('제목 번호 매기기', '미리보기의 <code>##</code> 제목부터 1, 1.1, 1.1.1 처럼 번호를 붙여 보여 줍니다. 파일 내용은 바뀌지 않습니다 (Typora).', toggle('headingNumbers', false)),
+      item('문단 간격', '미리보기에서 문단·목록 사이의 간격입니다.', slider('paragraphSpacing', 0.4, 2, 0.1, 1, (v) => (+v).toFixed(1) + '줄')),
+      heading('상태 표시줄'),
+      item('단어 수', '아래 상태 표시줄에 단어 수를 보여 줍니다. 글자를 고르면 고른 부분만 셉니다.', toggle('statusWords', true, renderStatus)),
+      item('글자 수', '공백을 뺀 글자 수입니다.', toggle('statusChars', true, renderStatus)),
+      item('읽는 시간', '한글 1분 500자, 영어 1분 230낱말을 기준으로 어림합니다.', toggle('statusReading', false, renderStatus))
     ].filter(Boolean));
   }
 
   /* 수식 · LaTeX Suite */
-  function latexSection(b) {
-    const snippets = editorLib && editorLib.MATH_SNIPPETS ? editorLib.MATH_SNIPPETS : [];
-    const ref = h('details', { class: 'latex-ref' }, h('summary', {}, '기본 스니펫 ' + snippets.length + '개 보기'));
+  // 템플릿 → 사람이 읽는 모양 (${1} → ▢, 줄바꿈 → ↵)
+  const snippetShow = (r) => String(r).replace(/\$\{\d+(?::([^{}]*))?\}/g, (m, d) => d || '▢').replace(/\$(\d)/g, '▢').replace(/\n\t?/g, ' ↵ ');
+  // 기본 스니펫 목록: 누르면 그 스니펫을 끄고 켠다
+  function builtinSnippetList() {
+    const lib = editorLib || {};
+    const all = (lib.MATH_SNIPPETS || []).map((x) => [x[0], x[1], '수식']).concat((lib.TEXT_SNIPPETS || []).map((x) => [x[0], x[1], '글']));
+    const off = () => new Set(settings.latexDisabled || []);
+    const sum = h('summary', {});
+    const setSum = () => { const n = off().size; sum.textContent = '기본 스니펫 ' + all.length + '개 보기' + (n ? ' · ' + n + '개 꺼짐' : ''); };
+    setSum();
+    const ref = h('details', { class: 'latex-ref' }, sum);
+    const filter = h('input', { type: 'search', class: 'text-input latex-ref-filter', placeholder: '찾기 (예: frac, @a, 행렬)', spellcheck: 'false' });
     const grid = h('div', { class: 'latex-ref-grid' });
-    for (const [t, r] of snippets) {
-      grid.append(h('code', { class: 'latex-ref-key' }, t), h('code', { class: 'latex-ref-val' }, r.replace(/\$\{\d+(?::([^{}]*))?\}/g, (m, d) => d || '▢').replace(/\n\t?/g, ' ↵ ')));
+    const rows = [];
+    for (const [t, r, where] of all) {
+      const key = h('button', { class: 'latex-ref-key', title: '눌러서 이 기본 스니펫을 끄고 켭니다', 'data-trigger': t }, t);
+      const val = h('code', { class: 'latex-ref-val' }, snippetShow(r) + (where === '글' ? '   (글)' : ''));
+      const paint = () => { const d = off().has(t); key.classList.toggle('is-off', d); val.classList.toggle('is-off', d); key.setAttribute('aria-pressed', String(!d)); };
+      key.addEventListener('click', () => {
+        const set = off();
+        if (set.has(t)) set.delete(t); else set.add(t);
+        changed('latexDisabled', Array.from(set));
+        paint(); setSum(); if (snippetEditor.refresh) snippetEditor.refresh();
+      });
+      paint();
+      rows.push([t + ' ' + r, key, val]);
+      grid.append(key, val);
     }
-    ref.append(grid);
+    filter.addEventListener('input', () => {
+      const q = filter.value.trim().toLowerCase();
+      for (const [text, k, v] of rows) { const show = !q || text.toLowerCase().includes(q); k.hidden = !show; v.hidden = !show; }
+    });
+    const allOn = button('모두 켜기', () => { changed('latexDisabled', []); renderSettings(); });
+    ref.append(h('div', { class: 'latex-ref-tools' }, filter, allOn), h('p', { class: 'setting-desc' }, '트리거를 누르면 그 스니펫을 끕니다(줄이 그어짐). 다시 누르면 켜집니다.'), grid);
+    return ref;
+  }
+
+  // 내 스니펫 편집기 – 한 줄에 스니펫 하나: 트리거 · 범위 · 펼치는 방법 · 바꿀 글(여러 줄) · 미리보기 · 문제 알림
+  const snippetEditor = {};
+  function snippetEditorBox() {
+    const box = h('div', { class: 'snippet-editor' });
+    const list = h('div', { class: 'snippet-list' });
+    const empty = h('p', { class: 'settings-note snippet-empty' }, '아직 만든 스니펫이 없습니다. 아래 “스니펫 추가”를 누르세요.');
+    let timer = 0;
+    const data = () => settings.latexSnippets || (settings.latexSnippets = []);
+    const save = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { saveSettings(); applySettings(); }, 200);
+    };
+    function refresh() {
+      const probs = editorLib && editorLib.snippetProblems ? editorLib.snippetProblems(data(), { disabled: settings.latexDisabled || [], functions: settings.latexFunctions !== false }) : [];
+      list.querySelectorAll('.snippet-row').forEach((row, i) => {
+        const msgs = probs[i] || [];
+        const pb = row.querySelector('.snippet-problems');
+        pb.innerHTML = '';
+        for (const m of msgs) pb.append(h('div', { class: 'snippet-msg is-' + m.level }, m.text));
+        row.classList.toggle('has-error', msgs.some((m) => m.level === 'error'));
+        row.classList.toggle('has-warn', msgs.some((m) => m.level === 'warn'));
+        const sn = data()[i];
+        const pv = row.querySelector('.snippet-preview');
+        if (sn && sn.replacement && sn.scope !== 'text' && window.katex) {
+          // 칸 → □, 마지막 자리($0)는 지움. ${1} 와 $1 을 따로 바꿔야 \vec{$1} 의 닫는 } 를 먹지 않는다
+          const tex = sn.replacement.replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}|\$0/g, '').replace(/\$\{\d+\}/g, '\\square ').replace(/\$\d/g, '\\square ');
+          pv.innerHTML = renderMath(tex, /\n/.test(tex) || /\\begin/.test(tex));
+          pv.hidden = false;
+        } else { pv.innerHTML = ''; pv.hidden = true; }
+        row.querySelector('.snippet-num').textContent = String(i + 1);
+      });
+      empty.hidden = data().length > 0;
+    }
+    function rowFor(sn) {
+      const trig = h('input', { type: 'text', class: 'text-input snippet-trigger', placeholder: '트리거', spellcheck: 'false', value: sn.trigger || '', 'aria-label': '트리거' });
+      const scope = h('select', { class: 'dropdown snippet-scope', 'aria-label': '쓰는 곳' },
+        [['math', '수식 안'], ['text', '글 안'], ['both', '둘 다']].map(([v, l]) => h('option', { value: v, selected: (sn.scope || 'math') === v }, l)));
+      const auto = h('select', { class: 'dropdown snippet-auto', 'aria-label': '펼치는 방법' },
+        [['auto', '바로 펼치기'], ['tab', 'Tab 으로 펼치기']].map(([v, l]) => h('option', { value: v, selected: (sn.auto === false ? 'tab' : 'auto') === v }, l)));
+      const repl = h('textarea', { class: 'text-input snippet-repl', placeholder: '바꿀 글 (예: \\frac{$1}{$2}$0)', spellcheck: 'false', rows: Math.max(1, String(sn.replacement || '').split('\n').length) });
+      repl.value = sn.replacement || '';
+      const del = h('button', { class: 'clickable-icon snippet-del', title: '이 스니펫 지우기', 'aria-label': '지우기', html: flIcon('trash') });
+      const up = h('button', { class: 'clickable-icon snippet-up', title: '위로', 'aria-label': '위로', html: flIcon('arrow-left') });
+      const row = h('div', { class: 'snippet-row' },
+        h('div', { class: 'snippet-head' }, h('span', { class: 'snippet-num' }), trig, h('span', { class: 'snippet-arrow' }, '→'), scope, auto, up, del),
+        repl,
+        h('div', { class: 'snippet-preview', hidden: true }),
+        h('div', { class: 'snippet-problems' }));
+      const idx = () => Array.from(list.children).indexOf(row);
+      const upd = (patch) => { Object.assign(data()[idx()], patch); save(); refresh(); };
+      trig.addEventListener('input', () => upd({ trigger: trig.value.trim() }));
+      repl.addEventListener('input', () => { repl.rows = Math.max(1, repl.value.split('\n').length); upd({ replacement: repl.value }); });
+      // 바꿀 글 칸에서 Tab 은 칸 이동이 아니라 글자로 (여러 줄 환경의 들여쓰기)
+      repl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey) return;
+        e.preventDefault();
+        const a = repl.selectionStart;
+        repl.setRangeText('\t', a, repl.selectionEnd, 'end');
+        repl.dispatchEvent(new Event('input'));
+      });
+      scope.addEventListener('change', () => upd({ scope: scope.value }));
+      auto.addEventListener('change', () => upd({ auto: auto.value !== 'tab' }));
+      del.addEventListener('click', () => { const i = idx(); data().splice(i, 1); row.remove(); save(); refresh(); });
+      up.addEventListener('click', () => {
+        const i = idx();
+        if (i <= 0) return;
+        const arr = data(); [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
+        list.insertBefore(row, row.previousSibling); save(); refresh();
+      });
+      return row;
+    }
+    const add = (sn) => { data().push(sn); const row = rowFor(sn); list.append(row); save(); refresh(); return row; };
+    for (const sn of data()) list.append(rowFor(sn));
+
+    // 글로 가져오기 · 내보내기 (예전 형식, 다른 사람과 나눌 때)
+    const io = h('textarea', { class: 'text-input text-area snippet-io', rows: 5, spellcheck: 'false', placeholder: '[옵션] 트리거 => 바꿀 글\n예: bbR => \\mathbb{R}\n[글, Tab] sig => 홍길동 드림' });
+    const ioBox = h('details', { class: 'snippet-io-box' }, h('summary', {}, '글로 가져오기 · 내보내기'),
+      h('p', { class: 'setting-desc', html: '한 줄에 <code>[옵션] 트리거 => 바꿀 글</code>. 옵션은 생략하거나 <code>글</code> · <code>둘 다</code> · <code>Tab</code> 을 쉼표로 적습니다. 바꿀 글의 줄바꿈은 <code>⏎</code> 로 씁니다. <code>//</code> 로 시작하는 줄은 건너뜁니다.' }),
+      io,
+      h('div', { class: 'control-row' },
+        button('지금 목록 내보내기', () => { io.value = editorLib.formatSnippetText(data()); io.focus(); io.select(); }),
+        button('목록 뒤에 붙이기', () => {
+          const got = editorLib.parseSnippetText(io.value);
+          if (!got.length) { notice('읽을 수 있는 줄이 없습니다. “트리거 => 바꿀 글” 모양인지 보세요.', 4000); return; }
+          got.forEach((sn) => add(sn));
+          notice('스니펫 ' + got.length + '개를 붙였습니다.', 2500);
+        })));
+    box.append(list, empty,
+      h('div', { class: 'control-row snippet-tools' },
+        button('스니펫 추가', () => { const row = add({ trigger: '', replacement: '', scope: 'math', auto: true }); row.querySelector('.snippet-trigger').focus(); }, 'mod-cta'),
+        button('예시 넣기', () => {
+          [{ trigger: 'bbR', replacement: '\\mathbb{R}', scope: 'math', auto: true },
+            { trigger: 'set', replacement: '\\{ $1 \\mid $2 \\}$0', scope: 'math', auto: true },
+            { trigger: 'dd', replacement: '\\frac{d$1}{d$2}$0', scope: 'math', auto: true },
+            { trigger: 'eqs', replacement: '\\begin{aligned}\n\t$1 &= $2 \\\\\n\t&= $0\n\\end{aligned}', scope: 'math', auto: false },
+            { trigger: ';today', replacement: formatDate(new Date(), 'YYYY-MM-DD'), scope: 'text', auto: true }
+          ].forEach((sn) => add(sn));
+        })),
+      ioBox);
+    snippetEditor.refresh = refresh;
+    refresh();
+    return box;
+  }
+
+  function latexSection(b) {
+    const ref = builtinSnippetList();
     b.append(...[
       h('p', { class: 'settings-note', html: 'Obsidian 의 LaTeX Suite 플러그인처럼, 수식 <code>$ $</code> 안에서 짧은 글자를 치면 LaTeX 로 바뀝니다. 글 안에서는 <code>mk</code> → <code>$ $</code>, <code>dm</code> → <code>$$ $$</code>.' }),
       item('LaTeX Suite', '수식을 빠르게 쓰는 자동 완성 전체를 켜고 끕니다.', toggle('latexSuite', true, () => renderSettings())),
@@ -2577,8 +2762,8 @@
       item('말풍선이 뜨기까지', '커서를 두고 기다리는 시간입니다.', slider('mathTipDelay', 150, 1500, 50, 400, (v) => v + 'ms')),
       item('수식 크기', '화면에 그려지는 수식의 글자 크기 비율입니다.', slider('mathScale', 80, 150, 5, 100, (v) => v + '%')),
       settings.latexSuite === false ? null : heading('내 스니펫'),
-      settings.latexSuite === false ? null : item('직접 만들기', '한 줄에 하나씩 <code>트리거 => 바꿀 글</code> 로 씁니다. 수식 안에서 트리거를 치면 바뀝니다. <code>$1</code> <code>$2</code> 는 <code>Tab</code> 으로 옮겨 다니는 칸, <code>$0</code> 은 마지막 커서 자리입니다. <code>//</code> 로 시작하는 줄은 주석입니다.<br>예: <code>bbR => \\mathbb{R}</code> · <code>dd => \\frac{d$1}{d$2}$0</code>',
-        textArea('latexCustom', 'vv => \\vec{$1}$0\nbbR => \\mathbb{R}', () => applySettings(), 7))
+      settings.latexSuite === false ? null : h('p', { class: 'settings-note', html: '트리거를 치면 바꿀 글로 바뀝니다. <code>$1</code> <code>$2</code> 는 <code>Tab</code> 으로 옮겨 다니는 칸, <code>${1:기본 글}</code> 은 기본 글이 들어간 칸, <code>$0</code> 은 마지막 커서 자리입니다. 바꿀 글은 여러 줄이어도 됩니다.<br><b>쓰는 곳</b>: 수식 안 · 글 안(수식 밖, 코드 제외) · 둘 다. <b>펼치기</b>: 바로(트리거를 다 치는 순간) · Tab(트리거 뒤에서 <code>Tab</code>). 흔한 낱말을 트리거로 쓰려면 Tab 이 안전합니다.<br>내 스니펫은 기본 스니펫·자동 아래첨자·자동 분수보다 먼저 적용됩니다.' }),
+      settings.latexSuite === false ? null : snippetEditorBox()
     ].filter(Boolean));
   }
 
@@ -2607,13 +2792,17 @@
       item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code> 로도 바꿉니다.', slider('fontSize', 12, 26, 1, 16, (v) => v + 'px')),
       item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
       item('본문 글꼴', '비워 두면 기본 글꼴(Segoe UI · 맑은 고딕)을 씁니다. 쉼표로 여러 개를 적을 수 있습니다.', textInput('fontText', '기본', null, 'font-list')),
-      item('코드 글꼴', '코드 블록과 <code>인라인 코드</code> 에 씁니다.', textInput('fontMono', '기본', null, 'mono-list'))
+      item('코드 글꼴', '코드 블록과 <code>인라인 코드</code> 에 씁니다.', textInput('fontMono', '기본', null, 'mono-list')),
+      heading('내 CSS'),
+      item('내 CSS 쓰기', 'Obsidian 의 CSS 스니펫처럼, 아래에 적은 CSS 를 앱 전체에 덧붙입니다. 끄면 지우지 않고 잠시 멈춥니다.', toggle('userCssOn', true)),
+      h('div', { class: 'setting-item setting-wide' }, textArea('userCss', '/* 예: 미리보기 제목 색 */\n.markdown-preview h2 { color: hsl(200 70% 55%); }\n/* 편집기 글꼴 크기 */\n.cm-content { font-size: 17px; }', null, 8))
     );
   }
 
   function filesSection(b) {
     const folderInput = textInput('newNoteFolder', '예: 받은 편지함');
     const attachInput = textInput('attachmentFolder', '첨부');
+    const nnPreview = h('span', { class: 'setting-preview' }, newNoteName());
     attachInput.value = settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder;
     attachInput.disabled = settings.attachmentLocation === 'note';
     folderInput.disabled = settings.newNoteLocation !== 'folder';
@@ -2622,11 +2811,16 @@
         [['current', '지금 노트와 같은 폴더'], ['root', '보관함 최상위'], ['folder', '아래에 지정한 폴더']], 'current',
         () => { folderInput.disabled = settings.newNoteLocation !== 'folder'; })),
       item('새 노트 폴더', '“지정한 폴더”를 골랐을 때 씁니다. 없으면 만듭니다.', folderInput),
+      item('새 노트 이름', '새 노트의 처음 이름입니다. <code>{{YYYYMMDDHHmm}}</code> 처럼 중괄호 안에 날짜 형식을 쓰면 만든 시각이 들어갑니다 (고유 노트 · Zettelkasten). <code>HH</code> 시 · <code>mm</code> 분 · <code>ss</code> 초.',
+        h('div', { class: 'control-col' }, textInput('newNoteName', '제목 없음', () => { nnPreview.textContent = newNoteName(); }), nnPreview)),
       item('첨부 파일 위치', '붙여 넣거나 끌어다 놓은 그림을 저장할 곳입니다.', dropdown('attachmentLocation',
         [['folder', '아래에 지정한 폴더'], ['note', '지금 노트와 같은 폴더']], 'folder', () => { attachInput.disabled = settings.attachmentLocation === 'note'; })),
       item('첨부 폴더', '비워 두면 보관함 최상위에 저장합니다.', attachInput),
       item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
-      item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true))
+      item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true)),
+      heading('제외할 폴더'),
+      item('검색에서 뺄 폴더', '한 줄에 폴더(또는 노트) 경로 하나. 파일 목록에는 그대로 보이지만 전체 검색 · 빠른 전환 · 그래프 · <code>[[</code> 링크 후보에서 빠집니다 (Obsidian 의 “제외된 파일”).',
+        textArea('excluded', '보관소\n템플릿', null, 3))
     );
   }
 
@@ -2726,7 +2920,8 @@
   }
   function formatDate(d, fmt) {
     const days = ['일', '월', '화', '수', '목', '금', '토'];
-    return fmt.replace(/YYYY|YY|MM|M|DD|D|dddd|ddd/g, (t) => ({
+    return fmt.replace(/YYYY|YY|MM|M|DD|D|dddd|ddd|HH|mm|ss/g, (t) => ({
+      HH: String(d.getHours()).padStart(2, '0'), mm: String(d.getMinutes()).padStart(2, '0'), ss: String(d.getSeconds()).padStart(2, '0'),
       YYYY: d.getFullYear(), YY: String(d.getFullYear()).slice(2), MM: String(d.getMonth() + 1).padStart(2, '0'), M: d.getMonth() + 1,
       DD: String(d.getDate()).padStart(2, '0'), D: d.getDate(), dddd: days[d.getDay()] + '요일', ddd: days[d.getDay()]
     }[t]));

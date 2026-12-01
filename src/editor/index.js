@@ -15,7 +15,7 @@ import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
 import { latexSuite, expandAtCursor } from './latex-suite.js';
-export { parseCustomSnippets, MATH_SNIPPETS } from './latex-suite.js';
+export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, MATH_SNIPPETS, TEXT_SNIPPETS } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
@@ -635,6 +635,53 @@ const rangeField = StateField.define({
     return v;
   }
 });
+function inCodeAt(state, pos) {
+  for (let n = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) if (/^(FencedCode|CodeBlock|InlineCode|CodeText)$/.test(n.name)) return true;
+  return false;
+}
+
+/* ------------------------------------------------------------------
+ * 집중 모드 (iA Writer · Typora): 커서가 있는 문단만 또렷하게, 나머지는 흐리게
+ * ------------------------------------------------------------------ */
+const dimLine = Decoration.line({ class: 'cm-fl-dim' });
+const focusMode = ViewPlugin.fromClass(class {
+  constructor(v) { this.decorations = this.build(v); }
+  update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged) this.decorations = this.build(u.view); }
+  build(v) {
+    const doc = v.state.doc;
+    let a = doc.lineAt(v.state.selection.main.head).number, b = a;
+    const blank = (n) => !doc.line(n).text.replace(/^[\s>]*/, '').trim();
+    if (!blank(a)) {
+      while (a > 1 && !blank(a - 1)) a--;
+      while (b < doc.lines && !blank(b + 1)) b++;
+    }
+    const out = new RangeSetBuilder();
+    let last = 0;
+    for (const { from, to } of v.visibleRanges) {
+      for (let pos = from; pos <= to;) {
+        const line = doc.lineAt(pos);
+        if (line.number > last && (line.number < a || line.number > b)) out.add(line.from, line.from, dimLine);
+        last = Math.max(last, line.number);
+        pos = line.to + 1;
+      }
+    }
+    return out.finish();
+  }
+}, { decorations: (p) => p.decorations });
+
+/* ------------------------------------------------------------------
+ * 타자기 스크롤 (iA Writer · Typora): 글을 치거나 키보드로 움직이면 커서 줄을 화면 가운데에 둔다 (마우스 클릭은 그대로)
+ * ------------------------------------------------------------------ */
+const typewriter = [
+  EditorState.transactionExtender.of((tr) => {
+    const typed = tr.docChanged && (tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('undo') || tr.isUserEvent('redo'));
+    const moved = tr.selection && tr.isUserEvent('select') && !tr.isUserEvent('select.pointer');
+    if (!typed && !moved) return null;
+    return { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) };
+  }),
+  EditorView.editorAttributes.of({ class: 'cm-fl-typewriter' })
+];
+
 const rangeTracker = ViewPlugin.fromClass(class {
   constructor(view) { this.view = view; this.check(); }
   update(u) { if (u.viewportChanged || u.docChanged || u.geometryChanged) this.check(); }
@@ -945,7 +992,9 @@ export function create(opts) {
     o.wrap === false ? [] : EditorView.lineWrapping,
     o.activeLine ? highlightActiveLine() : [],
     indentUnit.of(o.indent === 'tab' || !o.indent ? '\t' : ' '.repeat(+o.indent)),
-    EditorState.tabSize.of(o.indent === 'tab' || !o.indent ? 4 : +o.indent),
+    EditorState.tabSize.of(o.indent === 'tab' || !o.indent ? (+o.tabSize || 4) : +o.indent),
+    o.focusMode ? focusMode : [],
+    o.typewriter ? typewriter : [],
     o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
     EditorView.contentAttributes.of({ spellcheck: o.spellcheck ? 'true' : 'false' })
   ];
@@ -983,11 +1032,25 @@ export function create(opts) {
     ]),
     EditorView.updateListener.of((u) => {
       if (u.docChanged && !silent && currentPath != null) o.onChange(currentPath, u.state.doc.toString());
+      if (u.selectionSet && !u.docChanged && o.onSelection) o.onSelection(u.state.selection.main);
     }),
     EditorView.domEventHandlers({
       // 그림 붙여넣기 · 파일 끌어다 놓기 → 앱이 보관함에 저장하고 ![[…]] 를 넣는다
       paste(e, view) {
         const list = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((f) => /^image\//.test(f.type));
+        if (!list.length && o.pasteLink !== false && e.clipboardData) {
+          // 글자를 고른 채 주소를 붙여 넣으면 [고른 글](주소) – Obsidian · Typora · Notion 처럼
+          const url = (e.clipboardData.getData('text/plain') || '').trim();
+          const sel = view.state.selection.main;
+          const picked = view.state.sliceDoc(sel.from, sel.to);
+          if (!sel.empty && /^(https?|ftp|mailto|obsidian|file):[^\s<>]+$/i.test(url) && !/\n/.test(picked) && !/^(https?|ftp):/i.test(picked.trim())
+            && view.state.selection.ranges.length === 1 && !inCodeAt(view.state, sel.from)) {
+            e.preventDefault();
+            const ins = '[' + picked + '](' + (/[()\s]/.test(url) ? '<' + url + '>' : url) + ')';
+            view.dispatch({ changes: { from: sel.from, to: sel.to, insert: ins }, selection: { anchor: sel.from + ins.length }, userEvent: 'input.paste', scrollIntoView: true });
+            return true;
+          }
+        }
         if (!list.length || !o.onFiles) return false;
         e.preventDefault();
         o.onFiles(list, view.state.selection.main.head, true);
