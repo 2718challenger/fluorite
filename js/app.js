@@ -387,14 +387,29 @@
   const folderOf = (p) => { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); };
   const normName = (s) => s.trim().replace(/\.(md|markdown)$/i, '').normalize('NFC').toLowerCase();
 
+  // 속성(YAML 머리말) – Obsidian Properties
+  const fmOf = (text) => FluoriteSyntax.scanFrontmatter(text);
+  const listOf = (v) => (v == null ? [] : Array.isArray(v) ? v : String(v).split(/\s*,\s*/)).map((x) => String(x).trim()).filter(Boolean);
+  const aliasesOf = (text) => { const fm = text && text.startsWith('---') ? fmOf(text) : null; return fm ? listOf(fm.get(/^(aliases|alias|별칭)$/i)) : []; };
+  const propTagsOf = (text) => { const fm = text && text.startsWith('---') ? fmOf(text) : null; return fm ? listOf(fm.get(/^(tags?|태그)$/i)).map((t) => t.replace(/^#/, '')) : []; };
+  const aliasSig = new Map();         // 경로 → 별칭 목록 (바뀌면 색인을 다시 만든다)
+
   function rebuildIndex() {
     nameIndex = new Map();
     memoMap.clear();                 // 링크 색·임베드가 낡지 않게
+    aliasSig.clear();
     for (const p of files.keys()) {
       const full = normName(p);
       nameIndex.set(full, p);
       const b = normName(baseName(p));
       if (!nameIndex.has(b)) nameIndex.set(b, p);
+    }
+    // 별칭(aliases): [[별칭]] 도 그 노트로 (같은 이름의 노트가 있으면 노트가 먼저)
+    for (const [p, f] of files) {
+      const al = aliasesOf(f.content);
+      if (!al.length) continue;
+      aliasSig.set(p, al.join('\n'));
+      for (const a of al) { const k = normName(a); if (!nameIndex.has(k)) nameIndex.set(k, p); }
     }
   }
   const resolve = (name) => nameIndex.get(normName(name)) || null;
@@ -531,6 +546,7 @@
       tb.history.stack = tb.history.stack.map((p) => (p === from ? to : p));
     });
     if (scrollMemo.has(from)) { scrollMemo.set(to, scrollMemo.get(from)); scrollMemo.delete(from); }
+    if (bmList().some((x) => x.path === from)) setBookmarks(bmList().map((x) => (x.path === from ? Object.assign({}, x, { path: to }) : x)));
     if (current === from) current = to;
     editor.rename(from, to);
     rebuildIndex();
@@ -615,6 +631,7 @@
     rebuildIndex();
     editor.forget(path);
     settings.recentFiles = settings.recentFiles.filter((p) => p !== path);
+    if (bmList().some((x) => x.path === path)) setBookmarks(bmList().filter((x) => x.path !== path));
     tabs.forEach((tb) => {
       const h = tb.history;
       h.stack = h.stack.filter((p) => p !== path);
@@ -788,7 +805,7 @@
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     embedDepth++;
     let body;
-    try { body = md.render(text, { resolve, embed: renderEmbed }); } finally { embedDepth--; }
+    try { body = md.render(text, { resolve, embed: renderEmbed, embedded: true }); } finally { embedDepth--; }
     return '<div class="markdown-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) +
       '</div><div class="markdown-embed-content">' + body + '</div></div>';
   }
@@ -843,6 +860,15 @@
       return memo('e', target + '|' + alias + '|' + stamp, () => sanitize(renderEmbed(target, alias)));
     },
     renderMath: (tex, display) => memo(display ? 'M' : 'm', tex, () => renderMath(tex, display)),
+    renderProperties: (src) => {
+      const mode = settings.propertiesView || 'visible';
+      if (mode === 'source') return '';
+      const fm = fmOf(src);
+      if (!fm) return '';
+      return memo('p', mode + '\u0000' + src, () => mode === 'hidden'
+        ? '<div class="fl-properties is-collapsed"><div class="fl-properties-title">속성 ' + fm.entries.length + '개 (숨김 · 누르면 편집)</div></div>'
+        : sanitize(FluoriteSyntax.renderProperties(fm, { resolve })));
+    },
     renderInline: (src) => memo('i', src, () => sanitize(md.renderInline(src, { resolve }))),
     renderBlock: (src) => memo('b', src, () => sanitize(md.render(src, { resolve, embed: renderEmbed }))),
     highlightColor: FluoriteSyntax.highlightColor,
@@ -866,6 +892,7 @@
       f.content = text;
       f.mtime = Date.now();
       scheduleSave(path);
+      if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
       if (path === current) schedulePreview();
     },
     onLink({ type, target, newTab: nt }) {
@@ -873,6 +900,11 @@
       else openExternal(target);
     },
     onTag: (tag) => showTag(tag),
+    // / 명령에 띄울 명령들 (서식·노트·편집기 쪽)
+    slashCommands: () => commands.filter((c) => ['서식', '노트', '편집기', '북마크', '내보내기'].includes(c.group) && (!c.when || c.when()) &&
+      !['editor:hide-keyboard', 'editor:undo', 'editor:redo', 'editor:complete', 'note:save', 'editor:indent', 'editor:outdent'].includes(c.id))
+      .sort((a, z) => (a.group === '서식' ? 0 : 1) - (z.group === '서식' ? 0 : 1)),
+    runCommand: (id) => runCommand(id),
     onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted),
     // 글자를 고르거나 풀면 상태 표시줄의 단어·글자 수를 고른 부분 기준으로 (잦은 호출은 묶는다)
     onSelection: (() => { let t = 0, was = false; return (r) => { const now = !r.empty; if (!now && !was) return; was = now; clearTimeout(t); t = setTimeout(renderStatus, 120); }; })()
@@ -897,6 +929,7 @@
       label: count.get(baseName(p).toLowerCase()) > 1 ? p.replace(/\.(md|markdown)$/i, '') : baseName(p),
       detail: folderOf(p), type: 'text'
     }));
+    for (const [p, f] of files) for (const a of aliasesOf(f.content)) notes.push({ label: a, detail: '별칭 → ' + baseName(p), type: 'text' });
     if (!embed || !vault.assets) return notes;
     const assets = Array.from(vault.assets.keys()).map((p) => ({ label: p.split('/').pop(), detail: folderOf(p), type: 'variable' }));
     return assets.concat(notes);
@@ -956,7 +989,7 @@
   function renderPreview() {
     if (!current) return;
     const text = files.get(current).content;
-    const env = { resolve, embed: renderEmbed };
+    const env = { resolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
     const tokens = md.parse(text, env);
     outline = [];
     for (let i = 0; i < tokens.length; i++) {
@@ -978,10 +1011,52 @@
         b.appendChild(btn);
       });
       const path = current;
+      if (settings.foldHeadings !== false) addHeadingFolds();
       warmCode(text).then((changed) => { if (changed && path === current) renderPreview(); });
     }
     renderRight();
   }
+  // 읽기 보기 제목 접기 (Obsidian 의 Fold heading) – 접은 제목은 노트마다 기억
+  const foldedHeads = new Map();         // 경로 → Set('수준|제목')
+  const headKey = (h) => h.tagName + '|' + h.textContent.trim();
+  function addHeadingFolds() {
+    const set = foldedHeads.get(current) || new Set();
+    for (const h of el.preview.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')) {
+      const btn = document.createElement('span');
+      btn.className = 'heading-fold';
+      btn.setAttribute('role', 'button');
+      btn.setAttribute('aria-label', '접기');
+      h.prepend(btn);
+      h.classList.toggle('is-folded', set.has(headKey(h)));
+    }
+    applyHeadingFolds();
+  }
+  function applyHeadingFolds() {
+    const kids = Array.from(el.preview.children);
+    kids.forEach((k) => k.classList.remove('fl-fold-hidden'));
+    for (let i = 0; i < kids.length; i++) {
+      const h = kids[i];
+      if (!/^H[1-6]$/.test(h.tagName) || !h.classList.contains('is-folded')) continue;
+      const lv = +h.tagName[1];
+      for (let j = i + 1; j < kids.length; j++) {
+        if (/^H[1-6]$/.test(kids[j].tagName) && +kids[j].tagName[1] <= lv) break;
+        kids[j].classList.add('fl-fold-hidden');
+      }
+    }
+  }
+  function toggleHeadingFold(h, on) {
+    const set = foldedHeads.get(current) || new Set();
+    const k = headKey(h);
+    const fold = on == null ? !set.has(k) : on;
+    if (fold) set.add(k); else set.delete(k);
+    foldedHeads.set(current, set);
+    h.classList.toggle('is-folded', fold);
+  }
+  function foldAllHeadings(on) {
+    for (const h of el.preview.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')) toggleHeadingFold(h, on);
+    applyHeadingFolds();
+  }
+
   let previewTimer = 0;
   const schedulePreview = (ms = 120) => { clearTimeout(previewTimer); previewTimer = setTimeout(renderPreview, ms); };
 
@@ -1298,7 +1373,8 @@
   /* 태그 – 같은 태그가 있는 노트 목록 */
   function notesWithTag(tag) {
     const re = new RegExp('(^|\\s)#' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_/-])', 'iu');
-    return Array.from(files.keys()).filter((p) => re.test(files.get(p).content.replace(/```[\s\S]*?```/g, '')));
+    const low = tag.toLowerCase();
+    return Array.from(files.keys()).filter((p) => re.test(files.get(p).content.replace(/```[\s\S]*?```/g, '')) || propTagsOf(files.get(p).content).some((t) => t.toLowerCase() === low));
   }
   function showTag(tag) {
     const list = notesWithTag(tag);
@@ -1320,6 +1396,7 @@
       const text = f.content.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
       let m;
       while ((m = re.exec(text))) if (!/^\d+$/.test(m[2])) counts.set(m[2], (counts.get(m[2]) || 0) + 1);
+      for (const t of propTagsOf(f.content)) counts.set(t, (counts.get(t) || 0) + 1);
     }
     return Array.from(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
   }
@@ -1412,7 +1489,9 @@
 
   function renderRight() {
     $$('[data-rtab]').forEach((b) => b.classList.toggle('is-active', b.dataset.rtab === settings.rightTab));
+    if (settings.rightTab === 'bookmarks') { renderBookmarks(); return; }
     if (!current) { el.rpane.innerHTML = '<div class="pane-empty">열린 노트가 없습니다.</div>'; return; }
+    if (settings.rightTab === 'outgoing') { renderOutgoing(); return; }
     if (settings.rightTab === 'outline') {
       if (!outline.length) { el.rpane.innerHTML = '<div class="pane-title">개요</div><div class="pane-empty">제목(#)이 없습니다.</div>'; return; }
       const min = Math.min(...outline.map((o) => o.level));
@@ -1424,8 +1503,141 @@
         (links.length ? links.map((b) =>
           '<div class="backlink" data-path="' + escAttr(b.path) + '" data-line="' + b.line + '"><div class="backlink-name">' + flIcon('file', 13) +
           esc(baseName(b.path)) + '</div><div class="backlink-snippet">' + b.snippet + '</div></div>').join('')
-          : '<div class="pane-empty">이 노트를 [[링크]]하는 노트가 없습니다.</div>');
+          : '<div class="pane-empty">이 노트를 [[링크]]하는 노트가 없습니다.</div>') +
+        '<details class="unlinked"' + (settings.unlinkedOpen ? ' open' : '') + '><summary>링크되지 않은 언급</summary><div class="unlinked-list"></div></details>';
+      if (settings.unlinkedOpen) fillUnlinked();
     }
+  }
+
+  /* 나가는 링크 (Obsidian Outgoing links) – 이 노트가 가리키는 노트, 아직 없는 노트 */
+  function outgoingLinks(path) {
+    const text = codeFree(files.get(path).content);
+    const found = new Map(), missing = new Map();
+    const add = (target, embed) => {
+      if (embed && FluoriteSyntax.IMAGE_EXT.test(target.split('#')[0])) return;
+      const note = target.split('#')[0].trim();
+      if (!note) return;
+      const p = resolve(note);
+      if (p) { if (p !== path && !found.has(p)) found.set(p, target); }
+      else if (!missing.has(normName(note))) missing.set(normName(note), note);
+    };
+    for (const m of text.matchAll(/(!?)\[\[([^\[\]\n|]+)(?:\|[^\[\]\n]*)?\]\]/g)) add(m[2].trim(), !!m[1]);
+    for (const m of text.matchAll(/\]\(<?([^)\s>]+?\.(?:md|markdown))>?(?:\s+"[^"]*")?\)/g)) {
+      let dec; try { dec = decodeURI(m[1]); } catch (e) { continue; }
+      const t = resolveRel(folderOf(path), dec);
+      if (t && files.has(t) && t !== path && !found.has(t)) found.set(t, t);
+    }
+    return { found: Array.from(found), missing: Array.from(missing.values()) };
+  }
+  function renderOutgoing() {
+    const { found, missing } = outgoingLinks(current);
+    el.rpane.innerHTML = '<div class="pane-title"><span>나가는 링크</span><span>' + found.length + '</span></div>' +
+      (found.length ? found.map(([p, t]) => '<div class="outlink" data-href="' + escAttr(t) + '">' + flIcon('file', 13) + '<span>' + esc(baseName(p)) + '</span>' +
+        (t.includes('#') ? '<span class="outlink-sub">› ' + esc(t.slice(t.indexOf('#') + 1)) + '</span>' : '') + '</div>').join('')
+        : '<div class="pane-empty">이 노트에는 다른 노트로 가는 링크가 없습니다.</div>') +
+      (missing.length ? '<div class="pane-title"><span>아직 없는 노트</span><span>' + missing.length + '</span></div>' +
+        missing.map((n) => '<div class="outlink is-unresolved" data-href="' + escAttr(n) + '" title="누르면 새로 만듭니다">' + flIcon('file-plus', 13) + '<span>' + esc(n) + '</span></div>').join('') : '');
+  }
+
+  /* 링크되지 않은 언급 (Obsidian Unlinked mentions) – 이 노트 이름(별칭)이 글자로만 나오는 곳 */
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function unlinkedMentions() {
+    if (!current) return [];
+    const names = [baseName(current)].concat(aliasesOf(files.get(current).content)).filter((n) => n.trim().length >= 2);
+    if (!names.length) return [];
+    const re = new RegExp('(^|[^\\p{L}\\p{N}_])(' + names.map(escRe).sort((a, b) => b.length - a.length).join('|') + ')', 'giu');
+    const out = [];
+    for (const [p, f] of files) {
+      if (p === current || isExcluded(p)) continue;
+      let code = false;
+      const fm = fmOf(f.content);
+      f.content.split('\n').forEach((line, i) => {
+        if (fm && i <= fm.endLine) return;
+        if (/^\s{0,3}(```|~~~)/.test(line)) { code = !code; return; }
+        if (code || out.length >= 200) return;
+        // [[링크]], `코드`, [글](주소), 주소 안은 빼고 찾는다
+        const masked = line.replace(/!?\[\[[^\]]*\]\]|`[^`]*`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+/g, (m) => ' '.repeat(m.length));
+        re.lastIndex = 0;
+        const m = re.exec(masked);
+        if (!m) return;
+        const at = m.index + m[1].length, len = m[2].length;
+        const a = Math.max(0, at - 40), z = Math.min(line.length, at + len + 60);
+        out.push({ path: p, line: i, at, len, word: line.slice(at, at + len),
+          snippet: (a > 0 ? '…' : '') + esc(line.slice(a, at)) + '<b>' + esc(line.slice(at, at + len)) + '</b>' + esc(line.slice(at + len, z)) + (z < line.length ? '…' : '') });
+      });
+    }
+    return out;
+  }
+  function fillUnlinked() {
+    const box = el.rpane.querySelector('.unlinked-list');
+    if (!box) return;
+    const list = unlinkedMentions();
+    box.innerHTML = list.length ? list.map((u, k) => '<div class="backlink unlinked-item" data-path="' + escAttr(u.path) + '" data-line="' + u.line + '"><div class="backlink-name">' + flIcon('file', 13) +
+      esc(baseName(u.path)) + '<button class="mod-button unlinked-link" data-k="' + k + '" title="[[링크]]로 바꾸기">링크</button></div><div class="backlink-snippet">' + u.snippet + '</div></div>').join('')
+      : '<div class="pane-empty">이 노트 이름이 글자로만 나오는 곳이 없습니다.</div>';
+    box._list = list;
+  }
+  function linkMention(u) {
+    const f = files.get(u.path);
+    if (!f) return;
+    const lines = f.content.split('\n');
+    const line = lines[u.line] || '';
+    if (line.slice(u.at, u.at + u.len) !== u.word) return;
+    const name = baseName(current);
+    const link = normName(u.word) === normName(name) ? '[[' + u.word + ']]' : '[[' + name + '|' + u.word + ']]';
+    lines[u.line] = line.slice(0, u.at) + link + line.slice(u.at + u.len);
+    setContent(u.path, lines.join('\n'));
+    notice('“' + baseName(u.path) + '” 의 언급을 링크로 바꿨습니다.', 2000);
+    renderRight();
+    renderStatus();
+  }
+
+  /* 북마크 (Obsidian Bookmarks) – 보관함마다 따로, 노트와 제목 */
+  const bmKey = () => vaultKey(vault);
+  const bmList = () => ((settings.bookmarks || {})[bmKey()] || []);
+  const bookmarks = () => bmList().filter((x) => files.has(x.path));
+  function setBookmarks(list) {
+    settings.bookmarks = Object.assign({}, settings.bookmarks, { [bmKey()]: list });
+    saveSettings();
+    if (settings.rightTab === 'bookmarks') renderRight();
+    renderTabs();
+  }
+  const isBookmarked = (p, h) => bmList().some((x) => x.path === p && (x.heading || '') === (h || ''));
+  function toggleBookmark(p, heading) {
+    if (!p) return;
+    const list = bmList().slice();
+    const i = list.findIndex((x) => x.path === p && (x.heading || '') === (heading || ''));
+    if (i >= 0) { list.splice(i, 1); notice('북마크를 지웠습니다.', 1500); }
+    else { list.push(heading ? { path: p, heading } : { path: p }); notice('북마크에 넣었습니다: ' + baseName(p) + (heading ? ' › ' + heading : ''), 1800); }
+    setBookmarks(list);
+  }
+  function headingAtCursor() {
+    if (!current || !editorVisible()) return null;
+    const line = editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number - 1;
+    let h = null;
+    for (const o of headingsOf(current)) if (o.line <= line) h = o;
+    return h;
+  }
+  function renderBookmarks() {
+    const list = bookmarks();
+    el.rpane.innerHTML = '<div class="pane-title"><span>북마크</span><span>' + list.length + '</span></div>' +
+      (list.length ? list.map((x, i) => '<div class="bookmark-item' + (x.path === current && !x.heading ? ' is-active' : '') + '" data-bm="' + i + '">' + flIcon(x.heading ? 'hash' : 'file', 13) +
+        '<span class="bookmark-name">' + esc(x.heading ? x.heading : baseName(x.path)) + '</span>' + (x.heading ? '<span class="outlink-sub">' + esc(baseName(x.path)) + '</span>' : '') +
+        '<button class="bookmark-del" data-bmdel="' + i + '" title="북마크 지우기" aria-label="북마크 지우기">' + flIcon('x', 12) + '</button></div>').join('')
+        : '<div class="pane-empty">북마크가 없습니다.<br>명령 팔레트의 “북마크”나 파일 목록 오른쪽 클릭으로 넣으세요.</div>');
+  }
+  function openBookmarkAt(x, newTab) { if (x) open(x.path, { heading: x.heading || null, newTab: !!newTab }); }
+  function openBookmarkList() {
+    const list = bookmarks();
+    modal.open({
+      placeholder: '북마크 ' + list.length + '개…',
+      emptyText: '북마크가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '열기'], ['Ctrl ↵', '새 탭'], ['esc', '닫기']],
+      items: (q) => list.filter((x) => !q.trim() || fuzzy(q, (x.heading || '') + ' ' + baseName(x.path))).map((x) => ({
+        html: esc(x.heading || baseName(x.path)), note: x.heading ? esc(baseName(x.path)) : esc(folderOf(x.path)), icon: x.heading ? 'hash' : 'bookmark',
+        run: (e) => openBookmarkAt(x, e && (e.ctrlKey || e.metaKey))
+      }))
+    });
   }
 
   function backlinks() {
@@ -1671,6 +1883,7 @@
     C('note:new', '노트', '새 노트 만들기', () => newNote(), { hotkey: native ? 'Mod+KeyN' : 'Alt+KeyN', icon: 'file-plus', keywords: 'new note create' }),
     C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today' }),
     C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename' }),
+    C('note:add-property', '노트', '속성 추가 (YAML 머리말)', addProperty, { when: () => !!current, icon: 'list', keywords: 'property properties frontmatter yaml metadata 속성 머리말 태그 별칭' }),
     C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', when: () => !!current, keywords: 'delete remove' }),
     C('note:save', '노트', '지금 저장', () => flushAll().then(() => notice('저장했습니다.')), { hotkey: 'Mod+KeyS', when: () => !!current, keywords: 'save' }),
     C('folder:new', '노트', '새 폴더 만들기', () => newFolder(), { icon: 'folder-plus', keywords: 'new folder' }),
@@ -1680,7 +1893,13 @@
     C('view:split', '보기', '분할 보기 (편집 + 미리보기)', () => setMode('split'), { icon: 'columns', when: () => !!current, keywords: 'split side by side' }),
     C('view:read', '보기', '읽기 보기', () => setMode('read'), { icon: 'book', when: () => !!current, keywords: 'reading preview' }),
     C('view:outline', '보기', '개요 보기', () => showRight('outline'), { icon: 'list', keywords: 'outline toc' }),
-    C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks' }),
+    C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks unlinked mentions 링크되지 않은 언급' }),
+    C('view:outgoing', '보기', '나가는 링크 보기', () => showRight('outgoing'), { icon: 'link-out', keywords: 'outgoing links' }),
+    C('view:bookmarks', '보기', '북마크 보기', () => showRight('bookmarks'), { icon: 'bookmark', keywords: 'bookmarks starred' }),
+    C('bookmark:toggle', '북마크', '현재 노트 북마크 넣기/지우기', () => toggleBookmark(current), { when: () => !!current, icon: 'bookmark', keywords: 'bookmark star 즐겨찾기' }),
+    C('bookmark:heading', '북마크', '커서가 있는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice('커서 위에 제목(#)이 없습니다.', 2000); return; } toggleBookmark(current, hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
+    C('bookmark:list', '북마크', '북마크 목록', openBookmarkList, { icon: 'bookmark', keywords: 'bookmarks list 즐겨찾기' }),
+    C('template:insert', '노트', '템플릿 넣기', openTemplates, { when: () => !!current, icon: 'template', keywords: 'template insert 템플릿 양식' }),
     C('app:toggle-left-sidebar', '보기', '왼쪽 사이드바 열기/닫기', () => { settings.left = !settings.left; saveSettings(); renderView(); }, { icon: 'panel-left', keywords: 'left sidebar' }),
     C('app:toggle-right-sidebar', '보기', '오른쪽 사이드바 열기/닫기', () => { settings.right = !settings.right; saveSettings(); renderView(); }, { icon: 'panel-right', keywords: 'right sidebar' }),
     C('app:settings', '설정', '설정 열기', () => (settingsOpen() ? closeSettings() : openSettings()), { hotkey: 'Mod+Comma', icon: 'settings', keywords: 'settings preferences options' }),
@@ -1737,6 +1956,15 @@
     C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { when: hasEditor, keywords: 'wikilink internal link' }),
     C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
     C('fmt:quote', '서식', '인용문', () => run('toggleQuote'), { when: hasEditor, keywords: 'quote blockquote' }),
+    C('fmt:bullet', '서식', '글머리 목록', () => run('toggleList', 'bullet'), { when: hasEditor, icon: 'list', keywords: 'bullet list unordered 목록' }),
+    C('fmt:numbered', '서식', '번호 목록', () => run('toggleList', 'number'), { when: hasEditor, keywords: 'numbered ordered list 번호' }),
+    C('fmt:table', '서식', '표 넣기', () => run('insertTable', 2, 1), { when: hasEditor, keywords: 'table insert 표' }),
+    C('fmt:hr', '서식', '가로줄 넣기  ---', () => run('insertRule'), { when: hasEditor, keywords: 'horizontal rule divider 구분선' }),
+    C('editor:fold-toggle', '편집기', '접기/펼치기 전환', () => run('foldToggle'), { when: hasEditor, keywords: 'fold unfold toggle collapse 접기' }),
+    C('editor:fold-all', '편집기', '모두 접기', () => { if (editorVisible()) run('foldAll'); if (previewVisible()) foldAllHeadings(true); }, { when: () => !!current, keywords: 'fold all collapse 접기' }),
+    C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (editorVisible()) run('unfoldAll'); if (previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
+    C('note:extract', '노트', '고른 글을 새 노트로 옮기기', extractSelection, { when: hasEditor, icon: 'file-plus', keywords: 'extract selection note composer split 추출 나누기' }),
+    C('note:merge', '노트', '현재 노트를 다른 노트에 합치기', mergeInto, { when: () => !!current, keywords: 'merge note composer 합치기' }),
     C('fmt:codeblock', '서식', '코드 블록 넣기', () => run('insertCodeBlock'), { when: hasEditor, keywords: 'code block fence' }),
     C('fmt:h1', '서식', '제목 1', () => run('setHeading', 1), { when: hasEditor, keywords: 'heading 1' }),
     C('fmt:h2', '서식', '제목 2', () => run('setHeading', 2), { when: hasEditor, keywords: 'heading 2' }),
@@ -1880,6 +2108,254 @@
     });
   }
 
+  /* 템플릿 (Obsidian Templates) – 템플릿 폴더의 노트를 커서 자리에 넣는다
+   *  {{title}} 노트 이름, {{date}} {{time}} 지금 날짜·시각, {{date:YYYY년 M월 D일}} 처럼 형식도.  속성은 없는 키만 합친다 */
+  const templateFolder = () => (settings.templateFolder == null ? '템플릿' : settings.templateFolder).split('/').map(cleanName).filter(Boolean).join('/');
+  function templatePaths() {
+    const f = templateFolder();
+    return f ? Array.from(files.keys()).filter((p) => p.startsWith(f + '/')).sort((a, z) => a.localeCompare(z, 'ko')) : [];
+  }
+  function fillTemplate(text, title) {
+    const now = new Date();
+    return text.replace(/\{\{\s*(date|time|title)(?::([^{}]+))?\s*\}\}/gi, (m, k, f) => {
+      k = k.toLowerCase();
+      if (k === 'title') return title || '';
+      return formatDate(now, (f || (k === 'date' ? settings.templateDateFormat || 'YYYY-MM-DD' : settings.templateTimeFormat || 'HH:mm')).trim());
+    });
+  }
+  function openTemplates() {
+    if (!current) return;
+    const list = templatePaths();
+    if (!list.length) {
+      notice('템플릿 폴더 “' + (templateFolder() || '(정하지 않음)') + '” 에 노트가 없습니다. 설정 → 파일과 링크 → 템플릿에서 폴더를 정하거나 “예시 템플릿 만들기”를 누르세요.', 7000);
+      return;
+    }
+    modal.open({
+      placeholder: '넣을 템플릿 고르기…',
+      emptyText: '맞는 템플릿이 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '넣기'], ['esc', '닫기']],
+      items: (q) => list.filter((p) => !q.trim() || fuzzy(q, baseName(p))).map((p) => ({
+        html: esc(baseName(p)), note: esc((files.get(p).content.replace(/^---[\s\S]*?\n---\n?/, '').trim().split('\n')[0] || '').slice(0, 60)), icon: 'template',
+        keepFocus: true, run: () => insertTemplate(p)
+      }))
+    });
+  }
+  function insertTemplate(tplPath) {
+    if (!current || !files.has(tplPath)) return;
+    if (!editorVisible()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
+    const raw = fillTemplate(files.get(tplPath).content, baseName(current));
+    const v = editor.view;
+    const changes = [];
+    let body = raw;
+    const tfm = fmOf(raw);
+    if (tfm) {
+      const rl = raw.split('\n');
+      body = rl.slice(tfm.endLine + 1).join('\n');
+      const doc = v.state.doc.toString();
+      const cfm = fmOf(doc);
+      if (!cfm) changes.push({ from: 0, insert: rl.slice(0, tfm.endLine + 1).join('\n') + '\n' });
+      else {
+        const have = new Set(cfm.entries.map((e) => e[0].toLowerCase()));
+        const add = [];
+        let take = false;
+        for (const l of rl.slice(1, tfm.endLine)) {
+          const m = /^([^\s#:\-][^:]*):/.exec(l);
+          if (m) take = !have.has(m[1].trim().toLowerCase());
+          if (take) add.push(l);
+        }
+        if (add.length) {
+          const dl = doc.split('\n');
+          let at = 0;
+          for (let k = 0; k < cfm.endLine; k++) at += dl[k].length + 1;
+          changes.push({ from: at, insert: add.join('\n') + '\n' });
+        }
+      }
+    }
+    const sel = v.state.selection.main;
+    changes.push({ from: sel.from, to: sel.to, insert: body });
+    const cs = v.state.changes(changes);
+    v.dispatch({ changes: cs, selection: { anchor: cs.mapPos(sel.to, 1) }, scrollIntoView: true, userEvent: 'input' });
+    editor.focus();
+  }
+  async function makeSampleTemplates() {
+    const f = templateFolder() || '템플릿';
+    if (settings.templateFolder == null || !settings.templateFolder) { settings.templateFolder = f; saveSettings(); }
+    const samples = {
+      '회의록.md': '---\ntags: [회의]\n날짜: {{date}}\n---\n# {{title}}\n\n- 참석: \n- 안건: \n\n## 정리\n\n- [ ] \n',
+      '공부 노트.md': '---\ntags: [공부]\n만든 날: {{date}} {{time}}\n---\n# {{title}}\n\n## 핵심\n\n\n## 예제\n\n$$\n\n$$\n\n## 질문\n\n- \n'
+    };
+    let n = 0;
+    for (const [name, body] of Object.entries(samples)) {
+      const p = f + '/' + name;
+      if (!files.has(p)) { await createFile(p, body); n++; }
+    }
+    notice(n ? '“' + f + '” 폴더에 예시 템플릿 ' + n + '개를 만들었습니다.' : '예시 템플릿이 이미 있습니다.', 3000);
+  }
+
+  /* 페이지 미리보기 (Obsidian Page preview) – 링크에 마우스를 올리면 그 노트를 작은 창으로.
+   *  편집기에서는 Ctrl(⌘)을 누른 채 올린다 (설정에서 바꿀 수 있음) */
+  const hover = { el: null, timer: 0, hideTimer: 0, last: null };
+  function hoverContent(target) {
+    const hash = target.indexOf('#');
+    const note = hash < 0 ? target : target.slice(0, hash);
+    const path = note.trim() ? resolve(note) : current;
+    if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
+    let text = files.get(path).content;
+    if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
+    if (text.length > 30000) text = text.slice(0, 30000);
+    let body;
+    embedDepth++;
+    try { body = md.render(text, { resolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }); } finally { embedDepth--; }
+    return { title: baseName(path) + (hash >= 0 ? ' › ' + target.slice(hash + 1) : ''), path, html: sanitize(body) || '<div class="hover-empty">빈 노트입니다.</div>' };
+  }
+  function hideHover() { clearTimeout(hover.timer); clearTimeout(hover.hideTimer); if (hover.el) { hover.el.remove(); hover.el = null; } }
+  const scheduleHideHover = () => { clearTimeout(hover.hideTimer); hover.hideTimer = setTimeout(hideHover, 300); };
+  function showHover(anchor, target) {
+    if (settings.hoverPreview === false || !target || !document.contains(anchor)) return;
+    hideHover();
+    const c = hoverContent(target);
+    const pop = document.createElement('div');
+    pop.className = 'hover-popover';
+    pop.innerHTML = '<div class="hover-title" data-href="' + escAttr(target) + '">' + esc(c.title) + '</div><div class="hover-body markdown-preview">' + c.html + '</div>';
+    document.body.appendChild(pop);
+    const r = anchor.getBoundingClientRect();
+    const w = Math.min(480, window.innerWidth - 16);
+    pop.style.width = w + 'px';
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    let top = r.bottom + 6;
+    if (top + pop.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - pop.offsetHeight - 6);
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    pop.addEventListener('mouseenter', () => clearTimeout(hover.hideTimer));
+    pop.addEventListener('mouseleave', scheduleHideHover);
+    pop.addEventListener('click', (e) => {
+      const t = e.target.closest('.hover-title, a.internal-link');
+      const tg = e.target.closest('a.tag');
+      if (tg) { e.preventDefault(); hideHover(); showTag(tg.dataset.tag); return; }
+      if (t) { e.preventDefault(); hideHover(); navigate(t.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
+      const a = e.target.closest('a[href]');
+      if (a && !a.getAttribute('href').startsWith('#')) { e.preventDefault(); openExternal(a.href); }
+    });
+    hover.el = pop;
+  }
+  const hoverLinkOf = (t) => (t && t.closest ? t.closest('a.internal-link, .cm-fl-wikilink') : null);
+  if (!mobile) {
+    document.addEventListener('mouseover', (e) => {
+      const a = hoverLinkOf(e.target);
+      if (!a || (hover.el && hover.el.contains(a))) return;
+      const inEditor = !!a.closest('.cm-editor');
+      hover.last = a;
+      if (inEditor && settings.hoverEditorMod !== false && !(e.ctrlKey || e.metaKey)) return;
+      clearTimeout(hover.timer); clearTimeout(hover.hideTimer);
+      hover.timer = setTimeout(() => showHover(a, a.dataset.href || a.dataset.flHref), inEditor ? 150 : 450);
+    });
+    document.addEventListener('mouseout', (e) => {
+      const a = hoverLinkOf(e.target);
+      if (!a || (e.relatedTarget && a.contains(e.relatedTarget))) return;
+      if (hover.last === a) hover.last = null;
+      clearTimeout(hover.timer);
+      scheduleHideHover();
+    });
+    // 링크 위에 마우스를 둔 채 Ctrl 을 누르면 바로
+    document.addEventListener('keydown', (e) => {
+      if ((e.key === 'Control' || e.key === 'Meta') && hover.last && hover.last.matches(':hover') && !hover.el) showHover(hover.last, hover.last.dataset.href || hover.last.dataset.flHref);
+      else if (e.key === 'Escape' && hover.el) hideHover();
+    });
+    document.addEventListener('scroll', (e) => { if (hover.el && !hover.el.contains(e.target)) hideHover(); }, true);
+  }
+
+  /* 노트 합치기 · 고른 글 옮기기 (Obsidian 의 Note composer) */
+  function extractSelection() {
+    if (!current || !editorVisible()) return;
+    const v = editor.view;
+    const sel = v.state.selection.main;
+    if (sel.empty) { notice('새 노트로 옮길 글을 먼저 고르세요.', 2500); return; }
+    const text = v.state.sliceDoc(sel.from, sel.to);
+    const first = text.split('\n').find((l) => l.trim()) || '';
+    const hm = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(first);
+    const guess = cleanName(hm ? hm[1] : first.replace(/^[\s>#*-]+/, '').slice(0, 40)) || '새 노트';
+    const src = current;
+    ask('새 노트 이름 (고른 글을 그 노트로 옮깁니다)', guess, async (name) => {
+      name = cleanName(name || '');
+      if (!name || current !== src || v.state.sliceDoc(sel.from, sel.to) !== text) return;
+      const path = uniquePath(folderOf(src), name);
+      // 첫 줄이 제목이고 그 제목을 이름으로 썼으면 본문에서는 뺀다
+      const body = hm && cleanName(hm[1]) === name ? text.replace(/^\s*\s{0,3}#{1,6}\s+.+(\n|$)/, '') : text;
+      await createFile(path, body.replace(/^\n+/, ''));
+      const link = (settings.extractEmbed ? '!' : '') + '[[' + baseName(path) + ']]';
+      v.dispatch({ changes: { from: sel.from, to: sel.to, insert: link }, selection: { anchor: sel.from + link.length }, userEvent: 'input' });
+      editor.focus();
+      notice('“' + baseName(path) + '” 노트로 옮기고 그 자리에 링크를 남겼습니다.', 2500);
+    });
+  }
+  function mergeInto() {
+    if (!current) return;
+    const src = current;
+    modal.open({
+      placeholder: '“' + baseName(src) + '” 를 어느 노트 끝에 합칠까요?',
+      emptyText: '합칠 다른 노트가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
+      items: (q) => recentPaths().filter((p) => p !== src && (!q.trim() || fuzzy(q, baseName(p)))).slice(0, 60).map((p) => ({
+        html: esc(baseName(p)), note: folderOf(p) ? esc(folderOf(p)) + ' /' : '', icon: 'file',
+        run: () => setTimeout(() => confirmAsk('“' + baseName(src) + '” 의 내용을 “' + baseName(p) + '” 끝에 붙이고 “' + baseName(src) + '” 는 지울까요? 이 노트를 가리키던 링크도 바꿉니다.', '합치기', () => mergeNotes(src, p)), 0)
+      }))
+    });
+  }
+  async function mergeNotes(src, dst) {
+    if (!files.has(src) || !files.has(dst)) return;
+    const sText = files.get(src).content;
+    let dText = files.get(dst).content;
+    const sfm = fmOf(sText);
+    const body = (sfm ? sText.split('\n').slice(sfm.endLine + 1).join('\n') : sText).replace(/^\s+/, '');
+    // 속성: 받는 노트에 없는 키만 합친다
+    if (sfm) {
+      const dfm = fmOf(dText);
+      const have = new Set(dfm ? dfm.entries.map((e) => e[0].toLowerCase()) : []);
+      const add = [];
+      let take = false;
+      for (const l of sText.split('\n').slice(1, sfm.endLine)) { const m = /^([^\s#:\-][^:]*):/.exec(l); if (m) take = !have.has(m[1].trim().toLowerCase()); if (take) add.push(l); }
+      if (add.length) {
+        if (dfm) { const dl = dText.split('\n'); dl.splice(dfm.endLine, 0, ...add); dText = dl.join('\n'); }
+        else dText = '---\n' + add.join('\n') + '\n---\n' + dText;
+      }
+    }
+    setContent(dst, dText.replace(/\s*$/, '') + '\n\n' + body.replace(/\s*$/, '') + '\n');
+    // [[원래 노트]] → [[받는 노트]] (제목·별칭 부분은 그대로)
+    const oldN = normName(baseName(src)), oldFull = normName(src), newName = baseName(dst);
+    let relinked = 0;
+    for (const [p, f] of files) {
+      if (p === src) continue;
+      const next = f.content.replace(/(!?\[\[)([^\[\]\n|#]+)([#|][^\[\]\n]*)?(\]\])/g, (m, a, t, rest, z) => {
+        const n = normName(t);
+        if (n !== oldN && n !== oldFull) return m;
+        relinked++;
+        return a + newName + (rest || '') + z;
+      });
+      if (next !== f.content) setContent(p, next);
+    }
+    await deletePath(src);
+    open(dst);
+    notice('“' + baseName(src) + '” 를 “' + newName + '” 에 합쳤습니다.' + (relinked ? ' 링크 ' + relinked + '개를 바꿨습니다.' : ''), 3500);
+  }
+
+  // 속성 추가: 머리말이 없으면 만들고, 있으면 끝에 새 줄. 새 키 이름을 골라 둔다
+  function addProperty() {
+    if (!current) return;
+    if (!editorVisible()) setMode('edit');
+    const text = files.get(current).content;
+    const fm = fmOf(text);
+    const v = editor.view;
+    let at = 0;
+    if (!fm) {
+      v.dispatch({ changes: { from: 0, insert: '---\n속성: \n---\n' }, selection: { anchor: 4, head: 6 }, scrollIntoView: true, userEvent: 'input' });
+    } else {
+      const lines = text.split('\n');
+      for (let i = 0; i < fm.endLine; i++) at += lines[i].length + 1;
+      v.dispatch({ changes: { from: at, insert: '속성: \n' }, selection: { anchor: at, head: at + 2 }, scrollIntoView: true, userEvent: 'input' });
+    }
+    editor.focus();
+  }
+
   // 수식 기호 팔레트: 찾아서 고르면 커서 자리에 넣는다 (수식 밖이면 $ $ 로 감싸서)
   const symbolHtml = new Map();
   function openSymbols() {
@@ -1934,7 +2410,7 @@
     if (files.has(full)) { open(full); return; }
     if (!folder && resolve(name)) { open(resolve(name)); return; }
     const tpl = settings.dailyTemplate ? resolve(settings.dailyTemplate) : null;
-    const body = tpl ? files.get(tpl).content.replace(/\{\{date\}\}/g, name) : '';
+    const body = tpl ? fillTemplate(files.get(tpl).content.replace(/\{\{date\}\}/g, name), name) : '';
     createFile(full, body).then((p) => { open(p); editor.focus(); });
   }
   function focusTitle() {
@@ -2385,7 +2861,8 @@
       editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
         spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
         wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions(),
-        focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4 });
+        focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4,
+        foldGutter: settings.foldGutter !== false, slash: settings.slash !== false });
     }
   }
   // LaTeX Suite 설정 → 편집기
@@ -2619,6 +3096,16 @@
       item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
         toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
       item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false)),
+      heading('접기 · 명령'),
+      item('접기 화살표', '편집기 왼쪽에 제목·목록·코드 블록을 접는 화살표를 보입니다. <code>Ctrl+Shift+[</code> 접기, <code>Ctrl+Shift+]</code> 펼치기, <code>Ctrl+Alt+[</code> 모두 접기.', toggle('foldGutter', true)),
+      item('읽기 보기 제목 접기', '읽기 보기에서 제목 앞의 화살표를 누르면 그 아래를 접습니다.', toggle('foldHeadings', true, () => renderPreview())),
+      item('/ 명령', '줄 처음이나 띄어쓰기 뒤에서 <code>/</code> 를 치면 표·콜아웃·제목·템플릿 같은 명령 목록이 뜹니다 (Obsidian 의 슬래시 명령).', toggle('slash', true)),
+      heading('페이지 미리보기'),
+      item('링크 미리보기', '<code>[[링크]]</code> 에 마우스를 올리면 그 노트를 작은 창으로 보여 줍니다 (Obsidian 의 페이지 미리보기).', toggle('hoverPreview', true)),
+      item('편집기에서는 Ctrl 누른 채', '편집 중에는 <code>Ctrl</code>(⌘)을 누른 채 링크에 올렸을 때만 띄웁니다. 끄면 그냥 올려도 뜹니다.', toggle('hoverEditorMod', true)),
+      heading('속성'),
+      item('속성 보기', '노트 맨 앞의 <code>---</code> 사이 YAML 속성(<code>tags</code>, <code>aliases</code> …)을 어떻게 보일지 정합니다. <code>aliases</code> 에 적은 별칭으로도 <code>[[링크]]</code> 할 수 있고, <code>tags</code> 는 태그 목록·검색에 들어갑니다.',
+        dropdown('propertiesView', [['visible', '표로 보이기'], ['hidden', '숨기기'], ['source', '원문(YAML) 그대로']], 'visible', () => { memoMap.clear(); renderPreview(); editor.refresh(); })),
       heading('읽기 보기 · 미리보기'),
       item('줄바꿈 그대로 보이기', '엔터 한 번으로 바꾼 줄도 미리보기에서 줄을 바꿔 보여 줍니다. 끄면 CommonMark 규칙대로 빈 줄이 있어야 문단이 나뉩니다 (Obsidian 의 “엄격한 줄바꿈”을 끈 것과 같음).',
         toggle('breaks', false, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
@@ -2851,6 +3338,11 @@
       item('첨부 폴더', '비워 두면 보관함 최상위에 저장합니다.', attachInput),
       item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
       item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true)),
+      heading('템플릿'),
+      item('템플릿 폴더', '이 폴더의 노트를 “템플릿 넣기” 명령으로 커서 자리에 넣습니다. <code>{{title}}</code> 노트 이름, <code>{{date}}</code> <code>{{time}}</code> 지금 날짜·시각, <code>{{date:YYYY년 M월 D일}}</code> 처럼 형식도 씁니다. 템플릿의 속성은 노트에 없는 키만 합칩니다.',
+        h('div', { class: 'control-col' }, textInput('templateFolder', '템플릿'), button('예시 템플릿 만들기', () => { makeSampleTemplates(); }))),
+      item('템플릿 날짜 형식', '<code>{{date}}</code> 에 쓰는 형식입니다.', textInput('templateDateFormat', 'YYYY-MM-DD')),
+      item('템플릿 시간 형식', '<code>{{time}}</code> 에 쓰는 형식입니다.', textInput('templateTimeFormat', 'HH:mm')),
       heading('제외할 폴더'),
       item('검색에서 뺄 폴더', '한 줄에 폴더(또는 노트) 경로 하나. 파일 목록에는 그대로 보이지만 전체 검색 · 빠른 전환 · 그래프 · <code>[[</code> 링크 후보에서 빠집니다 (Obsidian 의 “제외된 파일”).',
         textArea('excluded', '보관소\n템플릿', null, 3))
@@ -3032,6 +3524,8 @@
   });
 
   el.preview.addEventListener('click', (e) => {
+    const fold = e.target.closest('.heading-fold');
+    if (fold) { e.preventDefault(); toggleHeadingFold(fold.parentElement); applyHeadingFolds(); return; }
     const box = e.target.closest('.task-list-item-checkbox');
     if (box) {
       e.preventDefault();
@@ -3158,6 +3652,7 @@
         { title: '새 탭에서 열기', icon: 'plus', run: () => open(p, { newTab: true }) },
         { title: '이름 바꾸기', icon: 'rename', run: () => { open(p); focusTitle(); } },
         { title: '같은 폴더에 새 노트', icon: 'file-plus', run: () => newNote(folderOf(p)) },
+        { title: isBookmarked(p) ? '북마크 지우기' : '북마크', icon: 'bookmark', run: () => toggleBookmark(p) },
         '-',
         { title: '삭제', icon: 'trash', danger: true, run: () => askDelete(p) }
       ]);
@@ -3205,10 +3700,23 @@
   el.rpane.addEventListener('click', (e) => {
     const o = e.target.closest('.outline-item');
     if (o) { scrollToLine(+o.dataset.line); return; }
+    const ul = e.target.closest('.unlinked-link');
+    if (ul) { e.stopPropagation(); const box = ul.closest('.unlinked-list'); if (box && box._list) linkMention(box._list[+ul.dataset.k]); return; }
+    const del = e.target.closest('[data-bmdel]');
+    if (del) { const x = bookmarks()[+del.dataset.bmdel]; if (x) toggleBookmark(x.path, x.heading); return; }
+    const bm = e.target.closest('[data-bm]');
+    if (bm) { openBookmarkAt(bookmarks()[+bm.dataset.bm], e.ctrlKey || e.metaKey); return; }
+    const ol = e.target.closest('.outlink');
+    if (ol) { navigate(ol.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
     const b = e.target.closest('.backlink');
     if (b) open(b.dataset.path, { line: +b.dataset.line });
   });
   $$('[data-rtab]').forEach((b) => b.addEventListener('click', () => showRight(b.dataset.rtab)));
+  el.rpane.addEventListener('toggle', (e) => {
+    if (!e.target.classList || !e.target.classList.contains('unlinked')) return;
+    settings.unlinkedOpen = e.target.open; saveSettings();
+    if (e.target.open) fillUnlinked();
+  }, true);
   // 보기 단추만 (#view 도 data-mode 를 가지므로 button 으로 한정 – 아니면 화면 어디를 눌러도 편집기로 포커스가 간다)
   $$('button[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 

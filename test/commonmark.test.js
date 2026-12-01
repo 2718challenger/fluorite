@@ -18,7 +18,7 @@ function run(md) {
   return failed;
 }
 
-const off = Object.fromEntries(['highlight', 'strike', 'wikilink', 'tasklist', 'underline', 'ruby', 'unicode', 'scripts', 'callouts', 'comments', 'tags', 'embeds', 'math', 'footnotes', 'tables'].map((k) => [k, false]));
+const off = Object.fromEntries(['highlight', 'strike', 'wikilink', 'tasklist', 'underline', 'ruby', 'unicode', 'scripts', 'callouts', 'comments', 'tags', 'embeds', 'math', 'footnotes', 'tables', 'frontmatter'].map((k) => [k, false]));
 const pure = run(createParser(off));
 console.log(`[순수 CommonMark] ${spec.tests.length - pure.length}/${spec.tests.length} 통과`);
 pure.forEach((t) => console.log(`  ✗ #${t.number} ${t.section}: ${JSON.stringify(t.markdown)}`));

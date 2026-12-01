@@ -156,5 +156,29 @@ export function fluoriteCompletions(o) {
     };
   }
 
-  return [links, tags, callouts, codeLang, latex, hlColor];
+  // / 명령 (Obsidian 의 슬래시 명령) – 줄 처음이나 띄어쓰기 뒤에서 / 를 치면 명령 목록
+  function slash(ctx) {
+    if (!o.slashCommands || o.slash === false) return null;
+    const m = ctx.matchBefore(/(?:^|[\s(])\/[^\s\/]*$/);
+    if (!m || inCode(ctx.state, ctx.pos) || inMath(ctx.state, ctx.pos)) return null;
+    const at = m.from + m.text.lastIndexOf('/');
+    const query = ctx.state.sliceDoc(at + 1, ctx.pos);
+    const list = o.slashCommands().map((c) => ({
+      label: c.name, detail: c.group, type: 'function', kw: (c.keywords || '') + ' ' + c.id,
+      apply: (view, comp, from, to) => {
+        view.dispatch({ changes: { from: at, to, insert: '' }, selection: { anchor: at } });
+        o.runCommand(c.id);
+      }
+    }));
+    const q = query.toLowerCase();
+    // 이름이 친 글자로 시작하면 맨 앞, 낱말로 들어 있으면 그다음 (filter: false 이면 편집기가 준 순서 그대로 보이므로 직접 정렬)
+    const opts = rank(fuzzy, query, list, (x) => x.label + ' ' + x.kw).map((x, i) => {
+      const l = x.label.toLowerCase();
+      const bonus = !q ? 0 : l.startsWith(q) ? 1000 : (' ' + l).includes(' ' + q) ? 500 : 0;
+      return Object.assign(x, { score: bonus + (x.boost || 0) - i / 1000 });
+    }).sort((a, z) => z.score - a.score);
+    return opts.length ? { from: at + 1, options: opts, filter: false } : null;
+  }
+
+  return [links, tags, callouts, codeLang, latex, hlColor, slash];
 }

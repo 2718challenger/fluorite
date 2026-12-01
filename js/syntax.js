@@ -782,12 +782,130 @@
     embeds: true,      // ![[노트]], ![[그림.png]]
     math: true,        // $수식$, $$수식$$
     footnotes: true,   // 각주 [^1]
+    frontmatter: true, // 맨 앞 ---\n키: 값\n--- 속성 (Obsidian Properties)
     tables: true,      // 표 | a | b | (GFM, 설정에서 끌 수 있음)
     sourceMap: false,
     codeLabels: false, // 코드 블록에 언어 이름 붙이기 (앱 화면용)
     codeLabel: null,   // 언어 이름 → 보일 이름
     katex: null        // KaTeX 객체 (브라우저에서는 window.katex)
   };
+
+  /* ------------------------------------------------------------------
+   * 속성 (YAML 머리말) – Obsidian 의 Properties
+   *   ---
+   *   tags: [수학, 과제]
+   *   aliases:
+   *     - 형석
+   *   ---
+   *   문서 맨 앞에서만, 안이 YAML 처럼 보일 때(키: 값 줄이 하나 이상)만 속성으로 본다.
+   *   (CommonMark 의 "--- 문단 ---" 은 그대로 둔다)
+   * ------------------------------------------------------------------ */
+  var FM_KEY = /^([^\s#:\-][^:]*):(?:[ \t]+(.*?))?[ \t]*$/;
+  var FM_OK = /^(?:[ \t]*|[ \t]*#.*|[^\s#:\-][^:]*:(?:[ \t].*)?|[ \t]*-(?:[ \t].*)?|[ \t]+\S.*)$/;
+  function yamlScalar(s) {
+    s = String(s).trim();
+    if (/^"(.*)"$/.test(s) || /^'(.*)'$/.test(s)) return s.slice(1, -1);
+    if (s === 'true' || s === 'false') return s === 'true';
+    return s;
+  }
+  function parseYamlLite(lines) {
+    var out = [], cur = null;
+    lines.forEach(function (l) {
+      if (!l.trim() || /^\s*#/.test(l)) return;
+      var m = /^\s/.test(l) ? null : FM_KEY.exec(l);
+      if (m) {
+        var v = m[2] == null ? '' : m[2];
+        if (/^\[.*\]$/.test(v)) v = v.slice(1, -1).split(',').map(yamlScalar).filter(function (x) { return x !== ''; });
+        else v = v === '' ? null : yamlScalar(v);
+        cur = [m[1].trim(), v];
+        out.push(cur);
+        return;
+      }
+      var li = /^\s*-\s*(.*)$/.exec(l);
+      if (li && cur) {
+        if (!Array.isArray(cur[1])) cur[1] = cur[1] == null ? [] : [cur[1]];
+        if (li[1].trim()) cur[1].push(yamlScalar(li[1]));
+        return;
+      }
+      if (cur && typeof cur[1] === 'string') cur[1] += ' ' + l.trim();
+    });
+    return out;
+  }
+  /** 글 맨 앞의 속성 → { endLine(닫는 --- 줄 번호), source, entries: [[키, 값]], get(키) } 또는 null */
+  function scanFrontmatter(src) {
+    src = String(src || '');
+    if (src.slice(0, 3) !== '---') return null;
+    var lines = src.slice(0, 40000).split('\n');
+    if (!/^---[ \t]*\r?$/.test(lines[0])) return null;
+    for (var i = 1; i < lines.length && i < 500; i++) {
+      var l = lines[i].replace(/\r$/, '');
+      if (/^(---|\.\.\.)[ \t]*$/.test(l)) {
+        var body = lines.slice(1, i).map(function (x) { return x.replace(/\r$/, ''); });
+        if (!body.some(function (x) { return !/^\s/.test(x) && FM_KEY.test(x); })) return null;
+        if (!body.every(function (x) { return FM_OK.test(x); })) return null;
+        var entries = parseYamlLite(body);
+        return {
+          endLine: i, source: body.join('\n'), entries: entries,
+          get: function (re) {
+            for (var k = 0; k < entries.length; k++) if (re.test(entries[k][0])) return entries[k][1];
+            return null;
+          }
+        };
+      }
+      if (!FM_OK.test(l)) return null;
+    }
+    return null;
+  }
+  // 속성 값 하나 → HTML
+  function propValue(key, x, esc, env) {
+    x = String(x);
+    if (/^(tags?|태그)$/i.test(key)) {
+      var tg = x.replace(/^#/, '');
+      return '<a href="#" class="tag fl-prop-chip" data-tag="' + esc(tg) + '">#' + esc(tg) + '</a>';
+    }
+    var wl = /^\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]$/.exec(x.trim());
+    if (wl) {
+      var target = wl[1].trim(), note = target.split('#')[0];
+      var exists = !(env && typeof env.resolve === 'function' && note) || !!env.resolve(note);
+      return '<a class="internal-link' + (exists ? '' : ' is-unresolved') + '" data-href="' + esc(target) + '" href="#">' + esc(wl[2] || target) + '</a>';
+    }
+    if (/^https?:\/\/\S+$/.test(x)) return '<a href="' + esc(x) + '" class="external-link" target="_blank" rel="noopener">' + esc(x) + '</a>';
+    return '<span class="fl-prop-text">' + esc(x) + '</span>';
+  }
+  /** 속성 표 HTML */
+  function renderProperties(fm, env) {
+    var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var rows = fm.entries.map(function (e) {
+      var k = e[0], v = e[1], val;
+      if (typeof v === 'boolean') val = '<input type="checkbox" disabled' + (v ? ' checked' : '') + '>';
+      else if (v == null) val = '<span class="fl-prop-empty">비어 있음</span>';
+      else if (Array.isArray(v)) val = v.map(function (x) { var h = propValue(k, x, esc, env); return /fl-prop-chip/.test(h) ? h : '<span class="fl-prop-chip">' + h + '</span>'; }).join('');
+      else val = propValue(k, v, esc, env);
+      return '<div class="fl-prop-key">' + esc(k) + '</div><div class="fl-prop-val">' + val + '</div>';
+    }).join('');
+    return '<div class="fl-properties" data-line="0"><div class="fl-properties-title">속성</div><div class="fl-prop-grid">' + rows + '</div></div>';
+  }
+  function frontmatter(md) {
+    md.block.ruler.before('code', 'fl_frontmatter', function (state, startLine, endLine, silent) {
+      if (startLine !== 0 || state.blkIndent !== 0 || state.level !== 0 || state.bMarks[0] !== 0) return false;
+      var fm = scanFrontmatter(state.src);
+      if (!fm || fm.endLine >= endLine) return false;
+      if (silent) return true;
+      var t = state.push('fl_frontmatter', 'div', 0);
+      t.map = [0, fm.endLine + 1];
+      t.meta = fm;
+      t.block = true;
+      state.line = fm.endLine + 1;
+      return true;
+    }, { alt: [] });
+    md.renderer.rules.fl_frontmatter = function (tokens, idx, options, env) {
+      var fm = tokens[idx].meta;
+      var mode = env && env.properties;
+      if (mode === 'hidden' || (env && env.embedded)) return '';
+      if (mode === 'source') return '<pre class="fl-frontmatter-src" data-line="0"><code>' + md.utils.escapeHtml('---\n' + fm.source + '\n---') + '</code></pre>\n';
+      return renderProperties(fm, env) + '\n';
+    };
+  }
 
   function createParser(options) {
     var o = Object.assign({}, DEFAULTS, options || {});
@@ -807,6 +925,7 @@
     if (o.scripts) scripts(md);
     if (o.embeds) embeds(md);
     if (o.math) math(md, o.katex);
+    if (o.frontmatter) frontmatter(md);
     if (o.codeLabels) codeLabels(md, o.codeLabel);
     if (o.sourceMap) sourceMap(md);
     return md;
@@ -815,6 +934,7 @@
   return {
     createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
-    highlightColor: highlightColor, HL_COLORS: HL_COLORS
+    highlightColor: highlightColor, HL_COLORS: HL_COLORS,
+    scanFrontmatter: scanFrontmatter, renderProperties: renderProperties
   };
 });

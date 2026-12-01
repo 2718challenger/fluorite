@@ -7,7 +7,8 @@ import {
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentMore, indentLess, undo, redo } from '@codemirror/commands';
 import {
-  syntaxTree, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, indentUnit, LanguageDescription
+  syntaxTree, ensureSyntaxTree, HighlightStyle, syntaxHighlighting, indentUnit, LanguageDescription,
+  codeFolding, foldGutter, foldKeymap, foldAll, unfoldAll, toggleFold
 } from '@codemirror/language';
 import { markdown, commonmarkLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
@@ -405,6 +406,17 @@ function buildLivePreview(state, opts, range) {
           return false;
         case 'FlCommentBlock': {
           for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) addLine(doc.line(l).from, lineCls('cm-fl-comment-line'));
+          return false;
+        }
+        case 'Frontmatter': {
+          // 속성: 커서가 밖에 있으면 속성 표, 안에 있으면 YAML 원문
+          const first = doc.lineAt(from), last = doc.lineAt(to);
+          const html = opts.renderProperties ? opts.renderProperties(text(from, to)) : '';
+          if (active(first.from, last.to) || !html) {
+            for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-frontmatter' + (l === first.number ? ' is-first' : '') + (l === last.number ? ' is-last' : '')));
+            return false;
+          }
+          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(html, 'cm-fl-properties markdown-preview', 'div') }), true);
           return false;
         }
         case 'MathBlock': {
@@ -956,7 +968,43 @@ const commands = {
     const atStart = from === view.state.doc.lineAt(from).from;
     const pre = (atStart ? '' : '\n') + '$$\n';
     commands.insert(view, pre + sel + '\n$$\n', pre.length + sel.length);
-  }
+  },
+  // 표 넣기: 머리 행의 첫 칸을 골라 둔다
+  insertTable(view, cols = 2, rows = 1) {
+    const { from, to } = view.state.selection.main;
+    const line = view.state.doc.lineAt(from);
+    const pre = from === line.from && !line.text.trim() ? '' : '\n\n';
+    const head = '| ' + Array.from({ length: cols }, (_, i) => '열 ' + (i + 1)).join(' | ') + ' |';
+    const body = Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)).join('\n');
+    const text = pre + head + '\n|' + ' --- |'.repeat(cols) + '\n' + body + '\n';
+    const at = from + pre.length + 2;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: at, head: at + 3 }, scrollIntoView: true, userEvent: 'input' });
+  },
+  insertRule(view) {
+    const { from, to } = view.state.selection.main;
+    const line = view.state.doc.lineAt(from);
+    const pre = from === line.from ? '' : '\n';
+    const text = pre + '---\n';
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: 'input' });
+  },
+  // 글머리 목록 / 번호 목록 켜고 끄기
+  toggleList(view, kind) {
+    const re = kind === 'number' ? /^(\s*)\d{1,9}[.)][ \t]+/ : /^(\s*)[-*+][ \t]+(?!\[[ xX]\])/;
+    const { state } = view;
+    const lines = [];
+    for (const r of state.selection.ranges) for (let l = state.doc.lineAt(r.from).number; l <= state.doc.lineAt(r.to).number; l++) lines.push(state.doc.line(l).text);
+    const all = lines.filter((l) => l.trim()).every((l) => re.test(l.replace(/^(\s{0,3}>[ \t]?)*/, '')));
+    let n = 0;
+    mapSelectedLines(view, keepQuote((line) => {
+      if (all) return line.replace(re, '$1');
+      const ind = /^\s*/.exec(line)[0];
+      const rest = line.slice(ind.length).replace(/^([-*+]|\d{1,9}[.)])[ \t]+/, '');
+      return ind + (kind === 'number' ? (++n) + '. ' : '- ') + rest;
+    }));
+  },
+  foldToggle: (view) => toggleFold(view),
+  foldAll: (view) => foldAll(view),
+  unfoldAll: (view) => unfoldAll(view)
 };
 
 /* ------------------------------------------------------------------
@@ -979,6 +1027,7 @@ export function create(opts) {
     resolveImage: (url) => url,
     renderEmbed: (target) => escHtml(target),
     renderMath: (tex) => escHtml(tex),
+    renderProperties: null,
     renderInline: (src) => escHtml(src),
     renderBlock: (src) => escHtml(src),
     highlightColor: () => null,
@@ -1032,6 +1081,16 @@ export function create(opts) {
     indentUnit.of(o.indent === 'tab' || !o.indent ? '\t' : ' '.repeat(+o.indent)),
     EditorState.tabSize.of(o.indent === 'tab' || !o.indent ? (+o.tabSize || 4) : +o.indent),
     o.focusMode ? focusMode : [],
+    // 접기 (Obsidian 의 제목 접기 · 들여쓰기 접기): 제목은 다음 같은 수준 제목까지, 목록·코드 블록·인용은 통째로
+    codeFolding({ placeholderText: '…' }),
+    o.foldGutter === false ? [] : foldGutter({
+      markerDOM(open) {
+        const m = document.createElement('span');
+        m.className = 'cm-fl-fold-marker' + (open ? ' is-open' : ' is-closed');
+        m.title = open ? '접기' : '펼치기';
+        return m;
+      }
+    }),
     o.typewriter ? typewriter : [],
     o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
     EditorView.contentAttributes.of({ spellcheck: o.spellcheck ? 'true' : 'false' })
@@ -1064,6 +1123,7 @@ export function create(opts) {
     keymap.of([
       { key: 'Tab', run: indentMore, shift: indentLess },
       ...completionKeymap,
+      ...foldKeymap,
       ...searchKeymap,
       ...historyKeymap,
       ...defaultKeymap.filter((k) => !['Mod-i', 'Mod-Enter', 'Mod-[', 'Mod-]'].includes(k.key))

@@ -1039,6 +1039,123 @@ const url = require('url');
   assert.strictEqual(await docNow(), '$a+\\beta x$', '\\beta 뒤 공백');
   ok('수식 기호 팔레트(Ctrl+Alt+M): 찾기·그려진 미리보기, 수식 밖은 $ $ 로, 안에서는 칸 이동, 명령 뒤 공백');
 
+  // 1.10: Obsidian 기능들 ---------------------------------------------------------------
+  await p.setViewportSize({ width: 1440, height: 900 });
+  // 속성(YAML 머리말): 읽기 보기 표, 편집기 위젯/원문, 별칭 링크, tags 속성, 속성 추가
+  await p.evaluate(async () => {
+    await fluorite.createFile('속성 노트.md', '---\ntags: [수학, 과제]\naliases:\n  - 별명노트\n완료: true\n링크: "[[Fluorite 문법 안내]]"\n---\n# 제목\n본문\n');
+    await fluorite.createFile('별칭 참조.md', '[[별명노트]] 를 본다\n');
+    fluorite.open('속성 노트.md'); fluorite.runCommand('view:split');
+  });
+  await p.waitForTimeout(300);
+  const props = await p.evaluate(() => {
+    const f = document.querySelector('#preview .fl-properties');
+    return f && { keys: Array.from(f.querySelectorAll('.fl-prop-key')).map((k) => k.textContent), tags: f.querySelectorAll('a.tag').length, check: !!f.querySelector('input[type=checkbox][checked]'),
+      link: !!f.querySelector('a.internal-link:not(.is-unresolved)'), hr: document.querySelectorAll('#preview hr').length, h: document.querySelector('#preview h1').textContent };
+  });
+  assert.deepStrictEqual(props, { keys: ['tags', 'aliases', '완료', '링크'], tags: 2, check: true, link: true, hr: 0, h: '제목' });
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); }); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$$eval('.cm-fl-properties .fl-prop-key', (k) => k.length), 4, '편집기: 커서가 밖이면 속성 표');
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 5 } }); }); await p.waitForTimeout(150);
+  assert.ok(await p.evaluate(() => document.querySelectorAll('.cm-line.cm-fl-frontmatter').length === 7 && !document.querySelector('.cm-fl-properties')), '커서가 안이면 YAML 원문');
+  await p.evaluate(() => fluorite.open('별칭 참조.md')); await p.waitForTimeout(200);
+  assert.ok(await p.$eval('#preview a.internal-link', (a) => !a.classList.contains('is-unresolved')), '[[별칭]] 이 그 노트로');
+  await p.click('#preview a.internal-link'); await p.waitForTimeout(200);
+  assert.strictEqual(await cur(), '속성 노트.md', '별칭 링크를 누르면 그 노트');
+  await p.evaluate(() => fluorite.runCommand('nav:tags')); await p.waitForTimeout(100);
+  assert.ok(/#과제/.test(await p.$eval('#modal-list', (e) => e.textContent)), '속성 tags 가 태그 목록에');
+  await p.keyboard.press('Escape');
+  await p.evaluate(async () => { await fluorite.createFile('빈 속성.md', '본문만'); fluorite.open('빈 속성.md'); fluorite.runCommand('view:edit'); fluorite.runCommand('note:add-property'); });
+  await p.keyboard.type('status'); await p.keyboard.press('End'); await p.keyboard.type('진행');
+  assert.strictEqual(await docNow(), '---\nstatus: 진행\n---\n본문만', '속성 추가');
+  // CommonMark 의 "--- 문단 ---" 은 속성이 아님
+  await setDoc('---\nFoo\n---\nBar'); await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => !document.querySelector('#preview .fl-properties') && !!document.querySelector('#preview hr')), 'YAML 이 아니면 그대로');
+  ok('속성(YAML 머리말): 읽기·편집 표, 원문 편집, aliases 별칭 링크, tags 속성, 속성 추가 명령, YAML 이 아니면 CommonMark 그대로');
+
+  // 페이지 미리보기
+  await p.evaluate(async () => {
+    await fluorite.createFile('목표.md', '# 목표\n\n## 둘째 절\n둘째 내용\n');
+    await fluorite.createFile('출발.md', '[[목표]] 와 [[목표#둘째 절]] 그리고 [[없는 노트]]. 본문에 목표 라는 말.\n');
+    await fluorite.createFile('언급.md', '여기서 목표를 이야기한다. `목표` 는 코드.\n');
+    fluorite.open('출발.md'); fluorite.runCommand('view:read');
+  });
+  await p.waitForTimeout(250);
+  await p.hover('#preview a.internal-link >> nth=1'); await p.waitForTimeout(700);
+  assert.deepStrictEqual(await p.evaluate(() => { const h = document.querySelector('.hover-popover'); return h && [h.querySelector('.hover-title').textContent, h.querySelector('.hover-body').textContent.trim()]; }), ['목표 › 둘째 절', '둘째 절\n둘째 내용']);
+  await p.mouse.move(5, 5); await p.waitForTimeout(500);
+  assert.strictEqual(await p.$('.hover-popover'), null, '벗어나면 닫힘');
+  await p.evaluate(() => { fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); }); await p.waitForTimeout(250);
+  await p.hover('.cm-fl-wikilink >> nth=0'); await p.waitForTimeout(450);
+  assert.strictEqual(await p.$('.hover-popover'), null, '편집기에서는 그냥 올리면 안 뜸');
+  await p.keyboard.down('Control'); await p.waitForTimeout(300); await p.keyboard.up('Control');
+  assert.ok(await p.$('.hover-popover'), 'Ctrl 을 누르면 뜸');
+  await p.mouse.move(5, 5); await p.waitForTimeout(500);
+  ok('페이지 미리보기: 읽기 보기 링크에 올리면(제목 링크는 그 절만), 편집기에서는 Ctrl, 벗어나면 닫힘');
+
+  // 나가는 링크 · 링크되지 않은 언급 · 북마크
+  await p.evaluate(() => fluorite.runCommand('view:outgoing')); await p.waitForTimeout(150);
+  assert.deepStrictEqual(await p.$$eval('#rpane .outlink', (x) => x.map((e) => e.textContent + (e.classList.contains('is-unresolved') ? '(없음)' : ''))), ['목표', '없는 노트(없음)']);
+  await p.evaluate(() => { fluorite.open('목표.md'); fluorite.runCommand('view:backlinks'); }); await p.waitForTimeout(200);
+  await p.click('#rpane details.unlinked summary'); await p.waitForTimeout(200);
+  assert.ok(await p.$$eval('#rpane .unlinked-item', (x) => x.some((e) => /언급/.test(e.textContent))), '링크되지 않은 언급');
+  await p.click('#rpane .unlinked-item:has-text("언급") .unlinked-link'); await p.waitForTimeout(200);
+  assert.strictEqual(await p.evaluate(() => fluorite.files().get('언급.md').content), '여기서 [[목표]]를 이야기한다. `목표` 는 코드.\n', '코드 안은 그대로, 언급만 링크로');
+  await p.evaluate(() => { fluorite.runCommand('bookmark:toggle'); fluorite.open('출발.md'); fluorite.runCommand('bookmark:toggle'); fluorite.runCommand('view:bookmarks'); }); await p.waitForTimeout(150);
+  assert.deepStrictEqual(await p.$$eval('#rpane .bookmark-name', (x) => x.map((e) => e.textContent)), ['목표', '출발']);
+  await p.evaluate(() => fluorite.rename('출발.md', '출발점.md')); await p.waitForTimeout(200);
+  assert.deepStrictEqual(await p.$$eval('#rpane .bookmark-name', (x) => x.map((e) => e.textContent)), ['목표', '출발점'], '이름을 바꿔도 북마크 유지');
+  await p.click('#rpane .bookmark-item >> nth=0'); await p.waitForTimeout(150);
+  assert.strictEqual(await cur(), '목표.md', '북마크를 누르면 열림');
+  ok('나가는 링크(없는 노트 포함), 링크되지 않은 언급 → [[링크]], 북마크 넣기·이름 바꿔도 유지·열기');
+
+  // 템플릿
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="files"]'); await p.click('.settings-body button:has-text("예시 템플릿 만들기")'); await p.waitForTimeout(300);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await p.evaluate(async () => { await fluorite.createFile('새 회의.md', '---\ntags: [기존]\n---\n'); fluorite.open('새 회의.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.evaluate(() => fluorite.runCommand('template:insert')); await p.waitForTimeout(150);
+  await p.keyboard.type('회의록'); await p.waitForTimeout(100); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+  const today = await p.evaluate(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); });
+  assert.strictEqual(await docNow(), '---\ntags: [기존]\n날짜: ' + today + '\n---\n# 새 회의\n\n- 참석: \n- 안건: \n\n## 정리\n\n- [ ] \n', '템플릿: {{title}} {{date}}, 없는 속성만 합침');
+  ok('템플릿: 예시 만들기, 템플릿 넣기({{title}} · {{date}}), 속성은 없는 키만 합침');
+
+  // / 명령 · 목록 · 접기
+  await setDoc('앞 글\n'); await p.keyboard.type('/표', { delay: 30 }); await p.waitForTimeout(300);
+  assert.strictEqual(await p.$eval('.cm-tooltip-autocomplete li', (l) => l.querySelector('.cm-completionLabel').textContent), '표 넣기');
+  await p.keyboard.press('Enter'); await p.waitForTimeout(150); await p.keyboard.type('이름');
+  assert.strictEqual(await docNow(), '앞 글\n| 이름 | 열 2 |\n| --- | --- |\n|  |  |\n', '/표 → 표 넣기');
+  await setDoc('https://a.com/b'); await p.keyboard.type('c'); await p.waitForTimeout(200);
+  assert.strictEqual(await p.$('.cm-tooltip-autocomplete'), null, '주소 안의 / 는 명령이 아님');
+  await setDoc('하나\n둘', 0); await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); fluorite.runCommand('fmt:numbered'); });
+  assert.strictEqual(await docNow(), '1. 하나\n2. 둘');
+  await setDoc('# 가\n내용1\n## 나\n내용2\n# 다\n내용3', 0);
+  await p.evaluate(() => fluorite.runCommand('editor:fold-toggle')); await p.waitForTimeout(150);
+  assert.deepStrictEqual(await p.$$eval('.cm-line', (l) => l.map((e) => e.textContent)), ['# 가…', '다', '내용3'], '제목 접기는 다음 같은 수준 제목까지');
+  await p.evaluate(() => fluorite.runCommand('editor:unfold-all')); await p.waitForTimeout(100);
+  assert.strictEqual(await p.$$eval('.cm-line', (l) => l.length), 6);
+  await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(200);
+  await p.hover('#preview h1 >> nth=0'); await p.click('#preview h1 >> nth=0 >> .heading-fold'); await p.waitForTimeout(100);
+  assert.deepStrictEqual(await p.$$eval('#preview > *', (x) => x.map((e) => e.tagName + (e.classList.contains('fl-fold-hidden') ? '-' : ''))), ['H1', 'P-', 'H2-', 'P-', 'H1', 'P'], '읽기 보기 제목 접기');
+  await p.evaluate(() => fluorite.runCommand('editor:unfold-all'));
+  ok('/ 명령(표 넣기 · 주소 안은 제외), 번호 목록, 편집기 제목 접기·모두 펼치기, 읽기 보기 제목 접기');
+
+  // 고른 글 옮기기 · 노트 합치기
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await setDoc('머리\n## 옮길 절\n옮길 내용\n끝', 3); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 3, head: 17 } }));
+  await p.evaluate(() => fluorite.runCommand('note:extract')); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$eval('#modal-input', (e) => e.value), '옮길 절', '제목을 이름으로 제안');
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  assert.strictEqual(await docNow(), '머리\n[[옮길 절]]끝');
+  assert.strictEqual(await p.evaluate(() => fluorite.files().get('옮길 절.md').content), '옮길 내용\n');
+  await p.evaluate(async () => { await fluorite.createFile('합칠 원본.md', '---\ntags: [원본]\n---\n원본 내용\n'); await fluorite.createFile('받는 노트.md', '받는 내용\n'); await fluorite.createFile('가리킴.md', '[[합칠 원본]] 과 [[합칠 원본#절|별칭]]\n'); fluorite.open('합칠 원본.md'); });
+  await p.evaluate(() => fluorite.runCommand('note:merge')); await p.waitForTimeout(150);
+  await p.keyboard.type('받는'); await p.waitForTimeout(150); await p.keyboard.press('Enter'); await p.waitForTimeout(200);
+  await p.click('#modal-list .suggestion >> nth=0'); await p.waitForTimeout(400);
+  assert.deepStrictEqual(await p.evaluate(() => [fluorite.current, fluorite.files().get('받는 노트.md').content, fluorite.files().has('합칠 원본.md'), fluorite.files().get('가리킴.md').content]),
+    ['받는 노트.md', '---\ntags: [원본]\n---\n받는 내용\n\n원본 내용\n', false, '[[받는 노트]] 과 [[받는 노트#절|별칭]]\n']);
+  ok('고른 글을 새 노트로 옮기기(제목 → 이름, 링크 남김), 노트 합치기(속성 합침 · 링크 바꿈 · 원본 지움)');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

@@ -1117,3 +1117,49 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .sym-tex { font-size: 12px; color: var(--text-muted); }
 /* 설정 창 위에서 띄우는 확인·입력 창(설정 초기화 등)이 설정 창 뒤에 숨지 않게 */
 #modal { z-index: 55; }
+
+/* 속성 – 편집기 (원문 줄 · 위젯) */
+.cm-line.cm-fl-frontmatter { font-family: var(--font-mono); font-size: .875em; background: var(--code-bg); color: var(--text-muted); }
+.cm-line.cm-fl-frontmatter.is-first { border-top-left-radius: var(--radius-s); border-top-right-radius: var(--radius-s); padding-top: 2px; }
+.cm-line.cm-fl-frontmatter.is-last { border-bottom-left-radius: var(--radius-s); border-bottom-right-radius: var(--radius-s); padding-bottom: 2px; }
+.cm-fl-properties { cursor: text; }
+.cm-fl-properties .fl-properties { margin: 0 0 .6em; }
+/* 나가는 링크 · 북마크 · 링크되지 않은 언급 */
+.outlink, .bookmark-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: var(--radius-s); cursor: pointer; font-size: var(--font-ui-small); color: var(--text-normal); }
+.outlink:hover, .bookmark-item:hover { background: var(--bg-hover); }
+.outlink .svg-icon, .bookmark-item .svg-icon { width: 14px; height: 14px; color: var(--text-faint); flex: none; }
+.outlink.is-unresolved { color: var(--text-muted); }
+.outlink-sub { color: var(--text-faint); font-size: 12px; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-item.is-active { background: var(--bg-active, var(--bg-hover)); }
+.bookmark-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-del { margin-left: auto; border: 0; background: none; color: var(--text-faint); cursor: pointer; padding: 2px; border-radius: 3px; opacity: 0; display: flex; }
+.bookmark-item:hover .bookmark-del, .bookmark-del:focus-visible { opacity: 1; }
+.bookmark-del:hover { color: var(--text-normal); background: var(--bg-modifier-hover, rgba(127,127,127,.15)); }
+.unlinked { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; }
+.unlinked summary { cursor: pointer; font-size: var(--font-ui-small); color: var(--text-muted); font-weight: 600; padding: 4px 8px; }
+.unlinked-link { margin-left: auto; padding: 1px 8px; font-size: 12px; }
+/* 페이지 미리보기 */
+.hover-popover { position: fixed; z-index: 48; max-height: min(380px, 70vh); display: flex; flex-direction: column; background: var(--bg-primary); color: var(--text-normal);
+  border: 1px solid var(--border); border-radius: var(--radius-m, 8px); box-shadow: 0 10px 30px rgba(0,0,0,.25); overflow: hidden; }
+.hover-title { flex: none; padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border); cursor: pointer; background: var(--bg-secondary); }
+.hover-title:hover { color: var(--text-accent); }
+.hover-body { overflow: auto; padding: 10px 16px; font-size: calc(var(--font-size) * .88); }
+.hover-empty { color: var(--text-muted); font-size: var(--font-ui-small); }
+/* 접기: 편집기 화살표는 마우스를 올릴 때만 (Obsidian 처럼) */
+.cm-editor .cm-gutters { background: transparent !important; border-right: 0 !important; color: var(--text-faint); }
+.cm-foldGutter .cm-gutterElement { display: flex; align-items: flex-end; justify-content: center; width: 14px; cursor: pointer; padding-bottom: .62em; box-sizing: border-box; }
+.cm-fl-fold-marker { display: inline-block; width: 6px; height: 6px; border-right: 1.6px solid var(--text-faint); border-bottom: 1.6px solid var(--text-faint); transform: rotate(45deg) translate(-1px, -1px); opacity: 0; transition: opacity .12s, transform .12s; }
+.cm-fl-fold-marker.is-closed { transform: rotate(-45deg); opacity: 1; border-color: var(--text-accent); }
+.cm-editor:hover .cm-fl-fold-marker, .cm-fl-fold-marker:hover { opacity: 1; }
+.cm-foldPlaceholder { background: var(--bg-secondary); border: 1px solid var(--border); color: var(--text-muted); border-radius: 4px; padding: 0 6px; margin: 0 4px; cursor: pointer; }
+/* 읽기 보기 제목 접기 */
+.markdown-preview > h1, .markdown-preview > h2, .markdown-preview > h3, .markdown-preview > h4, .markdown-preview > h5, .markdown-preview > h6 { position: relative; }
+.heading-fold { position: absolute; left: -20px; top: 50%; width: 16px; height: 16px; margin-top: -8px; cursor: pointer; opacity: 0; transition: opacity .12s; border-radius: 3px; }
+.heading-fold::before { content: ''; position: absolute; left: 5px; top: 3px; width: 6px; height: 6px; border-right: 1.6px solid var(--text-faint); border-bottom: 1.6px solid var(--text-faint); transform: rotate(45deg); }
+.is-folded > .heading-fold::before { transform: rotate(-45deg); left: 3px; top: 5px; border-color: var(--text-accent); }
+.markdown-preview > :hover > .heading-fold, .is-folded > .heading-fold { opacity: 1; }
+.heading-fold:hover { background: var(--bg-hover); }
+.markdown-preview .is-folded::after { content: ' …'; color: var(--text-faint); font-weight: 400; }
+.fl-fold-hidden { display: none !important; }
+/* 줄 번호가 없을 때 접기 화살표는 글 왼쪽 여백으로 (본문이 제목과 같은 줄에 서게) */
+.cm-editor .cm-gutters:not(:has(.cm-lineNumbers)) { margin-left: -14px; }

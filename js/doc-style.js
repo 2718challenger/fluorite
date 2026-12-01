@@ -103,7 +103,17 @@
     '.markdown-preview .footnote-ref a{text-decoration:none}',
     '.markdown-preview .footnotes-sep{margin:2em 0 1em}',
     '.markdown-preview .footnotes{font-size:.9em;color:var(--text-muted)}',
-    '.markdown-preview .footnote-backref{text-decoration:none}'
+    '.markdown-preview .footnote-backref{text-decoration:none}',
+    // 속성 (YAML 머리말)
+    '.markdown-preview .fl-properties{border:1px solid var(--border);border-radius:6px;padding:8px 12px;margin:0 0 1.4em;font-size:.875em;line-height:1.5}',
+    '.markdown-preview .fl-properties-title{color:var(--text-muted);font-size:.85em;font-weight:600;margin-bottom:6px}',
+    '.markdown-preview .fl-properties.is-collapsed .fl-properties-title{margin:0}',
+    '.markdown-preview .fl-prop-grid{display:grid;grid-template-columns:minmax(72px,max-content) 1fr;gap:4px 16px;align-items:center}',
+    '.markdown-preview .fl-prop-key{color:var(--text-muted);overflow-wrap:anywhere}',
+    '.markdown-preview .fl-prop-val{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0;overflow-wrap:anywhere}',
+    '.markdown-preview .fl-prop-chip{display:inline-block;padding:0 8px;border-radius:999px;background:var(--code-bg);border:1px solid var(--border);text-decoration:none}',
+    '.markdown-preview .fl-prop-empty{color:var(--text-faint)}',
+    '.markdown-preview .fl-frontmatter-src{color:var(--text-muted)}'
   ].join('\n');
 
   // 내보낸 HTML 문서가 앱 없이도 보이도록 라이트 테마 변수를 함께 넣는다.

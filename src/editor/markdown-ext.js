@@ -49,7 +49,8 @@ export const FluoriteMarkdown = {
     { name: 'MathBlock', block: true },
     { name: 'MathText' },
     { name: 'FootnoteRef', style: t.link },
-    { name: 'FootnoteLabel', style: t.labelName }
+    { name: 'FootnoteLabel', style: t.labelName },
+    { name: 'Frontmatter', block: true, style: t.meta }
   ],
   parseInline: [
     {
@@ -194,6 +195,7 @@ export const FluoriteMarkdown = {
     }
   ],
   parseBlock: [
+    frontmatterBlock(),
     fencedBlock('MathBlock', '$$'),
     fencedBlock('FlCommentBlock', '%%')
   ]
@@ -220,6 +222,42 @@ function script(name, code) {
       }
       return -1;
     }
+  };
+}
+
+// 맨 앞의 YAML 속성 (---\n키: 값\n---) – js/syntax.js 의 scanFrontmatter 와 같은 규칙
+const FM_KEY = /^([^\s#:\-][^:]*):(?:[ \t]+(.*?))?[ \t]*$/;
+const FM_OK = /^(?:[ \t]*|[ \t]*#.*|[^\s#:\-][^:]*:(?:[ \t].*)?|[ \t]*-(?:[ \t].*)?|[ \t]+\S.*)$/;
+/** 닫는 --- 줄 번호(0부터) 또는 -1 */
+export function frontmatterEnd(src) {
+  if (src.slice(0, 3) !== '---') return -1;
+  const lines = src.split('\n');
+  if (!/^---[ \t]*$/.test(lines[0])) return -1;
+  for (let i = 1; i < lines.length && i < 500; i++) {
+    if (/^(---|\.\.\.)[ \t]*$/.test(lines[i])) {
+      const body = lines.slice(1, i);
+      return body.some((x) => !/^\s/.test(x) && FM_KEY.test(x)) && body.every((x) => FM_OK.test(x)) ? i : -1;
+    }
+    if (!FM_OK.test(lines[i])) return -1;
+  }
+  return -1;
+}
+function frontmatterBlock() {
+  return {
+  name: 'Frontmatter',
+  before: 'HorizontalRule',
+  parse(cx, line) {
+    if (cx.lineStart !== 0 || line.text.slice(0, 3) !== '---' || cx.parentType().name !== 'Document') return false;
+    const src = cx.input.read(0, Math.min(cx.input.length, 40000));
+    const endLine = frontmatterEnd(src);
+    if (endLine < 0) return false;
+    const lines = src.split('\n');
+    let end = 0;
+    for (let i = 0; i <= endLine; i++) end += lines[i].length + 1;
+    for (let i = 0; i <= endLine; i++) cx.nextLine();
+    cx.addElement(cx.elt('Frontmatter', 0, end - 1));
+    return true;
+  }
   };
 }
 
