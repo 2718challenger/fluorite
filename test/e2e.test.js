@@ -351,6 +351,8 @@ const url = require('url');
   await p.keyboard.press('Control+Shift+B');
   assert.ok((await p.$eval('.hotkey-row .hotkey-chip', (x) => x.textContent)).includes('Shift'));
   await p.keyboard.press('Escape');
+  assert.ok(await p.$eval('#settings', (x) => x.hidden || x.classList.contains('is-closing')), 'Esc 로 바로 닫히기 시작');
+  await p.waitForTimeout(200);                       // 닫히는 애니메이션(0.12초)
   assert.ok(await p.$eval('#settings', (x) => x.hidden));
   ok('설정 창(Ctrl+,): 편집기·모양·파일·단축키 항목 바꾸기');
 
@@ -1135,7 +1137,7 @@ const url = require('url');
   await p.evaluate(() => fluorite.runCommand('editor:unfold-all')); await p.waitForTimeout(100);
   assert.strictEqual(await p.$$eval('.cm-line', (l) => l.length), 6);
   await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(200);
-  await p.hover('#preview h1 >> nth=0'); await p.click('#preview h1 >> nth=0 >> .heading-fold'); await p.waitForTimeout(100);
+  await p.hover('#preview h1 >> nth=0'); await p.click('#preview h1 >> nth=0 >> .heading-fold'); await p.waitForTimeout(250);
   assert.deepStrictEqual(await p.$$eval('#preview > *', (x) => x.map((e) => e.tagName + (e.classList.contains('fl-fold-hidden') ? '-' : ''))), ['H1', 'P-', 'H2-', 'P-', 'H1', 'P'], '읽기 보기 제목 접기');
   await p.evaluate(() => fluorite.runCommand('editor:unfold-all'));
   ok('/ 명령(표 넣기 · 주소 안은 제외), 번호 목록, 편집기 제목 접기·모두 펼치기, 읽기 보기 제목 접기');
@@ -1155,6 +1157,33 @@ const url = require('url');
   assert.deepStrictEqual(await p.evaluate(() => [fluorite.current, fluorite.files().get('받는 노트.md').content, fluorite.files().has('합칠 원본.md'), fluorite.files().get('가리킴.md').content]),
     ['받는 노트.md', '---\ntags: [원본]\n---\n받는 내용\n\n원본 내용\n', false, '[[받는 노트]] 과 [[받는 노트#절|별칭]]\n']);
   ok('고른 글을 새 노트로 옮기기(제목 → 이름, 링크 남김), 노트 합치기(속성 합침 · 링크 바꿈 · 원본 지움)');
+
+  // 애니메이션: 열 때 짧게 나타나고, 닫을 때는 바로 눌리지 않게 한 뒤 사라짐. 설정에서 끄면 바로
+  const animsOf = (sel) => p.evaluate((q) => { const e = document.querySelector(q); return e ? e.getAnimations({ subtree: true }).map((x) => x.animationName || x.transitionProperty) : []; }, sel);
+  await p.keyboard.press('Control+p'); await p.waitForTimeout(20);
+  assert.deepStrictEqual((await animsOf('#modal')).sort(), ['fl-fade-in', 'fl-pop-in'], '팔레트가 열리며 나타남');
+  await p.waitForTimeout(200);
+  await p.keyboard.press('Escape');
+  assert.deepStrictEqual(await p.evaluate(() => { const m = document.querySelector('#modal'); return [m.hidden, m.classList.contains('is-closing'), getComputedStyle(m).pointerEvents]; }), [false, true, 'none'], '닫히는 동안 눌리지 않음');
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => document.querySelector('#modal').hidden), '짧게 사라진 뒤 숨김');
+  await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar')); await p.waitForTimeout(60);
+  const midW = await p.evaluate(() => document.querySelector('#left').getBoundingClientRect().width);
+  await p.waitForTimeout(300);
+  assert.ok(midW > 0 && midW < 260 && (await p.evaluate(() => document.querySelector('#left').getBoundingClientRect().width)) === 0, '사이드바가 미끄러지듯 닫힘 ' + midW);
+  await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar')); await p.waitForTimeout(300);
+  await p.evaluate(async () => { await fluorite.createFile('애니.md', '> [!tip]- 접힌 팁\n> 숨은 내용\n'); fluorite.open('애니.md'); fluorite.runCommand('view:read'); }); await p.waitForTimeout(250);
+  await p.click('#preview details > summary'); await p.waitForTimeout(20);
+  assert.ok(await p.evaluate(() => { const d = document.querySelector('#preview details'); return d.open && d.classList.contains('is-opening'); }), '콜아웃 펼침');
+  await p.waitForTimeout(300); await p.click('#preview details > summary'); await p.waitForTimeout(20);
+  assert.ok(await p.evaluate(() => { const d = document.querySelector('#preview details'); return d.open && d.classList.contains('is-closing'); }), '콜아웃 접는 중');
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => !document.querySelector('#preview details').open), '콜아웃 접힘');
+  await setS('animations', false); await p.reload(); await p.waitForFunction(() => window.fluorite && window.fluorite.current);
+  await p.keyboard.press('Control+p'); await p.waitForTimeout(20); await p.keyboard.press('Escape');
+  assert.deepStrictEqual(await p.evaluate(() => [document.body.classList.contains('no-anim'), document.querySelector('#modal').hidden]), [true, true], '끄면 바로 닫힘');
+  await setS('animations', true);
+  ok('애니메이션: 팔레트 나타나기·닫히는 동안 눌림 막기, 사이드바 미끄러짐, 콜아웃 펼치기·접기, 설정에서 끄면 바로');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

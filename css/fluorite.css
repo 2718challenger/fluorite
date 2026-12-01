@@ -1163,3 +1163,61 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .fl-fold-hidden { display: none !important; }
 /* 줄 번호가 없을 때 접기 화살표는 글 왼쪽 여백으로 (본문이 제목과 같은 줄에 서게) */
 .cm-editor .cm-gutters:not(:has(.cm-lineNumbers)) { margin-left: -14px; }
+
+/* ---------- 애니메이션 (Obsidian 정도: 열 때 0.15초 안팎, 닫을 때 0.1초) ---------- */
+:root { --anim-fast: 100ms; --anim-mid: 150ms; --anim-slow: 200ms; --anim-ease: cubic-bezier(.2, .8, .2, 1); --anim-ease-in: cubic-bezier(.4, 0, .8, .2); }
+@keyframes fl-fade-in { from { opacity: 0; } }
+@keyframes fl-fade-out { to { opacity: 0; } }
+@keyframes fl-pop-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
+@keyframes fl-pop-out { to { opacity: 0; transform: translateY(-4px) scale(.985); } }
+@keyframes fl-menu-in { from { opacity: 0; transform: scale(.97); } }
+@keyframes fl-slide-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes fl-slide-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes fl-notice-in { from { opacity: 0; transform: translateX(14px); } }
+/* 명령 팔레트·입력 창·설정 창 */
+.modal-backdrop:not([hidden]) { animation: fl-fade-in var(--anim-mid) var(--anim-ease); }
+.modal-backdrop:not([hidden]) > .prompt, .modal-backdrop:not([hidden]) > .settings-modal { animation: fl-pop-in var(--anim-mid) var(--anim-ease); }
+.modal-backdrop.is-closing { animation: fl-fade-out var(--anim-fast) var(--anim-ease-in) forwards; pointer-events: none; }
+.modal-backdrop.is-closing > .prompt, .modal-backdrop.is-closing > .settings-modal { animation: fl-pop-out var(--anim-fast) var(--anim-ease-in) forwards; }
+/* 메뉴 */
+.menu:not([hidden]) { animation: fl-menu-in var(--anim-fast) var(--anim-ease); transform-origin: top left; }
+.menu.is-closing { animation: fl-fade-out 90ms var(--anim-ease-in) forwards; pointer-events: none; }
+/* 페이지 미리보기 · 자동완성 · 말풍선 */
+.hover-popover { animation: fl-pop-in var(--anim-mid) var(--anim-ease); }
+.hover-popover.is-closing { animation: fl-fade-out var(--anim-fast) var(--anim-ease-in) forwards; pointer-events: none; }
+.cm-tooltip-autocomplete, .cm-tooltip.cm-fl-math-tip-wrap, .cm-fl-math-tip { animation: fl-fade-in var(--anim-fast) var(--anim-ease); }
+/* 알림 */
+.notice { animation: fl-notice-in var(--anim-slow) var(--anim-ease); }
+.notice.is-leaving { opacity: 0; transform: translateX(14px); transition: opacity .2s, transform .2s; }
+/* 그래프 */
+.graph-view { animation: fl-fade-in var(--anim-mid) var(--anim-ease); }
+/* 사이드바: 열고 닫을 때 미끄러지듯 (내용은 접히지 않고 잘린다) */
+@media (min-width: 641px) {
+  .app { transition: grid-template-columns var(--anim-slow) var(--anim-ease); }
+}
+/* 접는 콜아웃 (읽기 보기) */
+.markdown-preview details.is-opening > .callout-content { animation: fl-slide-in var(--anim-mid) var(--anim-ease); }
+.markdown-preview details.is-closing > .callout-content { animation: fl-slide-out var(--anim-fast) var(--anim-ease-in) forwards; }
+.markdown-preview details.callout > summary::after { transition: transform var(--anim-mid) var(--anim-ease); }
+.markdown-preview details.is-closing > summary::after { transform: rotate(-45deg); }
+/* 읽기 보기 제목 접기 */
+.fl-unfolding { animation: fl-slide-in var(--anim-mid) var(--anim-ease); }
+.fl-folding { animation: fl-slide-out var(--anim-fast) var(--anim-ease-in) forwards; }
+.is-folded > .heading-fold::before, .heading-fold::before { transition: transform var(--anim-mid) var(--anim-ease), left var(--anim-mid), top var(--anim-mid); }
+/* 파일 목록 폴더 */
+.tree-children.is-opening { animation: fl-slide-in var(--anim-mid) var(--anim-ease); }
+.tree-children.is-closing { animation: fl-slide-out var(--anim-fast) var(--anim-ease-in) forwards; }
+.tree-item .chev { transition: transform var(--anim-mid) var(--anim-ease); }
+/* 휴대폰 서랍: 왼쪽에서 밀려 나오고, 뒤는 서서히 어두워진다 */
+@media (max-width: 640px) {
+  .app .ribbon, .app .sidebar-left { display: flex; position: fixed; top: var(--titlebar-h); bottom: 0; z-index: 31;
+    transform: translateX(calc(-1 * (var(--ribbon-w) + var(--left-w)) - 24px)); visibility: hidden;
+    transition: transform var(--anim-slow) var(--anim-ease), visibility 0s linear var(--anim-slow); }
+  .app .ribbon { left: 0; width: var(--ribbon-w); }
+  .app .sidebar-left { left: var(--ribbon-w); width: var(--left-w); box-shadow: var(--shadow-l); }
+  .app:not(.no-left) .ribbon, .app:not(.no-left) .sidebar-left { transform: none; visibility: visible; transition: transform var(--anim-slow) var(--anim-ease); }
+  .app::after { content: ''; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 30; opacity: 0; pointer-events: none; transition: opacity var(--anim-slow) var(--anim-ease); }
+  .app:not(.no-left)::after { opacity: 1; pointer-events: auto; }
+}
+/* 애니메이션 끄기 (설정 · 동작 줄이기) */
+body.no-anim *, body.no-anim *::before, body.no-anim *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; }

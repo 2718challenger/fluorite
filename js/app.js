@@ -1052,6 +1052,19 @@
     foldedHeads.set(current, set);
     h.classList.toggle('is-folded', fold);
   }
+  // 접고 펼 때: 새로 보이는 것은 내려오며 나타나고, 감출 것은 짧게 사라진 뒤 감춘다
+  function toggleHeadingFoldAnimated(h) {
+    const kids = Array.from(el.preview.children);
+    const before = new Set(kids.filter((k) => k.classList.contains('fl-fold-hidden')));
+    toggleHeadingFold(h);
+    applyHeadingFolds();
+    if (!animOn()) return;
+    const hiding = kids.filter((k) => k.classList.contains('fl-fold-hidden') && !before.has(k));
+    kids.filter((k) => before.has(k) && !k.classList.contains('fl-fold-hidden')).forEach((k) => flash(k, 'fl-unfolding', 220));
+    if (!hiding.length) return;
+    hiding.forEach((k) => { k.classList.remove('fl-fold-hidden'); k.classList.add('fl-folding'); });
+    setTimeout(() => { hiding.forEach((k) => k.classList.remove('fl-folding')); applyHeadingFolds(); }, 110);
+  }
   function foldAllHeadings(on) {
     for (const h of el.preview.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')) toggleHeadingFold(h, on);
     applyHeadingFolds();
@@ -1712,6 +1725,26 @@
   /* ------------------------------------------------------------------
    * 알림 · 메뉴 · 모달
    * ------------------------------------------------------------------ */
+  /* 애니메이션 – 여닫을 때 짧게 (Obsidian 정도). 설정에서 끄거나 운영체제의 ‘동작 줄이기’를 따른다 */
+  function animOn() { return !document.body.classList.contains('no-anim'); }
+  function showNode(node) { clearTimeout(node._hideT); node.classList.remove('is-closing'); node.hidden = false; }
+  // 닫을 때: 바로 눌리지 않게 하고(is-closing), 짧게 사라진 뒤 hidden
+  function hideNode(node, ms = 110) {
+    if (node.hidden) return;
+    clearTimeout(node._hideT);
+    if (!animOn()) { node.classList.remove('is-closing'); node.hidden = true; return; }
+    node.classList.add('is-closing');
+    node._hideT = setTimeout(() => { node.classList.remove('is-closing'); node.hidden = true; }, ms);
+  }
+  function isShown(node) { return !node.hidden && !node.classList.contains('is-closing'); }
+  // 잠깐 붙였다 떼는 애니메이션 표시 (is-opening 등)
+  function flash(node, cls, ms = 260) {
+    if (!node || !animOn()) return;
+    node.classList.add(cls);
+    clearTimeout(node['_t' + cls]);
+    node['_t' + cls] = setTimeout(() => node.classList.remove(cls), ms);
+  }
+
   function notice(msg, ms = 3200) {
     for (const old of el.notices.children) if (old.textContent === msg && !old.classList.contains('is-leaving')) return;   // 같은 알림이 이미 떠 있으면 또 띄우지 않는다
     const n = document.createElement('div');
@@ -1728,7 +1761,7 @@
       return '<button class="menu-item' + (it.danger ? ' is-danger' : '') + '" data-i="' + i + '">' + (it.icon ? flIcon(it.icon, 15) : '') +
         '<span>' + esc(it.title) + '</span>' + (it.checked ? '<span class="check">' + flIcon('check', 14) + '</span>' : '') + '</button>';
     }).join('');
-    el.menu.hidden = false;
+    showNode(el.menu);
     const r = el.menu.getBoundingClientRect();
     el.menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
     el.menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
@@ -1739,7 +1772,7 @@
       items[+b.dataset.i].run();
     };
   }
-  const hideMenu = () => { el.menu.hidden = true; };
+  const hideMenu = () => hideNode(el.menu, 90);
 
   /* 퍼지 검색 (한글 초성 지원) */
   const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
@@ -1789,7 +1822,7 @@
     open(cfg) {
       this.cfg = cfg;
       this.returnFocus = document.activeElement;
-      el.modal.hidden = false;
+      showNode(el.modal);
       el.modalInput.value = cfg.value || '';
       el.modalInput.placeholder = cfg.placeholder || '';
       el.modalInput.readOnly = !!cfg.readOnly;
@@ -1802,7 +1835,7 @@
     },
     close(restore = true) {
       if (!this.cfg) return;
-      el.modal.hidden = true;
+      hideNode(el.modal);
       this.cfg = null;
       if (restore && this.returnFocus && document.contains(this.returnFocus)) this.returnFocus.focus({ preventScroll: true });
     },
@@ -2208,7 +2241,15 @@
     try { body = md.render(text, { resolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }); } finally { embedDepth--; }
     return { title: baseName(path) + (hash >= 0 ? ' › ' + target.slice(hash + 1) : ''), path, html: sanitize(body) || '<div class="hover-empty">빈 노트입니다.</div>' };
   }
-  function hideHover() { clearTimeout(hover.timer); clearTimeout(hover.hideTimer); if (hover.el) { hover.el.remove(); hover.el = null; } }
+  function hideHover() {
+    clearTimeout(hover.timer); clearTimeout(hover.hideTimer);
+    const old = hover.el;
+    hover.el = null;
+    if (!old) return;
+    if (!animOn()) { old.remove(); return; }
+    old.classList.add('is-closing');
+    setTimeout(() => old.remove(), 110);
+  }
   const scheduleHideHover = () => { clearTimeout(hover.hideTimer); hover.hideTimer = setTimeout(hideHover, 300); };
   function showHover(anchor, target) {
     if (settings.hoverPreview === false || !target || !document.contains(anchor)) return;
@@ -2886,6 +2927,9 @@
     document.body.classList.toggle('no-code-label', settings.codeLabel === false);
     document.body.classList.toggle('no-mobile-toolbar', settings.mobileToolbar === false);
     document.body.classList.toggle('fl-heading-numbers', !!settings.headingNumbers);
+    let reduce = false;
+    try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* 그대로 */ }
+    document.body.classList.toggle('no-anim', settings.animations === false || reduce);
     root.setProperty('--p-spacing', (settings.paragraphSpacing == null ? 1 : settings.paragraphSpacing) + 'em');
     root.setProperty('--tab-size', String(+settings.tabSize || 4));
     let userCss = document.getElementById('fl-user-css');
@@ -2900,7 +2944,7 @@
   const sEl = { root: $('#settings'), nav: $('#settings-nav'), body: $('#settings-body') };
   let settingsTab = 'general';
   let recording = null;            // 단축키 녹화 중인 명령 id
-  const settingsOpen = () => !sEl.root.hidden;
+  const settingsOpen = () => isShown(sEl.root);
 
   function h(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -3308,6 +3352,7 @@
       item('테마', '시스템을 고르면 Windows 의 다크/라이트 설정을 따릅니다.',
         dropdown('theme', [['null', '시스템 설정 따르기'], ['dark', '다크'], ['light', '라이트']], 'null', applyTheme)),
       item('강조색', '체크박스·링크·태그·활성 탭 등에 쓰는 색입니다. 기본은 형석 그린입니다.', accentRow),
+      item('애니메이션', '창·메뉴·사이드바·콜아웃을 열고 닫을 때 짧게(0.1~0.2초) 움직입니다. 끄면 바로 나타나고 사라집니다. 운영체제에서 “동작 줄이기”를 켜 두면 저절로 꺼집니다.', toggle('animations', true)),
       heading('글꼴'),
       item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code> 로도 바꿉니다.', slider('fontSize', 12, 26, 1, 16, (v) => v + 'px')),
       item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
@@ -3420,13 +3465,13 @@
     if (section) settingsTab = section;
     modal.close(false);
     hideMenu();
-    sEl.root.hidden = false;
+    showNode(sEl.root);
     renderSettings();
     sEl.root.querySelector('.settings-close').focus();
   }
   function closeSettings() {
     recording = null;
-    sEl.root.hidden = true;
+    hideNode(sEl.root, 120);
     renderAll();
   }
   sEl.root.addEventListener('mousedown', (e) => { if (e.target === sEl.root) closeSettings(); });
@@ -3525,7 +3570,19 @@
 
   el.preview.addEventListener('click', (e) => {
     const fold = e.target.closest('.heading-fold');
-    if (fold) { e.preventDefault(); toggleHeadingFold(fold.parentElement); applyHeadingFolds(); return; }
+    if (fold) { e.preventDefault(); toggleHeadingFoldAnimated(fold.parentElement); return; }
+    // 접는 콜아웃: 펼칠 때는 내용이 살짝 내려오며 나타나고, 접을 때는 짧게 사라진 뒤 닫힌다
+    const sum = e.target.closest('details > summary');
+    if (sum && !e.target.closest('a') && animOn()) {
+      const d = sum.parentElement;
+      if (!d.open) flash(d, 'is-opening', 240);
+      else if (!d.classList.contains('is-closing')) {
+        e.preventDefault();
+        d.classList.add('is-closing');
+        setTimeout(() => { d.classList.remove('is-closing'); d.open = false; }, 120);
+      }
+      return;
+    }
     const box = e.target.closest('.task-list-item-checkbox');
     if (box) {
       e.preventDefault();
@@ -3629,10 +3686,24 @@
     } else if (item.dataset.folder) {
       const f = item.dataset.folder;
       const set = new Set(settings.collapsed);
-      set.has(f) ? set.delete(f) : set.add(f);
+      const opening = set.has(f);
+      opening ? set.delete(f) : set.add(f);
       settings.collapsed = Array.from(set);
       saveSettings();
-      renderTree();
+      const kids = item.nextElementSibling && item.nextElementSibling.classList.contains('tree-children') ? item.nextElementSibling : null;
+      const redraw = () => {
+        renderTree();
+        if (!animOn()) return;
+        const it = el.tree.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(f) + '"]');
+        if (!it) return;
+        // 화살표가 돌아가도록 이전 상태에서 시작
+        it.classList.toggle('is-open', !opening);
+        void it.offsetWidth;
+        it.classList.toggle('is-open', opening);
+        if (opening && it.nextElementSibling && it.nextElementSibling.classList.contains('tree-children')) flash(it.nextElementSibling, 'is-opening', 220);
+      };
+      if (!opening && kids && animOn()) { kids.classList.add('is-closing'); item.classList.remove('is-open'); setTimeout(redraw, 110); }
+      else redraw();
     }
   });
   el.tree.addEventListener('contextmenu', (e) => {
@@ -3724,11 +3795,11 @@
     const c = e.target.closest('[data-cmd]');
     if (c && !c.closest('#menu')) { e.preventDefault(); runCommand(c.dataset.cmd); }
   });
-  document.addEventListener('mousedown', (e) => { if (!el.menu.hidden && !e.target.closest('#menu')) hideMenu(); });
+  document.addEventListener('mousedown', (e) => { if (isShown(el.menu) && !e.target.closest('#menu')) hideMenu(); });
   window.addEventListener('blur', hideMenu);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !el.menu.hidden) { hideMenu(); return; }
+    if (e.key === 'Escape' && isShown(el.menu)) { hideMenu(); return; }
     if (modal.cfg || recording) return;
     if (settingsOpen()) {
       const sc = cmdById.get('app:settings');
@@ -3823,7 +3894,7 @@
   function onBackButton() {
     if (modal.cfg) { modal.close(); return; }
     if (settingsOpen()) { closeSettings(); return; }
-    if (!el.menu.hidden) { hideMenu(); return; }
+    if (isShown(el.menu)) { hideMenu(); return; }
     if (graph) { closeGraph(); return; }
     if (isPhone() && settings.left) { settings.left = false; saveSettings(); renderView(); return; }
     const hist = tab() && tab().history;

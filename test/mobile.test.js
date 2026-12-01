@@ -199,10 +199,12 @@ function fakeCapacitor(opts) {
   await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
   assert.ok(await p.isVisible('#left'));
   await fire(p, 'backButton');
-  await p.waitForTimeout(100);
+  await p.waitForTimeout(300);                       // 서랍이 미끄러져 닫히는 시간(0.2초)
   assert.ok(!(await p.isVisible('#left')), '뒤로 → 서랍 닫힘');
   await p.evaluate(() => fluorite.runCommand('palette:open'));
   await fire(p, 'backButton');
+  assert.ok(await p.evaluate(() => document.querySelector('#modal').classList.contains('is-closing') || document.querySelector('#modal').hidden), '뒤로 → 바로 닫히기 시작');
+  await p.waitForTimeout(200);
   assert.ok(await p.evaluate(() => document.querySelector('#modal').hidden), '뒤로 → 팔레트 닫힘');
   await p.evaluate(() => { fluorite.open('Fluorite 문법 안내.md'); });
   await p.waitForTimeout(100);
@@ -217,11 +219,11 @@ function fakeCapacitor(opts) {
   // 8. 서랍: 어두운 곳을 누르면 닫히고, 노트를 고르면 닫힘
   await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
   await p.mouse.click(400, 500);
-  await p.waitForTimeout(100);
+  await p.waitForTimeout(300);
   assert.ok(!(await p.isVisible('#left')), '바깥을 누르면 서랍이 닫힘');
   await p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar'));
   await p.click('#tree .tree-item.is-file >> text=Fluorite 문법 안내');
-  await p.waitForTimeout(150);
+  await p.waitForTimeout(350);
   assert.ok(!(await p.isVisible('#left')) && (await p.evaluate(() => fluorite.current)) === 'Fluorite 문법 안내.md');
   ok('서랍: 바깥을 누르거나 노트를 고르면 닫힘');
 
