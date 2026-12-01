@@ -10,6 +10,7 @@ import { EditorView, keymap, showTooltip } from '@codemirror/view';
 import { StateField, StateEffect, Prec } from '@codemirror/state';
 import { syntaxTree, indentUnit } from '@codemirror/language';
 import { snippet, hasNextSnippetField } from '@codemirror/autocomplete';
+import { isolateHistory } from '@codemirror/commands';
 
 /* ------------------------------------------------------------------
  * 스니펫 목록  [트리거, 바꿀 글, 옵션]
@@ -70,6 +71,24 @@ export const TEXT_SNIPPETS = [
 
 // 앞에 \ 를 자동으로 붙이는 함수 이름 (긴 것부터)
 export const FUNCTIONS = ['arcsin', 'arccos', 'arctan', 'arcsec', 'arccsc', 'arccot', 'sinh', 'cosh', 'tanh', 'coth', 'sin', 'cos', 'tan', 'csc', 'sec', 'cot', 'log', 'ln', 'exp', 'det', 'gcd', 'max', 'min', 'sup', 'inf', 'arg'];
+
+// 접미 악센트 (xhat → \hat{x})
+const POSTFIX = { hat: 'hat', bar: 'overline', dot: 'dot', ddot: 'ddot', tilde: 'tilde', vec: 'vec', und: 'underline' };
+
+// 사용자 스니펫의 변수: {{date}} {{time}} {{date:YYYY년 M월 D일}} {{time:HH:mm:ss}} – 펼치는 순간의 날짜·시각
+function fmtDate(d, f) {
+  const days = ['일', '월', '화', '수', '목', '금', '토'];
+  const two = (n) => String(n).padStart(2, '0');
+  return f.replace(/YYYY|YY|MM|M|DD|D|dddd|ddd|HH|mm|ss/g, (t) => ({
+    YYYY: d.getFullYear(), YY: String(d.getFullYear()).slice(2), MM: two(d.getMonth() + 1), M: d.getMonth() + 1, DD: two(d.getDate()), D: d.getDate(),
+    dddd: days[d.getDay()] + '요일', ddd: days[d.getDay()], HH: two(d.getHours()), mm: two(d.getMinutes()), ss: two(d.getSeconds())
+  }[t]));
+}
+export function fillVars(r, now) {
+  if (!/\{\{(date|time)/.test(r)) return r;
+  const d = now || new Date();
+  return r.replace(/\{\{(date|time)(?::([^{}]+))?\}\}/g, (m, k, f) => fmtDate(d, f || (k === 'date' ? 'YYYY-MM-DD' : 'HH:mm')).replace(/[{}$]/g, '\\$&'));
+}
 
 // 글자를 고르고 이 글자를 치면 감싼다
 const VISUAL = {
@@ -194,6 +213,15 @@ const needsSpace = (rep) => /\\[A-Za-z]+$/.test(rep);
 
 // 템플릿 넣기. Tab 으로 옮겨 다닐 칸(${1} …)이 없으면(마지막 자리 ${0} 만 있으면) 스니펫 상태를 남기지 않고 바로 넣는다.
 // (남겨 두면 그 뒤 Tab 이 스니펫 끝으로 튀어 행렬 Tab → & 같은 동작을 가로챈다)
+export function expandTyped(view, from, text, ex) {
+  if (text) {
+    view.dispatch({ changes: { from, insert: text }, selection: { anchor: from + text.length }, userEvent: 'input.snippet', annotations: isolateHistory.of('after') });
+  } else view.dispatch({ annotations: isolateHistory.of('after') });
+  applyTemplate(view, ex.from, ex.to + text.length, ex.template);
+  view.dispatch({ annotations: isolateHistory.of('after') });       // 펼친 뒤 치는 글은 따로 되돌린다
+  return true;
+}
+
 export function applyTemplate(view, from, to, template) {
   const fields = new Set();
   template.replace(/[#$]\{(\d*)(?::[^{}]*)?\}/g, (m, d) => { fields.add(d || 'x'); return m; });
@@ -239,6 +267,8 @@ export function expansionAt(state, from, text, o, only) {
   const math = mathAt(state, from);
   if (!math) {
     if (inCode(state, from)) return null;
+    // 아직 닫지 않은 `인라인 코드 안 (줄에서 커서 앞의 ` 가 홀수 개)
+    if (((state.sliceDoc(line.from, from).replace(/\\`/g, '').match(/`/g) || []).length) % 2) return null;
     const cur = state.sliceDoc(line.from, from) + text;
     const list = customFor(o, 'text', only).concat(only ? [] : builtinList(TEXT_SNIPPETS, o)).sort((a, b) => b.t.length - a.t.length);
     for (const sn of list) {
@@ -247,7 +277,7 @@ export function expansionAt(state, from, text, o, only) {
       const before = cur.slice(0, cur.length - t.length), prev = before[before.length - 1];
       // 기본(mk, dm): 줄 처음·공백·( 뒤에서만. 사용자: 글자로 시작하는 트리거는 앞이 글자가 아닐 때만
       if (sn.builtin ? !(cur.length === t.length || /[\s(]/.test(prev) || /^[>\s]*$/.test(before)) : (prev && LETTER.test(t[0]) && LETTER.test(prev))) continue;
-      return { from: from - (t.length - text.length), to: from, template: sn.r };
+      return { from: from - (t.length - text.length), to: from, template: sn.builtin ? sn.r : fillVars(sn.r) };
     }
     return null;
   }
@@ -264,11 +294,19 @@ export function expansionAt(state, from, text, o, only) {
     const prev = cur[cur.length - t.length - 1];
     // 글자로 된 트리거(text, sum …)는 앞이 글자·백슬래시가 아닐 때만. 기호(@a, //, <= …)는 아무 데서나
     if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) continue;
-    let r = sn.r;
+    let r = sn.builtin ? sn.r : fillVars(sn.r);
     if (needsSpace(r) && !/^\s/.test(after)) r += ' ';        // \infty 뒤에 글자가 붙지 않게
     return { from: from - (t.length - text.length), to: from, template: r };
   }
   if (only) return null;
+  // 접미 악센트: xhat → \hat{x}, ybar → \overline{y} … (Obsidian LaTeX Suite 기본값)
+  if (o.postfix !== false) {
+    const pm = /(^|[^A-Za-z\\])([A-Za-z])(hat|bar|dot|ddot|tilde|vec|und)$/.exec(cur);
+    if (pm) {
+      const t = pm[2].length + pm[3].length;
+      return { from: from - (t - text.length), to: from, template: '\\' + POSTFIX[pm[3]] + '{' + pm[2] + '}' };
+    }
+  }
   // 함수 이름 앞에 \
   if (o.functions !== false && (text === '' || /[A-Za-z]/.test(text))) {
     for (const fn of FUNCTIONS) {
@@ -288,8 +326,7 @@ export function expandAtCursor(view, o) {
   const opts = Object.assign({ functions: true, custom: [] }, o || {});
   const ex = expansionAt(view.state, sel.head, '', opts) || expansionAt(view.state, sel.head, '', opts, 'tab');
   if (!ex) return false;
-  applyTemplate(view, ex.from, ex.to, ex.template);
-  return true;
+  return expandTyped(view, sel.head, '', ex);
 }
 
 
@@ -366,7 +403,7 @@ export function parseCustomSnippets(text) { return normalizeSnippets(parseSnippe
  *   빈 칸, 같은 트리거, 기본 스니펫을 대신함, 다른 트리거가 먼저 바뀌어 끝까지 칠 수 없음
  */
 export function snippetProblems(list, o) {
-  o = Object.assign({ disabled: [], functions: true, subscript: true }, o || {});
+  o = Object.assign({ disabled: [], functions: true, subscript: true, postfix: true }, o || {});
   const off = new Set(o.disabled || []);
   const all = (list || []).map((sn, i) => ({ i, t: String((sn && sn.trigger) || '').trim(), r: String((sn && sn.replacement) || ''),
     scope: sn && (sn.scope === 'text' || sn.scope === 'both') ? sn.scope : 'math', auto: !sn || sn.auto !== false }));
@@ -380,6 +417,7 @@ export function snippetProblems(list, o) {
     if (!a.r) out.push({ level: 'error', text: '바꿀 글이 비어 있습니다' });
     if (!a.t || !a.r) return out;
     if (/\s/.test(a.t)) out.push({ level: 'warn', text: '트리거에 띄어쓰기가 있습니다' });
+    if (a.auto && /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/.test(a.t)) out.push({ level: 'warn', text: '한글 트리거는 글자를 조합하는 동안 바로 펼쳐지지 않습니다. 펼치기를 “Tab” 으로 바꾸세요 (트리거를 다 치고 Tab).' });
     const dup = all.find((b) => b.i < a.i && b.t === a.t && meets(a.scope, b.scope) && b.auto === a.auto);
     if (dup) out.push({ level: 'warn', text: (dup.i + 1) + '번째 스니펫과 트리거가 같아 이 스니펫은 쓰이지 않습니다' });
     const same = builtins.find((b) => b.t === a.t && meets(a.scope, b.scope));
@@ -402,6 +440,71 @@ export function snippetProblems(list, o) {
     if (hit) out.push({ level: 'warn', text: hit.label + ' 가 먼저 바뀌어 “' + a.t + '” 를 끝까지 칠 수 없습니다. 펼치기를 “Tab” 으로 바꾸' + (hit.builtin ? '거나 그 기본 스니펫을 끄' : '') + '세요.' });
     return out;
   });
+}
+
+/* ------------------------------------------------------------------
+ * 수식 기호 팔레트  [넣을 글(템플릿), 이름·찾을 말, 묶음]
+ * ------------------------------------------------------------------ */
+const G = (cmd, ko, en) => ['\\' + cmd, ko + ' ' + (en || cmd), '그리스 문자'];
+export const SYMBOLS = [
+  G('alpha', '알파'), G('beta', '베타'), G('gamma', '감마'), G('delta', '델타'), G('epsilon', '엡실론'), G('varepsilon', '엡실론 변형'),
+  G('zeta', '제타'), G('eta', '에타'), G('theta', '세타'), G('vartheta', '세타 변형'), G('iota', '요타'), G('kappa', '카파'),
+  G('lambda', '람다'), G('mu', '뮤'), G('nu', '뉴'), G('xi', '크시'), G('pi', '파이'), G('rho', '로'), G('sigma', '시그마'),
+  G('tau', '타우'), G('upsilon', '입실론'), G('phi', '파이 phi'), G('varphi', '파이 변형'), G('chi', '카이'), G('psi', '프시'), G('omega', '오메가'),
+  G('Gamma', '대문자 감마'), G('Delta', '대문자 델타'), G('Theta', '대문자 세타'), G('Lambda', '대문자 람다'), G('Xi', '대문자 크시'),
+  G('Pi', '대문자 파이'), G('Sigma', '대문자 시그마'), G('Phi', '대문자 파이'), G('Psi', '대문자 프시'), G('Omega', '대문자 오메가'),
+  ['\\frac{${1}}{${2}}${0}', '분수 frac', '구조'], ['\\sqrt{${1}}${0}', '제곱근 루트 sqrt', '구조'], ['\\sqrt[${1}]{${2}}${0}', 'n제곱근 거듭제곱근', '구조'],
+  ['^{${1}}${0}', '위첨자 지수 거듭제곱', '구조'], ['_{${1}}${0}', '아래첨자 첨자', '구조'], ['\\binom{${1}}{${2}}${0}', '이항계수 조합 binom', '구조'],
+  ['\\sum_{${1:n=1}}^{${2:\\infty}} ${0}', '합 시그마 sum', '큰 연산자'], ['\\prod_{${1:n=1}}^{${2:\\infty}} ${0}', '곱 product', '큰 연산자'],
+  ['\\int_{${1:a}}^{${2:b}} ${3} \\, \\mathrm{d}${4:x}${0}', '정적분 적분 integral', '큰 연산자'], ['\\int ', '부정적분 적분 int', '큰 연산자'],
+  ['\\iint ', '이중적분', '큰 연산자'], ['\\oint ', '선적분 폐곡선', '큰 연산자'], ['\\lim_{${1:x} \\to ${2:\\infty}} ${0}', '극한 limit', '큰 연산자'],
+  ['\\bigcup_{${1}} ${0}', '합집합 큰 union', '큰 연산자'], ['\\bigcap_{${1}} ${0}', '교집합 큰 intersection', '큰 연산자'],
+  ['\\frac{\\mathrm{d}${1}}{\\mathrm{d}${2:x}}${0}', '미분 도함수 derivative', '미적분'], ['\\frac{\\partial ${1}}{\\partial ${2:x}}${0}', '편미분 partial', '미적분'],
+  ['\\partial ', '편미분 기호 partial', '미적분'], ['\\nabla ', '나블라 기울기 gradient', '미적분'], ['\\infty', '무한대 infinity', '미적분'],
+  ['\\pm ', '플러스마이너스 ±', '연산'], ['\\mp ', '마이너스플러스', '연산'], ['\\times ', '곱하기 ×', '연산'], ['\\div ', '나누기 ÷', '연산'],
+  ['\\cdot ', '점곱 가운데점 dot', '연산'], ['\\circ ', '합성 동그라미', '연산'], ['\\oplus ', '직합 xor', '연산'], ['\\otimes ', '텐서곱', '연산'],
+  ['\\leq ', '작거나 같다 ≤', '관계'], ['\\geq ', '크거나 같다 ≥', '관계'], ['\\neq ', '같지 않다 ≠', '관계'], ['\\approx ', '근사 약 ≈', '관계'],
+  ['\\equiv ', '합동 항등 ≡', '관계'], ['\\sim ', '닮음 비슷 ~', '관계'], ['\\simeq ', '동형 비슷하거나 같다', '관계'], ['\\cong ', '합동 ≅', '관계'],
+  ['\\propto ', '비례 ∝', '관계'], ['\\ll ', '훨씬 작다', '관계'], ['\\gg ', '훨씬 크다', '관계'], ['\\perp ', '수직 ⊥', '관계'], ['\\parallel ', '평행 ∥', '관계'],
+  ['\\in ', '원소 속한다 ∈', '집합'], ['\\notin ', '원소 아님 ∉', '집합'], ['\\subset ', '부분집합 ⊂', '집합'], ['\\subseteq ', '부분집합 같거나 ⊆', '집합'],
+  ['\\supset ', '포함 ⊃', '집합'], ['\\cup ', '합집합 ∪', '집합'], ['\\cap ', '교집합 ∩', '집합'], ['\\setminus ', '차집합 ∖', '집합'],
+  ['\\emptyset', '공집합 ∅', '집합'], ['\\mathbb{R}', '실수 집합 R', '집합'], ['\\mathbb{N}', '자연수 집합 N', '집합'], ['\\mathbb{Z}', '정수 집합 Z', '집합'],
+  ['\\mathbb{Q}', '유리수 집합 Q', '집합'], ['\\mathbb{C}', '복소수 집합 C', '집합'], ['\\{ ${1} \\mid ${2} \\}${0}', '조건 제시법 집합 set', '집합'],
+  ['\\forall ', '모든 ∀', '논리'], ['\\exists ', '존재 ∃', '논리'], ['\\neg ', '부정 not ¬', '논리'], ['\\land ', '그리고 and ∧', '논리'],
+  ['\\lor ', '또는 or ∨', '논리'], ['\\implies ', '이면 ⇒', '논리'], ['\\iff ', '필요충분 동치 ⇔', '논리'], ['\\therefore ', '그러므로 ∴', '논리'], ['\\because ', '왜냐하면 ∵', '논리'],
+  ['\\to ', '화살표 오른쪽 →', '화살표'], ['\\gets ', '화살표 왼쪽 ←', '화살표'], ['\\leftrightarrow ', '양쪽 화살표 ↔', '화살표'],
+  ['\\Rightarrow ', '이중 화살표 ⇒', '화살표'], ['\\Leftarrow ', '이중 왼쪽 ⇐', '화살표'], ['\\Leftrightarrow ', '이중 양쪽 ⇔', '화살표'],
+  ['\\mapsto ', '대응 ↦', '화살표'], ['\\uparrow ', '위 화살표 ↑', '화살표'], ['\\downarrow ', '아래 화살표 ↓', '화살표'],
+  ['\\hat{${1}}${0}', '햇 악센트 hat', '악센트'], ['\\bar{${1}}${0}', '바 평균 bar', '악센트'], ['\\overline{${1}}${0}', '윗줄 켤레 overline', '악센트'],
+  ['\\vec{${1}}${0}', '벡터 화살 vec', '악센트'], ['\\dot{${1}}${0}', '점 미분 dot', '악센트'], ['\\ddot{${1}}${0}', '두 점 이계 미분', '악센트'],
+  ['\\tilde{${1}}${0}', '물결 tilde', '악센트'], ['\\underline{${1}}${0}', '밑줄 underline', '악센트'],
+  ['\\left( ${1} \\right)${0}', '괄호 크기 자동 소괄호', '괄호'], ['\\left[ ${1} \\right]${0}', '대괄호 크기 자동', '괄호'],
+  ['\\left\\\\{ ${1} \\right\\\\}${0}', '중괄호 크기 자동', '괄호'], ['\\left| ${1} \\right|${0}', '절댓값 크기 자동', '괄호'],
+  ['\\langle ${1} \\rangle${0}', '꺾쇠 내적 angle', '괄호'], ['\\lfloor ${1} \\rfloor${0}', '바닥 함수 floor 가우스', '괄호'], ['\\lceil ${1} \\rceil${0}', '천장 함수 ceil', '괄호'],
+  ['\\begin{pmatrix}\n\t${1}\n\\end{pmatrix}${0}', '행렬 소괄호 pmatrix', '행렬'], ['\\begin{bmatrix}\n\t${1}\n\\end{bmatrix}${0}', '행렬 대괄호 bmatrix', '행렬'],
+  ['\\begin{vmatrix}\n\t${1}\n\\end{vmatrix}${0}', '행렬식 determinant', '행렬'], ['\\begin{cases}\n\t${1}\n\\end{cases}${0}', '경우 연립 cases', '행렬'],
+  ['\\begin{aligned}\n\t${1}\n\\end{aligned}${0}', '정렬 여러 줄 aligned', '행렬'],
+  ['\\sin ', '사인', '함수'], ['\\cos ', '코사인', '함수'], ['\\tan ', '탄젠트', '함수'], ['\\log ', '로그', '함수'], ['\\ln ', '자연로그', '함수'],
+  ['\\exp ', '지수함수', '함수'], ['\\max ', '최댓값', '함수'], ['\\min ', '최솟값', '함수'], ['\\det ', '행렬식 det', '함수'],
+  ['\\dots ', '점점점 말줄임 …', '기타'], ['\\cdots ', '가운데 점점점 ⋯', '기타'], ['\\vdots ', '세로 점점점', '기타'], ['\\ddots ', '대각 점점점', '기타'],
+  ['\\angle ', '각 ∠', '기타'], ['\\triangle ', '삼각형 △', '기타'], ['\\degree', '도 각도 °', '기타'], ['\\hbar', '플랑크 상수 hbar', '기타'], ['\\ell', '엘 ℓ', '기타'],
+  ['\\text{${1}}${0}', '글자 text 한글', '기타'], ['\\boxed{${1}}${0}', '상자 boxed', '기타'], ['\\cancel{${1}}${0}', '지우기 약분 cancel', '기타']
+];
+// 팔레트에서 보여 줄 모양 (칸은 □)
+export const symbolPreview = (tpl, field) => tpl.replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}/g, '').replace(/\$\{\d+\}/g, field == null ? '{\\color{gray}\\square}' : field).replace(/\\\\([{}])/g, '\\$1').replace(/\n\t?/g, ' ');
+/** 기호 넣기: 수식 안이면 그대로, 밖이면 $ $ 로 감싸서 */
+export function insertSymbol(view, tpl) {
+  const sel = view.state.selection.main;
+  const math = mathAt(view.state, sel.head);
+  let t = tpl;
+  if (!math) {
+    if (/\n/.test(t)) t = '$$\n' + t.replace(/\$\{0\}/g, '') + '\n$$${0}';
+    else t = '$' + (/\$\{\d/.test(t) ? t.replace(/\$\{0\}/g, '') : t.replace(/\s+$/, '')) + '$${0}';
+  } else if (/\\[A-Za-z]+$/.test(t)) t += ' ';                  // \beta 뒤에 글자가 바로 붙지 않게 (겹 공백은 입력 때 하나로)
+  view.dispatch({ annotations: isolateHistory.of('after') });
+  applyTemplate(view, sel.from, sel.to, t);
+  view.focus();
+  return true;
 }
 
 /* ------------------------------------------------------------------
@@ -433,7 +536,7 @@ const mathTipField = StateField.define({
  * 확장 본체.  getOpts() → { suite, autoFraction, subscript, functions, tabout, matrix, tip, tipDelay, custom: [[트리거, 글], …] }
  * ------------------------------------------------------------------ */
 export function latexSuite(getOpts, getRender) {
-  const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [], disabled: [] }, getOpts() || {});
+  const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, postfix: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [], disabled: [] }, getOpts() || {});
 
   const apply = applyTemplate;
 
@@ -457,7 +560,7 @@ export function latexSuite(getOpts, getRender) {
       // 글 안: mk, dm  (코드 안에서는 하지 않는다)
       const ex = expansionAt(state, from, text, o);
       if (!ex) return false;
-      return apply(view, ex.from, ex.to, ex.template);
+      return expandTyped(view, from, text, ex);
     }
     if (from > math.inner.to || from < math.inner.from) return false;
     const mBefore = state.sliceDoc(Math.max(math.inner.from, line.from), from);   // 수식 안 커서 앞
@@ -468,23 +571,23 @@ export function latexSuite(getOpts, getRender) {
 
     // 내 스니펫이 먼저 (v1, a/ 같은 트리거도 아래첨자·분수보다 앞선다)
     const mine = expansionAt(state, from, text, o, 'custom');
-    if (mine) return apply(view, mine.from, mine.to, mine.template);
+    if (mine) return expandTyped(view, from, text, mine);
 
     // 글자 아래첨자: x1 → x_{1}, x_{1} + 2 → x_{12}
     if (o.subscript && /[0-9]/.test(text)) {
       const m = /(^|[^A-Za-z\\_^])([A-Za-z])$/.exec(mBefore);
-      if (m) return apply(view, from - 1, from, m[2] + '_{' + text + '}');
+      if (m) return expandTyped(view, from, text, { from: from - 1, to: from, template: m[2] + '_{' + text + '}' });
       const m2 = /[A-Za-z]_\{(\d+)\}$/.exec(mBefore);
       if (m2) { view.dispatch({ changes: { from: from - 1, insert: text }, selection: { anchor: from + 1 }, userEvent: 'input' }); return true; }
     }
     // 자동 분수
     if (o.autoFraction && text === '/' && !mBefore.endsWith('/')) {
       const f = findNumerator(mBefore);
-      if (f) return apply(view, from - (mBefore.length - f.start), from, '\\frac{' + escTpl(f.numer) + '}{${1}}${0}');
+      if (f) return expandTyped(view, from, text, { from: from - (mBefore.length - f.start), to: from, template: '\\frac{' + escTpl(f.numer) + '}{${1}}${0}' });
     }
     // 스니펫, 함수 이름 앞의 \
     const ex = expansionAt(state, from, text, o);
-    if (ex) return apply(view, ex.from, ex.to, ex.template);
+    if (ex) return expandTyped(view, from, text, ex);
     return false;
   });
 
@@ -508,7 +611,7 @@ export function latexSuite(getOpts, getRender) {
     if (state.selection.ranges.length > 1) return false;
     if (dir > 0 && sel.empty) {                                      // Tab 으로 펼치는 내 스니펫
       const ex = expansionAt(state, sel.head, '', o, 'tab');
-      if (ex) return apply(view, ex.from, ex.to, ex.template);
+      if (ex) return expandTyped(view, sel.head, '', ex);
     }
     const math = mathAt(state, sel.head);
     if (!math) return false;

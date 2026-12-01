@@ -14,8 +14,8 @@ import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
-import { latexSuite, expandAtCursor } from './latex-suite.js';
-export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, MATH_SNIPPETS, TEXT_SNIPPETS } from './latex-suite.js';
+import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
+export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
@@ -783,12 +783,49 @@ function tableTab(dir) {
     return true;
   };
 }
+// 칸 가운데에서 Enter: 줄을 쪼개 표를 깨지 않고, 아래 행의 같은 칸으로 (없으면 새 행) – Obsidian 처럼
+function tableEnterInCell(view, line, head) {
+  const { state } = view;
+  const row = tableRowAt(state, line);
+  if (!row || TABLE_DELIM.test(line.text)) return false;
+  const { pipes } = row;
+  if (head <= pipes[0] || head > pipes[pipes.length - 1]) return false;
+  const ci = Math.max(0, pipes.findIndex((p, i) => i < pipes.length - 1 && head > p && head <= pipes[i + 1]));
+  for (let n = line.number + 1; n <= state.doc.lines; n++) {
+    const l = state.doc.line(n);
+    const r = tableRowAt(state, l);
+    if (!r) break;
+    if (TABLE_DELIM.test(l.text)) continue;
+    const k = Math.min(ci, r.pipes.length - 2);
+    const c = cellRange(state, r.pipes[k], r.pipes[k + 1]);
+    view.dispatch({ selection: { anchor: c.to }, scrollIntoView: true });
+    return true;
+  }
+  // 마지막 행: 머리 행이면 구분 행 다음에, 아니면 바로 아래에 빈 행
+  let at = line;
+  if (line.number < state.doc.lines && TABLE_DELIM.test(state.doc.line(line.number + 1).text)) at = state.doc.line(line.number + 1);
+  const newRow = row.prefix + '|' + pipes.slice(1).map(() => '  ').join('|') + '|';
+  const pos = at.to + 1 + row.prefix.length + 1 + ci * 3 + 1;
+  view.dispatch({ changes: { from: at.to, insert: '\n' + newRow }, selection: { anchor: pos }, scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
+// 표 칸 안에서 Shift+Enter: 칸 안 줄바꿈 <br> (Typora · Obsidian)
+function tableBreak(view) {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (state.selection.ranges.length > 1) return false;
+  const line = state.doc.lineAt(sel.head);
+  const row = tableRowAt(state, line);
+  if (!row || TABLE_DELIM.test(line.text) || sel.from <= row.pipes[0] || sel.to > row.pipes[row.pipes.length - 1]) return false;
+  view.dispatch({ changes: { from: sel.from, to: sel.to, insert: '<br>' }, selection: { anchor: sel.from + 4 }, userEvent: 'input' });
+  return true;
+}
 function tableEnter(view) {
   const { state } = view;
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length > 1 || completionStatus(state) === 'active') return false;
   let line = state.doc.lineAt(sel.head);
-  if (sel.head !== line.to) return false;
+  if (sel.head !== line.to) return tableEnterInCell(view, line, sel.head);
   const m = TABLE_ROW.exec(line.text);
   if (!m) return false;
   let node = syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
@@ -852,6 +889,7 @@ const keepQuote = (fn) => (line, l) => { const q = /^(\s{0,3}>[ \t]?)*/.exec(lin
 const commands = {
   wrap: toggleWrap,
   latexExpand: (view, o) => expandAtCursor(view, o),
+  insertSymbol: (view, tpl) => insertSymbol(view, tpl),
   undo: (view) => undo(view),
   redo: (view) => redo(view),
   indent: (view) => indentMore(view),
@@ -1022,7 +1060,7 @@ export function create(opts) {
     focusField,
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
-    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
+    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
       { key: 'Tab', run: indentMore, shift: indentLess },
       ...completionKeymap,

@@ -1716,6 +1716,7 @@
     C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
     C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
     C('editor:hide-keyboard', '편집기', '키보드 닫기', () => editor.view.contentDOM.blur(), { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
+    C('latex:symbols', '편집기', '수식 기호 넣기 (기호 팔레트)', () => openSymbols(), { hotkey: 'Mod+Alt+KeyM', when: hasEditor, icon: 'sigma', keywords: 'latex math symbol palette greek 기호 그리스 수식 적분 화살표' }),
     C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { editor.focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
       { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
     C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
@@ -1875,6 +1876,32 @@
           items.push({ html: '새 노트 만들기: <b>' + esc(name) + '</b>', icon: 'file-plus', create: true, run: () => navigate(name) });
         }
         return items;
+      }
+    });
+  }
+
+  // 수식 기호 팔레트: 찾아서 고르면 커서 자리에 넣는다 (수식 밖이면 $ $ 로 감싸서)
+  const symbolHtml = new Map();
+  function openSymbols() {
+    const list = (editorLib && editorLib.SYMBOLS) || [];
+    const shown = (tpl) => {
+      if (!symbolHtml.has(tpl)) symbolHtml.set(tpl, renderMath(editorLib.symbolPreview(tpl), false));
+      return symbolHtml.get(tpl);
+    };
+    modal.open({
+      placeholder: '기호 찾기… (예: 알파, 적분, 화살표, subset, 행렬)',
+      emptyText: '맞는 기호가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '넣기'], ['esc', '닫기']],
+      items: (q) => {
+        const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        return list.filter(([tpl, name, group]) => { const hay = (tpl + ' ' + name + ' ' + group).toLowerCase(); return terms.every((t) => hay.includes(t)); })
+          .slice(0, 80).map(([tpl, name, group]) => ({
+            html: '<span class="sym-preview">' + shown(tpl) + '</span><span class="sym-name">' + esc(name.replace(/\s+[A-Za-z][\w ]*$/, '') || name) + '</span>',
+            note: '<code class="sym-tex">' + esc(editorLib.symbolPreview(tpl, '…')) + '</code>',
+            aux: esc(group),
+            keepFocus: true,
+            run: () => { run('insertSymbol', tpl); }
+          }));
       }
     });
   }
@@ -2347,7 +2374,8 @@
     ['violet', '형석 보라', 262], ['pink', '형석 분홍', 330], ['yellow', '형석 노랑', 44]
   ];
   const DEFAULT_TEXT_FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", sans-serif';
-  const DEFAULT_MONO_FONT = 'ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "SF Mono", Menlo, monospace';
+  // 끝의 monospace 는 한국어 Windows 에서 굴림체가 되어 \ 가 ₩ 로 보인다 → 그 앞에 맑은 고딕을 둔다
+  const DEFAULT_MONO_FONT = 'ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "SF Mono", Menlo, "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", monospace';
   const quoteFont = (name) => name.split(',').map((f) => f.trim()).filter(Boolean).map((f) => (/^["']|^[a-z-]+$/.test(f) ? f : '"' + f + '"')).join(', ');
 
   // 모양·편집기 설정을 화면에 반영
@@ -2364,7 +2392,7 @@
   function latexOptions() {
     return {
       suite: settings.latexSuite !== false, autoFraction: settings.latexFraction !== false, subscript: settings.latexSubscript !== false,
-      functions: settings.latexFunctions !== false, tabout: settings.latexTabout !== false, matrix: settings.latexMatrix !== false,
+      functions: settings.latexFunctions !== false, postfix: settings.latexPostfix !== false, tabout: settings.latexTabout !== false, matrix: settings.latexMatrix !== false,
       tip: settings.mathTip !== false, tipDelay: settings.mathTipDelay || 400,
       custom: editorLib && editorLib.normalizeSnippets ? editorLib.normalizeSnippets(settings.latexSnippets) : [],
       disabled: settings.latexDisabled || []
@@ -2491,9 +2519,11 @@
       item('보관함', esc(vault.where || vault.root || vault.name) + '<br>노트 ' + files.size + '개',
         mobile ? null : h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
       item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 다시 엽니다.', toggle('restoreTabs', true)),
-      item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트는 바뀌지 않습니다.', button('초기화', () => {
+      item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트와 내 스니펫 · 내 CSS 는 그대로 둡니다.', button('초기화', () => {
         confirmAsk('설정을 모두 처음 값으로 되돌릴까요?', '초기화', () => {
-          const keep = { tabsByVault: settings.tabsByVault, recentFiles: settings.recentFiles, lastOpenByVault: settings.lastOpenByVault };
+          // 노트처럼 직접 만든 것(내 스니펫 · 끈 기본 스니펫 · 내 CSS)은 남긴다
+          const keep = { tabsByVault: settings.tabsByVault, recentFiles: settings.recentFiles, lastOpenByVault: settings.lastOpenByVault,
+            latexSnippets: settings.latexSnippets, latexDisabled: settings.latexDisabled, userCss: settings.userCss };
           for (const k of Object.keys(settings)) delete settings[k];
           Object.assign(settings, SETTING_DEFAULTS, keep);
           saveSettings(); applySettings(); applyTheme(); editor.setLivePreview(true); editor.setAutoPair(true); renderAll();
@@ -2603,7 +2633,8 @@
 
   /* 수식 · LaTeX Suite */
   // 템플릿 → 사람이 읽는 모양 (${1} → ▢, 줄바꿈 → ↵)
-  const snippetShow = (r) => String(r).replace(/\$\{\d+(?::([^{}]*))?\}/g, (m, d) => d || '▢').replace(/\$(\d)/g, '▢').replace(/\n\t?/g, ' ↵ ');
+  const snippetShow = (r) => esc(String(r)).replace(/\$\{0\}/g, '<span class="snip-field is-end" title="마지막 커서 자리">|</span>')
+    .replace(/\$\{(\d+)(?::([^{}]*))?\}/g, (m, n, d) => '<span class="snip-field" title="' + n + '번째 칸 (Tab)">' + (d || n) + '</span>').replace(/\\\\([{}])/g, '\\$1').replace(/\n\t?/g, '\n  ');
   // 기본 스니펫 목록: 누르면 그 스니펫을 끄고 켠다
   function builtinSnippetList() {
     const lib = editorLib || {};
@@ -2618,7 +2649,7 @@
     const rows = [];
     for (const [t, r, where] of all) {
       const key = h('button', { class: 'latex-ref-key', title: '눌러서 이 기본 스니펫을 끄고 켭니다', 'data-trigger': t }, t);
-      const val = h('code', { class: 'latex-ref-val' }, snippetShow(r) + (where === '글' ? '   (글)' : ''));
+      const val = h('code', { class: 'latex-ref-val', html: snippetShow(r) + (where === '글' ? ' <span class="snip-where">글</span>' : '') });
       const paint = () => { const d = off().has(t); key.classList.toggle('is-off', d); val.classList.toggle('is-off', d); key.setAttribute('aria-pressed', String(!d)); };
       key.addEventListener('click', () => {
         const set = off();
@@ -2664,7 +2695,8 @@
         const pv = row.querySelector('.snippet-preview');
         if (sn && sn.replacement && sn.scope !== 'text' && window.katex) {
           // 칸 → □, 마지막 자리($0)는 지움. ${1} 와 $1 을 따로 바꿔야 \vec{$1} 의 닫는 } 를 먹지 않는다
-          const tex = sn.replacement.replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}|\$0/g, '').replace(/\$\{\d+\}/g, '\\square ').replace(/\$\d/g, '\\square ');
+          const box = (n) => '{\\color{gray}\\boxed{\\scriptsize ' + n + '}}';
+          const tex = editorLib.fillVars(sn.replacement).replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}|\$0/g, '').replace(/\$\{(\d+)\}/g, (m, n) => box(n)).replace(/\$(\d)/g, (m, n) => box(n));
           pv.innerHTML = renderMath(tex, /\n/.test(tex) || /\\begin/.test(tex));
           pv.hidden = false;
         } else { pv.innerHTML = ''; pv.hidden = true; }
@@ -2734,7 +2766,7 @@
             { trigger: 'set', replacement: '\\{ $1 \\mid $2 \\}$0', scope: 'math', auto: true },
             { trigger: 'dd', replacement: '\\frac{d$1}{d$2}$0', scope: 'math', auto: true },
             { trigger: 'eqs', replacement: '\\begin{aligned}\n\t$1 &= $2 \\\\\n\t&= $0\n\\end{aligned}', scope: 'math', auto: false },
-            { trigger: ';today', replacement: formatDate(new Date(), 'YYYY-MM-DD'), scope: 'text', auto: true }
+            { trigger: ';today', replacement: '{{date:YYYY년 M월 D일 (ddd)}}', scope: 'text', auto: true }
           ].forEach((sn) => add(sn));
         })),
       ioBox);
@@ -2753,6 +2785,7 @@
       settings.latexSuite === false ? null : item('자동 분수', '분자 뒤에 <code>/</code> 를 치면 <code>\\frac{분자}{ }</code> 가 됩니다. <code>(a+b)/</code> 처럼 괄호도 됩니다.', toggle('latexFraction', true)),
       settings.latexSuite === false ? null : item('글자 아래첨자', '<code>x1</code> → <code>x_{1}</code>, 이어서 <code>2</code> → <code>x_{12}</code>.', toggle('latexSubscript', true)),
       settings.latexSuite === false ? null : item('함수 이름 앞의 \\', '<code>sin</code> → <code>\\sin </code>, <code>arcsin</code>, <code>log</code>, <code>exp</code> … 를 쳐도 \\ 가 붙습니다.', toggle('latexFunctions', true)),
+      settings.latexSuite === false ? null : item('접미 악센트', '글자 뒤에 붙여 칩니다: <code>xhat</code> → <code>\\hat{x}</code>, <code>ybar</code> → <code>\\overline{y}</code>, <code>vvec</code> · <code>adot</code> · <code>addot</code> · <code>ntilde</code> · <code>xund</code>.', toggle('latexPostfix', true)),
       settings.latexSuite === false ? null : heading('이동'),
       settings.latexSuite === false ? null : item('Tab 으로 괄호 밖으로', '닫는 괄호·<code>\\right)</code>·<code>$</code> 바로 앞에서 <code>Tab</code> 을 누르면 그 밖으로 나갑니다.', toggle('latexTabout', true)),
       settings.latexSuite === false ? null : item('행렬 · cases 단축키', '<code>\\begin{pmatrix}</code>·<code>cases</code>·<code>aligned</code> 안에서 <code>Tab</code> → <code>&</code>, <code>Enter</code> → <code>\\\\</code> 와 줄바꿈.', toggle('latexMatrix', true)),
@@ -2762,7 +2795,7 @@
       item('말풍선이 뜨기까지', '커서를 두고 기다리는 시간입니다.', slider('mathTipDelay', 150, 1500, 50, 400, (v) => v + 'ms')),
       item('수식 크기', '화면에 그려지는 수식의 글자 크기 비율입니다.', slider('mathScale', 80, 150, 5, 100, (v) => v + '%')),
       settings.latexSuite === false ? null : heading('내 스니펫'),
-      settings.latexSuite === false ? null : h('p', { class: 'settings-note', html: '트리거를 치면 바꿀 글로 바뀝니다. <code>$1</code> <code>$2</code> 는 <code>Tab</code> 으로 옮겨 다니는 칸, <code>${1:기본 글}</code> 은 기본 글이 들어간 칸, <code>$0</code> 은 마지막 커서 자리입니다. 바꿀 글은 여러 줄이어도 됩니다.<br><b>쓰는 곳</b>: 수식 안 · 글 안(수식 밖, 코드 제외) · 둘 다. <b>펼치기</b>: 바로(트리거를 다 치는 순간) · Tab(트리거 뒤에서 <code>Tab</code>). 흔한 낱말을 트리거로 쓰려면 Tab 이 안전합니다.<br>내 스니펫은 기본 스니펫·자동 아래첨자·자동 분수보다 먼저 적용됩니다.' }),
+      settings.latexSuite === false ? null : h('p', { class: 'settings-note', html: '트리거를 치면 바꿀 글로 바뀝니다. <code>$1</code> <code>$2</code> 는 <code>Tab</code> 으로 옮겨 다니는 칸, <code>${1:기본 글}</code> 은 기본 글이 들어간 칸, <code>$0</code> 은 마지막 커서 자리입니다. 바꿀 글은 여러 줄이어도 됩니다.<br><b>쓰는 곳</b>: 수식 안 · 글 안(수식 밖, 코드 제외) · 둘 다. <b>펼치기</b>: 바로(트리거를 다 치는 순간) · Tab(트리거 뒤에서 <code>Tab</code>). 흔한 낱말이나 한글 트리거는 Tab 이 안전합니다.<br><code>{{date}}</code> <code>{{time}}</code> <code>{{date:YYYY년 M월 D일}}</code> 은 펼치는 순간의 날짜·시각으로 바뀝니다. 펼친 직후 <code>Ctrl+Z</code> 를 누르면 친 글자 그대로 돌아갑니다.<br>내 스니펫은 기본 스니펫·자동 아래첨자·자동 분수보다 먼저 적용됩니다.' }),
       settings.latexSuite === false ? null : snippetEditorBox()
     ].filter(Boolean));
   }

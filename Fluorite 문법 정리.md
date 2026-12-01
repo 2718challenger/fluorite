@@ -602,12 +602,17 @@ Obsidian 의 LaTeX Suite 플러그인처럼, 수식 안에서 짧은 글자를 �
 | 수식 안 | `RR` `ZZ` `NN` `QQ` `CC` | `\mathbb{R}` `\mathbb{Z}` … |
 | 수식 안 | `mbb` `mcal` `mbf` `text` | `\mathbb{ }` `\mathcal{ }` `\mathbf{ }` `\text{ }` |
 | 수식 안 | `hat` `bar` `vec` `dot` `und` `box` | `\hat{ }` `\overline{ }` `\vec{ }` `\dot{ }` `\underline{ }` `\boxed{ }` |
+| 수식 안 | `xhat` `ybar` `vvec` `adot` `addot` `ntilde` `xund` | `\hat{x}` `\overline{y}` `\vec{v}` `\dot{a}` `\ddot{a}` `\tilde{n}` `\underline{x}` (접미 악센트) |
 | 수식 안 | `sum` `prod` `lim` `int` `dint` | `\sum_{n=1}^{\infty}` `\prod` `\lim_{n \to \infty}` `\int` `\int_{0}^{1} … \mathrm{d}x` |
 | 수식 안 | `part` `dv` | `\frac{\partial }{\partial }` `\frac{\mathrm{d}}{\mathrm{d}}` |
 | 수식 안 | `lr(` `lr[` `lr{` `lr\|` `lra` | `\left( \right)` … (크기가 맞는 괄호) |
 | 수식 안 | `pmat` `bmat` `vmat` `cases` `align` `beg` | 행렬·경우 나누기·정렬 환경 |
 
 `$1` `$2` 처럼 칸이 여러 개인 것(`//`, `sum` 등)은 `Tab` 으로 다음 칸으로 갑니다.
+
+펼친 **바로 뒤에 `Ctrl+Z`** 를 누르면 친 글자 그대로(`sum`, `a/`, `x1`) 돌아갑니다. 스니펫을 쓰지 않고 글자 그대로 두고 싶을 때 씁니다.
+
+**수식 기호 팔레트** (`Ctrl+Alt+M`, 명령 팔레트의 "수식 기호 넣기", 휴대폰은 편집 도구 막대의 `#`): 그리스 문자 · 분수 · 적분 · 관계 · 집합 · 화살표 · 악센트 · 괄호 · 행렬 등 기호를 이름(한글·영어)으로 찾아 넣습니다. 수식 밖에서 고르면 `$ $` 로 감싸서 넣습니다.
 
 **이동과 편집**
 
@@ -630,6 +635,8 @@ dm  pmat  1 Tab 2 Enter 3 Tab 4      → 2×2 행렬
 - **펼치기**: 바로(트리거를 다 치는 순간) · Tab(트리거 뒤에서 `Tab`). 흔한 낱말은 Tab 이 안전합니다.
 - 내 스니펫은 기본 스니펫·자동 아래첨자·자동 분수보다 먼저 적용됩니다. 기본 스니펫은 목록에서 트리거를 눌러 하나씩 끌 수 있습니다.
 - 다른 트리거가 먼저 바뀌어 끝까지 칠 수 없는 스니펫이면 편집기가 알려 줍니다.
+- 한글 트리거는 글자를 조합하는 동안 바로 펼쳐지지 않으므로 펼치기를 **Tab** 으로 두세요.
+- 바꿀 글의 `{{date}}` `{{time}}` `{{date:YYYY년 M월 D일 (ddd)}}` 은 펼치는 순간의 날짜·시각으로 바뀝니다.
 
 "글로 가져오기 · 내보내기" 에서는 한 줄에 `[옵션] 트리거 => 바꿀 글` 로 씁니다 (옵션: `글` · `둘 다` · `Tab`, 줄바꿈은 `⏎`).
 

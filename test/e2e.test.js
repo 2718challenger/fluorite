@@ -953,6 +953,92 @@ const url = require('url');
   await setS('excluded', ''); await setS('userCss', ''); await setS('breaks', false); await setS('headingNumbers', false); await setS('newNoteName', '');
   ok('내 CSS, 새 노트 이름 {{YYYY}} 메모, 제외할 폴더는 전체 검색에서 빠짐');
 
+  // 1.8.1: Windows 고정폭 글꼴 – 화면의 code·kbd·textarea 가 브라우저 기본 monospace(한국어 Windows 에서는 굴림체 → \ 가 ₩)를 쓰지 않음
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  const plainMono = [];
+  for (const sec of await p.$$eval('.settings-nav-item', (n) => n.map((x) => x.dataset.section))) {
+    await p.click('.settings-nav-item[data-section="' + sec + '"]'); await p.waitForTimeout(60);
+    if (sec === 'latex') await p.click('.latex-ref summary');
+    plainMono.push(...await p.$$eval('#settings code, #settings kbd, #settings textarea, #settings pre, #settings .latex-ref-val',
+      (els) => els.filter((e) => /^\s*monospace\s*$/.test(getComputedStyle(e).fontFamily) || !/Malgun Gothic/.test(getComputedStyle(e).fontFamily)).map((e) => e.className + ':' + e.textContent.slice(0, 20))));
+  }
+  assert.deepStrictEqual(plainMono, [], '기본 monospace 를 쓰는 요소');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  await p.keyboard.press('Control+p'); await p.waitForTimeout(150);
+  assert.ok(await p.$$eval('#modal kbd', (k) => k.length > 0 && k.every((e) => /Malgun Gothic/.test(getComputedStyle(e).fontFamily))), '명령 팔레트 kbd 글꼴');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('화면의 code·kbd·textarea 가 굴림체(\\ → ₩)가 되는 기본 monospace 대신 코드 글꼴 + 맑은 고딕');
+
+  // 펼친 직후 Ctrl+Z → 친 글자 그대로 (sum, a/, x1, mk)
+  await p.evaluate(async () => { await fluorite.createFile('1.8.1 실험.md', ''); fluorite.open('1.8.1 실험.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(150);
+  const undoOnce = async () => { await p.keyboard.press('Control+z'); await p.waitForTimeout(80); return docNow(); };
+  await setDoc('$$', 1); await p.waitForTimeout(600); await typeIn('sum');
+  assert.ok((await docNow()).startsWith('$\\sum_'), '펼침');
+  assert.strictEqual(await undoOnce(), '$sum$', 'sum 되돌리기');
+  await setDoc('$$', 1); await p.waitForTimeout(600); await typeIn('a/');
+  assert.strictEqual(await undoOnce(), '$a/$', '자동 분수 되돌리면 a/ 그대로');
+  await setDoc('$$', 1); await p.waitForTimeout(600); await typeIn('x1');
+  assert.strictEqual(await undoOnce(), '$x1$', '아래첨자 되돌리기');
+  await setDoc(''); await p.waitForTimeout(600); await typeIn('mk');
+  assert.strictEqual(await undoOnce(), 'mk', 'mk 되돌리기');
+  // 닫지 않은 `인라인 코드 안에서는 mk 가 바뀌지 않음
+  await setDoc('설명 `'); await typeIn(' mk');
+  assert.strictEqual(await docNow(), '설명 ` mk');
+  await setDoc('`a` '); await typeIn('mk');
+  assert.strictEqual(await docNow(), '`a` $$', '닫힌 코드 뒤에서는 바뀜');
+  // 접미 악센트
+  await setDoc('$$', 1); await typeIn('xhat + ybar + wvec + adot + addot + ntilde + xund');
+  assert.strictEqual(await docNow(), '$\\hat{x} + \\overline{y} + \\vec{w} + \\dot{a} + \\ddot{a} + \\tilde{n} + \\underline{x}$');
+  ok('펼친 직후 Ctrl+Z 는 친 글자(sum · a/ · x1 · mk)로, 닫지 않은 `코드 안은 그대로, 접미 악센트 xhat → \\hat{x} …');
+
+  // 표: 칸 가운데 Enter → 아래 행 같은 칸 (줄이 쪼개지지 않음), 마지막 행이면 새 행, Shift+Enter → <br>
+  await setDoc('| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |', 25); await p.keyboard.press('Enter'); await typeIn('X');
+  assert.strictEqual(await docNow(), '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나X | 2 |');
+  await setDoc('| 이름 | 값 |\n|---|---|\n| 가 | 1 |', 28); await p.keyboard.press('Enter'); await typeIn('Y');
+  assert.strictEqual(await docNow(), '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n|  | Y |', '마지막 행 둘째 칸 → 새 행 둘째 칸');
+  await setDoc('| 이름 | 값 |\n|---|---|\n| 가 | 1 |', 24); await p.keyboard.press('Shift+Enter'); await typeIn('Z');
+  assert.strictEqual(await docNow(), '| 이름 | 값 |\n|---|---|\n| 가<br>Z | 1 |');
+  ok('표 칸 가운데 Enter → 아래 행 같은 칸(표가 깨지지 않음), 마지막 행이면 새 행, Shift+Enter → <br>');
+
+  // 한글 트리거(Tab) · 날짜 변수 · 한글 바로 펼치기 경고
+  await setS('latexSnippets', [{ trigger: '드림', replacement: '홍길동 드림', scope: 'text', auto: false }, { trigger: ';d', replacement: '{{date:YYYY}}년', scope: 'text', auto: true }, { trigger: '감사', replacement: '감사합니다', scope: 'text', auto: true }]);
+  await p.reload(); await p.waitForFunction(() => window.fluorite && window.fluorite.current);
+  await p.evaluate(() => { fluorite.open('1.8.1 실험.md'); fluorite.runCommand('view:edit'); }); await p.waitForTimeout(200);
+  const cdp = await p.context().newCDPSession(p);
+  const ime = async (syl) => { for (const steps of syl) { for (const st of steps) { await cdp.send('Input.imeSetComposition', { text: st, selectionStart: st.length, selectionEnd: st.length }); await p.waitForTimeout(15); } await cdp.send('Input.insertText', { text: steps[steps.length - 1] }); await p.waitForTimeout(25); } };
+  await setDoc('수고하셨습니다. '); await ime([['ㄷ', '드'], ['ㄹ', '리', '림']]); await p.keyboard.press('Tab');
+  assert.strictEqual(await docNow(), '수고하셨습니다. 홍길동 드림', '한글 트리거 + Tab');
+  await setDoc(''); await typeIn(';d');
+  assert.strictEqual(await docNow(), new Date().getFullYear() + '년', '{{date:YYYY}} 는 펼치는 순간의 날짜');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="latex"]'); await p.waitForTimeout(100);
+  assert.ok(/한글 트리거는/.test(await p.$eval('.snippet-row >> nth=2', (e) => e.textContent)), '한글 바로 펼치기 경고');
+  assert.ok(!/한글 트리거는/.test(await p.$eval('.snippet-row >> nth=0', (e) => e.textContent)), 'Tab 이면 경고 없음');
+  // 설정 초기화해도 내 스니펫은 남음
+  await p.click('.settings-nav-item[data-section="general"]'); await p.waitForTimeout(80);
+  await p.click('.settings-body button:has-text("초기화")'); await p.waitForTimeout(150);
+  await p.click('#modal-list .suggestion >> nth=0'); await p.waitForTimeout(200);
+  assert.strictEqual(await p.evaluate(() => JSON.parse(localStorage.getItem('fluorite.settings')).latexSnippets.length), 3, '초기화 뒤에도 내 스니펫');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('한글 트리거는 Tab 으로 펼침(바로 펼치기면 경고), {{date}} 변수, 설정 초기화해도 내 스니펫 유지');
+
+  // 수식 기호 팔레트
+  await p.evaluate(() => { fluorite.open('1.8.1 실험.md'); fluorite.runCommand('view:edit'); }); await p.waitForTimeout(150);
+  await setDoc('글 '); await p.evaluate(() => fluorite.runCommand('latex:symbols')); await p.waitForTimeout(150);
+  await p.keyboard.type('알파'); await p.waitForTimeout(150);
+  assert.ok(await p.$eval('#modal-list .suggestion', (e) => !!e.querySelector('.katex') && /알파/.test(e.textContent)), '그려진 기호와 이름');
+  await p.keyboard.press('Enter'); await p.waitForTimeout(100); await typeIn(' 끝');
+  assert.strictEqual(await docNow(), '글 $\\alpha$ 끝', '수식 밖이면 $ $ 로 감쌈');
+  await setDoc('$x + $', 5); await p.keyboard.press('Control+Alt+m'); await p.waitForTimeout(150);
+  await p.keyboard.type('분수'); await p.waitForTimeout(150); await p.keyboard.press('Enter'); await p.waitForTimeout(100);
+  await typeIn('1'); await p.keyboard.press('Tab'); await typeIn('2');
+  assert.strictEqual(await docNow(), '$x + \\frac{1}{2}$', '수식 안 분수 칸 이동 (Ctrl+Alt+M)');
+  await setDoc('$a+$', 3); await p.evaluate(() => fluorite.runCommand('latex:symbols')); await p.waitForTimeout(150);
+  await p.keyboard.type('베타'); await p.waitForTimeout(150); await p.keyboard.press('Enter'); await p.waitForTimeout(100); await typeIn('x');
+  assert.strictEqual(await docNow(), '$a+\\beta x$', '\\beta 뒤 공백');
+  ok('수식 기호 팔레트(Ctrl+Alt+M): 찾기·그려진 미리보기, 수식 밖은 $ $ 로, 안에서는 칸 이동, 명령 뒤 공백');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

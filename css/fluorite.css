@@ -12,7 +12,7 @@
   --font-interface: "Segoe UI", -apple-system, BlinkMacSystemFont, "Pretendard Variable", Pretendard,
                     "Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", Inter, Roboto, sans-serif;
   --font-text: var(--font-interface);
-  --font-mono: ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "SF Mono", Menlo, monospace;
+  --font-mono: ui-monospace, "Cascadia Mono", "D2Coding", Consolas, "SF Mono", Menlo, "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", monospace;
   --font-size: 16px;
   --line-height: 1.5;
   --line-width: 700px;
@@ -1102,3 +1102,18 @@ body.fl-heading-numbers .markdown-preview h3::before { counter-increment: fl-h3;
 body.fl-heading-numbers .markdown-preview h4::before { counter-increment: fl-h4; content: counter(fl-h2) "." counter(fl-h3) "." counter(fl-h4) " "; color: var(--text-muted); }
 .status-picked { color: var(--text-accent); }
 .setting-item.setting-wide { display: block; }
+
+/* 고정폭 글꼴: 브라우저 기본 monospace(한국어 Windows 에서는 굴림체 → \ 가 ₩ 로 보임)를 쓰지 않게 */
+code, kbd, samp, pre, tt { font-family: var(--font-mono); }
+/* 스니펫 목록의 칸 표시 */
+.snip-field { display: inline-block; min-width: 1.1em; padding: 0 3px; margin: 0 1px; border-radius: 3px; text-align: center; font-size: .92em; line-height: 1.25;
+  color: var(--text-accent); background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.snip-field.is-end { min-width: 0; padding: 0 1px; background: none; border-color: transparent; font-weight: 700; }
+.snip-where { font-family: var(--font-text); font-size: 11px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+/* 수식 기호 팔레트 */
+.sym-preview { display: inline-block; min-width: 3.2em; margin-right: 10px; text-align: center; vertical-align: middle; }
+.sym-preview .katex { font-size: 1.12em; }
+.sym-name { vertical-align: middle; }
+.sym-tex { font-size: 12px; color: var(--text-muted); }
+/* 설정 창 위에서 띄우는 확인·입력 창(설정 초기화 등)이 설정 창 뒤에 숨지 않게 */
+#modal { z-index: 55; }
