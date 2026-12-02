@@ -1185,6 +1185,16 @@ const url = require('url');
   await setS('animations', true);
   ok('애니메이션: 팔레트 나타나기·닫히는 동안 눌림 막기, 사이드바 미끄러짐, 콜아웃 펼치기·접기, 설정에서 끄면 바로');
 
+  // 빈 목록 항목에서 Enter: 목록을 끝냄 (빈 줄과 새 글머리를 또 만들지 않음), 들여쓴 항목은 한 단계 내어쓰기
+  await p.evaluate(() => { fluorite.runCommand('view:edit'); });
+  for (const [start, want] of [['- [x] 표본', '- [x] 표본\n'], ['- 하나', '- 하나\n'], ['> - a', '> - a\n> ']]) {
+    await setDoc(start); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
+    assert.strictEqual(await docNow(), want, start);
+  }
+  await setDoc('- a\n\t- b'); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
+  assert.strictEqual(await docNow(), '- a\n\t- b\n- ', '들여쓴 빈 항목은 내어쓰기');
+  ok('빈 목록 항목에서 Enter: 목록 끝내기(할 일·인용 안 포함), 들여쓴 항목은 내어쓰기');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

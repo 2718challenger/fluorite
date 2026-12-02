@@ -832,6 +832,26 @@ function tableBreak(view) {
   view.dispatch({ changes: { from: sel.from, to: sel.to, insert: '<br>' }, selection: { anchor: sel.from + 4 }, userEvent: 'input' });
   return true;
 }
+// 빈 목록 항목에서 Enter: 들여쓴 항목이면 한 단계 내어쓰고, 아니면 목록을 끝낸다 (Obsidian 처럼 – 빈 줄과 새 글머리를 또 만들지 않는다)
+function emptyItemEnter(view) {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (!sel.empty || state.selection.ranges.length > 1 || completionStatus(state) === 'active') return false;
+  const line = state.doc.lineAt(sel.head);
+  if (sel.head !== line.to) return false;
+  const m = /^((?:\s{0,3}>[ \t]?)*)([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\][ \t]*)?$/.exec(line.text);
+  if (!m) return false;
+  const [, quote, ind] = m;
+  if (ind.length) {
+    // 한 단계 내어쓰기 (탭 하나 또는 들여쓰기 단위만큼)
+    const unit = state.facet(indentUnit);
+    const cut = ind.startsWith('\t') ? 1 : Math.min(ind.length, unit === '\t' ? 4 : unit.length);
+    view.dispatch({ changes: { from: line.from + quote.length, to: line.from + quote.length + cut }, userEvent: 'delete' });
+    return true;
+  }
+  view.dispatch({ changes: { from: line.from, to: line.to, insert: quote.replace(/[ \t]+$/, '') ? quote : '' }, selection: { anchor: line.from + (quote.replace(/[ \t]+$/, '') ? quote.length : 0) }, userEvent: 'delete' });
+  return true;
+}
 function tableEnter(view) {
   const { state } = view;
   const sel = state.selection.main;
@@ -1119,7 +1139,7 @@ export function create(opts) {
     focusField,
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
-    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
+    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
       { key: 'Tab', run: indentMore, shift: indentLess },
       ...completionKeymap,
