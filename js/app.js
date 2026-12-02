@@ -3199,7 +3199,7 @@
         h('img', { src: 'build/icon.svg', alt: '', class: 'about-logo' }),
         h('div', {}, h('div', { class: 'about-name' }, 'Fluorite'), h('div', { class: 'about-ver' }, '버전 ' + (APP_VERSION || '') + (native ? ' · 데스크톱' : mobile ? ' · Android' : ' · 브라우저')),
           h('div', { class: 'about-tag' }, '생각이 빛나는 마크다운 노트'))),
-      item('만든 사람', '2718challenger — 이름의 2718 은 자연상수 <i>e</i> = 2.718… 의 앞자리입니다. 노트에 <code>[[2718challenger]]</code> 라고 써서 눌러 보세요.', button('[[2718challenger]]', () => { closeSettings(); openEgg(); })),
+      item('만든 사람', '2718challenger — 이름의 2718 은 자연상수 <i>e</i> = 2.718… 의 앞자리입니다.', null),
       item('새 소식', '새 버전과 변경 내역은 GitHub 릴리스에 있습니다.', button('릴리스 열기', () => openExternal('https://github.com/2718challenger/Claude/releases'))),
       item('만든 재료', 'CodeMirror 6 (편집기) · markdown-it (읽기 보기) · KaTeX (수식) · Electron (Windows) · Capacitor (Android) — 모두 MIT 라이선스. CommonMark 0.31.2 명세 예제 652개를 모두 통과합니다.', null)
     );
