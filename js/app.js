@@ -415,7 +415,9 @@
   const resolve = (name) => nameIndex.get(normName(name)) || null;
   // 이스터에그: 같은 이름의 노트가 없으면 [[2718challenger]] 는 만든 사람의 특별한 노트로
   const isEgg = (name) => normName(String(name || '').split('#')[0]) === '2718challenger' && !resolve(String(name).split('#')[0]);
-  const linkResolve = (name) => resolve(name) || (isEgg(name) ? '2718challenger' : null);
+  // 숨은 게임기: [[playtetris]] · [[playsnake]] (같은 이름의 노트가 없을 때)
+  const gameOf = (name) => { const k = normName(String(name || '').split('#')[0]); const g = window.FluoriteGames && window.FluoriteGames.kinds[k]; return g && !resolve(k) ? g : null; };
+  const linkResolve = (name) => resolve(name) || (isEgg(name) ? '2718challenger' : gameOf(name) ? 'game' : null);
 
   function uniquePath(folder, name) {
     const prefix = folder ? folder + '/' : '';
@@ -753,6 +755,7 @@
     const heading = hash < 0 ? null : target.slice(hash + 1);
     if (!note) { if (heading) scrollToHeading(heading); return; }   // [[#제목]] · [[#^블록]] – 지금 노트 안
     if (isEgg(note)) { openEgg(); return; }
+    if (gameOf(note)) { openArcade(gameOf(note)); return; }
     let path = resolve(note);
     if (!path) {
       if (!newNote) return;
@@ -2271,6 +2274,7 @@
     const hash = target.indexOf('#');
     const note = hash < 0 ? target : target.slice(0, hash);
     const path = note.trim() ? resolve(note) : current;
+    if (!path && gameOf(note)) return { title: '🎮', path: null, html: '<div class="hover-empty">눌러 보세요.</div>' };
     if (!path && isEgg(note)) return { title: '2718challenger', path: null, html: '<div class="hover-empty">🔒 읽기 전용 · 눌러서 열어 보세요.</div>' };
     if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
     let text = files.get(path).content;
@@ -2422,7 +2426,16 @@
   /* 이스터에그 – [[2718challenger]]: 만든 사람의 읽기 전용 노트 (프로필 · 개발 비하인드 · 미니 게임) */
   const E_DIGITS = '7182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274';
   var egg = null;
-  function closeEgg() { if (egg) { egg.remove(); egg = null; } }
+  function closeEgg() { if (egg) { egg.remove(); egg = null; } closeArcade(); }
+  // 숨은 게임기: 편집 영역이 작은 게임기로 바뀐다 (js/games.js)
+  var arcade = null;
+  function closeArcade() { if (arcade) { const a = arcade; arcade = null; a.close(); } }
+  function openArcade(kind) {
+    closeEgg();
+    closeGraph();
+    if (!window.FluoriteGames) return;
+    arcade = window.FluoriteGames.open(el.view, kind, () => { arcade = null; if (editorVisible()) editor.focus(); });
+  }
   function openEgg() {
     closeEgg();
     closeGraph();
@@ -4146,7 +4159,7 @@
 
   // 디버그·테스트용
   window.fluorite = {
-    commands, runCommand, open, navigate, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
+    commands, runCommand, open, navigate, get arcade() { return arcade; }, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
     get current() { return current; }, get tabs() { return tabs.map((t) => t.path); }, get activeTab() { return activeTab; }
   };
 })();

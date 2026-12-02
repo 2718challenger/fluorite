@@ -1241,6 +1241,30 @@ const url = require('url');
   assert.strictEqual(await p.$('.egg-view'), null, 'Esc 로 닫힘');
   ok('[[2718challenger]] 이스터에그: 노트를 만들지 않고 읽기 전용 특별 노트(프로필 · 비하인드 · e 외우기 · 자외선 손전등)');
 
+  // 숨은 게임기 [[playtetris]] · [[playsnake]]
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  const gBefore = await p.evaluate(() => fluorite.files().size);
+  await setDoc('[[playtetris]] [[playsnake]]'); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(150);
+  assert.ok(await p.$$eval('.cm-fl-wikilink', (l) => l.length === 2 && l.every((e) => !e.classList.contains('is-unresolved'))), '흐린 링크가 아님');
+  await p.click('.cm-fl-wikilink >> nth=0'); await p.waitForTimeout(300);
+  const g1 = await p.evaluate(() => fluorite.arcade && fluorite.arcade.state());
+  assert.ok(g1 && g1.piece && !g1.over, '블록 게임');
+  await p.keyboard.press('ArrowLeft'); await p.keyboard.press('Space'); await p.waitForTimeout(80);
+  const g2 = await p.evaluate(() => fluorite.arcade.state());
+  assert.ok(g2.filled === 4 && g2.score > 0, '바로 놓기 ' + JSON.stringify(g2));
+  assert.strictEqual(await docNow(), '[[playtetris]] [[playsnake]]', '노트 글은 그대로 (키가 편집기로 가지 않음)');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$('.fl-arcade'), null, 'Esc 로 나가기');
+  await p.evaluate(() => fluorite.navigate('playsnake')); await p.waitForTimeout(300);
+  const s0 = await p.evaluate(() => fluorite.arcade.state());
+  await p.keyboard.press('ArrowDown'); await p.waitForTimeout(400);
+  const s1 = await p.evaluate(() => fluorite.arcade.state());
+  assert.ok(s1.head[1] > s0.head[1] && s1.dir[1] === 1, '뱀이 아래로 ' + JSON.stringify([s0, s1]));
+  await p.evaluate(() => fluorite.open('Fluorite 문법 안내.md')); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$('.fl-arcade'), null, '다른 노트를 열면 닫힘');
+  assert.strictEqual(await p.evaluate(() => fluorite.files().size), gBefore, '노트를 만들지 않음');
+  ok('숨은 게임기: [[playtetris]] 결정 쌓기 · [[playsnake]] 빛의 뱀, 노트를 만들지 않고 키는 게임으로, Esc · 다른 노트로 닫힘');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
