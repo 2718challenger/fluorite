@@ -1195,6 +1195,52 @@ const url = require('url');
   assert.strictEqual(await docNow(), '- a\n\t- b\n- ', '들여쓴 빈 항목은 내어쓰기');
   ok('빈 목록 항목에서 Enter: 목록 끝내기(할 일·인용 안 포함), 들여쓴 항목은 내어쓰기');
 
+  // 1.11: 콜아웃 안 / 표 넣기는 > 를 붙이고, 속성 안에서는 / 명령이 뜨지 않음
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await setDoc('> [!note]\n> '); await p.keyboard.type('/표', { delay: 30 }); await p.waitForTimeout(300); await p.keyboard.press('Enter'); await p.waitForTimeout(100);
+  assert.strictEqual(await docNow(), '> [!note]\n> | 열 1 | 열 2 |\n> | --- | --- |\n> |  |  |\n> ');
+  await setDoc('---\ndate: 2026\n---\n', 14); await p.keyboard.type('/', { delay: 30 }); await p.waitForTimeout(250);
+  assert.strictEqual(await p.$('.cm-tooltip-autocomplete'), null, '속성 안 / 는 명령 아님');
+  ok('콜아웃 안에서 / 표 넣기는 줄마다 > , 속성 안의 / 는 명령 목록을 띄우지 않음');
+
+  // 설정: 찾기 · 핵심 기능 · 모양 · 파일 정렬 · 정보
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(200);
+  await p.fill('.settings-search', '사이드바 너비'); await p.waitForTimeout(400);
+  assert.deepStrictEqual(await p.$$eval('.settings-body .setting-name', (x) => x.map((e) => e.textContent)), ['왼쪽 사이드바 너비', '오른쪽 사이드바 너비'], '설정 찾기');
+  await p.fill('.settings-search', ''); await p.waitForTimeout(300);
+  await p.click('.settings-nav-item[data-section="features"]'); await p.waitForTimeout(100);
+  await p.click('.toggle[data-key="feature-graph"]'); await p.click('.toggle[data-key="feature-outgoing"]'); await p.waitForTimeout(100);
+  assert.deepStrictEqual(await p.evaluate(() => [document.querySelector('.ribbon [data-cmd="graph:open"]').hidden, document.querySelector('[data-rtab="outgoing"]').hidden,
+    fluorite.commands.find((c) => c.id === 'graph:open').when()]), [true, true, false], '그래프·나가는 링크 끄기');
+  await p.click('.toggle[data-key="feature-graph"]'); await p.click('.toggle[data-key="feature-outgoing"]'); await p.waitForTimeout(100);
+  assert.ok(await p.evaluate(() => !document.querySelector('.ribbon [data-cmd="graph:open"]').hidden), '다시 켜기');
+  await p.click('.settings-nav-item[data-section="appearance"]'); await p.waitForTimeout(100);
+  await p.click('.toggle[data-key="showStatus"]'); await p.waitForTimeout(100);
+  assert.strictEqual(await p.$eval('.status-bar', (e) => getComputedStyle(e).display), 'none', '상태 표시줄 숨기기');
+  await p.click('.toggle[data-key="showStatus"]');
+  await p.click('.settings-nav-item[data-section="files"]'); await p.waitForTimeout(100);
+  await p.selectOption('select[data-key="fileSort"]', 'name-desc'); await p.waitForTimeout(150);
+  const names = await p.$$eval('#tree > .tree-item.is-file .name', (x) => x.map((e) => e.textContent));
+  assert.deepStrictEqual(names, names.slice().sort((x, y) => y.localeCompare(x, 'ko', { numeric: true, sensitivity: 'base' })), '이름 역순 정렬');
+  await p.selectOption('select[data-key="fileSort"]', 'name');
+  await p.click('.settings-nav-item[data-section="about"]'); await p.waitForTimeout(100);
+  assert.ok(/Fluorite/.test(await p.$eval('.about-name', (e) => e.textContent)));
+  await p.keyboard.press('Escape'); await p.waitForTimeout(250);
+  ok('설정: 찾기, 핵심 기능 켜고 끄기(단추·패널·명령), 상태 표시줄 숨기기, 파일 목록 정렬, 정보');
+
+  // 이스터에그 [[2718challenger]]
+  const eggBefore = await p.evaluate(() => fluorite.files().size);
+  await setDoc('만든 사람 [[2718challenger]]'); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 0 } })); await p.waitForTimeout(150);
+  assert.ok(await p.$eval('.cm-fl-wikilink', (e) => !e.classList.contains('is-unresolved')), '없는 노트처럼 흐리지 않음');
+  await p.click('.cm-fl-wikilink'); await p.waitForTimeout(300);
+  assert.ok(await p.$('.egg-view .egg-card'), '특별 노트');
+  assert.strictEqual(await p.evaluate(() => fluorite.files().size), eggBefore, "빈 노트를 만들지 않음");
+  await p.click('.egg-input'); await p.keyboard.type('71828', { delay: 30 }); await p.keyboard.type('0', { delay: 30 });
+  assert.ok(/5자리까지/.test(await p.$eval('.egg-msg', (e) => e.textContent)), 'e 외우기 게임');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.$('.egg-view'), null, 'Esc 로 닫힘');
+  ok('[[2718challenger]] 이스터에그: 노트를 만들지 않고 읽기 전용 특별 노트(프로필 · 비하인드 · e 외우기 · 자외선 손전등)');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

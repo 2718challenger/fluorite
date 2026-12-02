@@ -990,21 +990,25 @@ const commands = {
     commands.insert(view, pre + sel + '\n$$\n', pre.length + sel.length);
   },
   // 표 넣기: 머리 행의 첫 칸을 골라 둔다
+  // 표 넣기: 머리 행의 첫 칸을 골라 둔다. 콜아웃·인용 안이면 줄마다 > 를 붙인다
   insertTable(view, cols = 2, rows = 1) {
     const { from, to } = view.state.selection.main;
     const line = view.state.doc.lineAt(from);
-    const pre = from === line.from && !line.text.trim() ? '' : '\n\n';
+    const q = /^(\s{0,3}>[ \t]?)*/.exec(line.text)[0];
+    const blank = !line.text.slice(q.length).trim() && from >= line.from + q.length;
+    const pre = blank ? (from === line.from + q.length ? '' : '') : '\n' + q.trimEnd() + '\n' + q;
     const head = '| ' + Array.from({ length: cols }, (_, i) => '열 ' + (i + 1)).join(' | ') + ' |';
-    const body = Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)).join('\n');
-    const text = pre + head + '\n|' + ' --- |'.repeat(cols) + '\n' + body + '\n';
+    const rowsText = [head, '|' + ' --- |'.repeat(cols)].concat(Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)));
+    const text = pre + rowsText.join('\n' + q) + '\n' + q;
     const at = from + pre.length + 2;
     view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: at, head: at + 3 }, scrollIntoView: true, userEvent: 'input' });
   },
   insertRule(view) {
     const { from, to } = view.state.selection.main;
     const line = view.state.doc.lineAt(from);
-    const pre = from === line.from ? '' : '\n';
-    const text = pre + '---\n';
+    const q = /^(\s{0,3}>[ \t]?)*/.exec(line.text)[0];
+    const pre = from === line.from + q.length ? '' : '\n' + q;
+    const text = pre + '---\n' + q;
     view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: 'input' });
   },
   // 글머리 목록 / 번호 목록 켜고 끄기

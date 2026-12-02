@@ -160,7 +160,7 @@ export function fluoriteCompletions(o) {
   function slash(ctx) {
     if (!o.slashCommands || o.slash === false) return null;
     const m = ctx.matchBefore(/(?:^|[\s(])\/[^\s\/]*$/);
-    if (!m || inCode(ctx.state, ctx.pos) || inMath(ctx.state, ctx.pos)) return null;
+    if (!m || inCode(ctx.state, ctx.pos) || inMath(ctx.state, ctx.pos) || nodeChain(ctx.state, ctx.pos).includes('Frontmatter')) return null;
     const at = m.from + m.text.lastIndexOf('/');
     const query = ctx.state.sliceDoc(at + 1, ctx.pos);
     const list = o.slashCommands().map((c) => ({

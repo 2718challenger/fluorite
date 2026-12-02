@@ -413,6 +413,9 @@
     }
   }
   const resolve = (name) => nameIndex.get(normName(name)) || null;
+  // 이스터에그: 같은 이름의 노트가 없으면 [[2718challenger]] 는 만든 사람의 특별한 노트로
+  const isEgg = (name) => normName(String(name || '').split('#')[0]) === '2718challenger' && !resolve(String(name).split('#')[0]);
+  const linkResolve = (name) => resolve(name) || (isEgg(name) ? '2718challenger' : null);
 
   function uniquePath(folder, name) {
     const prefix = folder ? folder + '/' : '';
@@ -717,6 +720,7 @@
    * ------------------------------------------------------------------ */
   function open(path, { push = true, line = null, heading = null, newTab: inNewTab = false } = {}) {
     if (!files.has(path)) return;
+    closeEgg();
     if (inNewTab) { saveScroll(); tabs.splice(activeTab + 1, 0, newTabObj()); activeTab++; }
     saveScroll();
     const tb = tab();
@@ -748,6 +752,7 @@
     const note = hash < 0 ? target : target.slice(0, hash);
     const heading = hash < 0 ? null : target.slice(hash + 1);
     if (!note) { if (heading) scrollToHeading(heading); return; }   // [[#제목]] · [[#^블록]] – 지금 노트 안
+    if (isEgg(note)) { openEgg(); return; }
     let path = resolve(note);
     if (!path) {
       if (!newNote) return;
@@ -805,7 +810,7 @@
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     embedDepth++;
     let body;
-    try { body = md.render(text, { resolve, embed: renderEmbed, embedded: true }); } finally { embedDepth--; }
+    try { body = md.render(text, { resolve: linkResolve, embed: renderEmbed, embedded: true }); } finally { embedDepth--; }
     return '<div class="markdown-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) +
       '</div><div class="markdown-embed-content">' + body + '</div></div>';
   }
@@ -851,7 +856,7 @@
     parent: el.editorHost,
     livePreview: settings.livePreview !== false,
     placeholder: '여기에 쓰기 시작하세요…',
-    resolveLink: (name) => !!resolve(name),
+    resolveLink: (name) => !!linkResolve(name),
     resolveImage: resolveAsset,
     // 라이브 프리뷰 위젯은 커서가 움직일 때마다 다시 만들어지므로, 같은 입력이면 결과를 다시 쓴다
     renderEmbed: (target, alias) => {
@@ -867,10 +872,10 @@
       if (!fm) return '';
       return memo('p', mode + '\u0000' + src, () => mode === 'hidden'
         ? '<div class="fl-properties is-collapsed"><div class="fl-properties-title">속성 ' + fm.entries.length + '개 (숨김 · 누르면 편집)</div></div>'
-        : sanitize(FluoriteSyntax.renderProperties(fm, { resolve })));
+        : sanitize(FluoriteSyntax.renderProperties(fm, { resolve: linkResolve })));
     },
-    renderInline: (src) => memo('i', src, () => sanitize(md.renderInline(src, { resolve }))),
-    renderBlock: (src) => memo('b', src, () => sanitize(md.render(src, { resolve, embed: renderEmbed }))),
+    renderInline: (src) => memo('i', src, () => sanitize(md.renderInline(src, { resolve: linkResolve }))),
+    renderBlock: (src) => memo('b', src, () => sanitize(md.render(src, { resolve: linkResolve, embed: renderEmbed }))),
     highlightColor: FluoriteSyntax.highlightColor,
     calloutInfo: FluoriteSyntax.calloutInfo,
     calloutIcon: FluoriteSyntax.calloutIconSvg,
@@ -896,7 +901,7 @@
       if (path === current) schedulePreview();
     },
     onLink({ type, target, newTab: nt }) {
-      if (type === 'internal') navigate(target, { newTab: nt });
+      if (type === 'internal') navigate(target, { newTab: nt || !!settings.linkNewTab });
       else openExternal(target);
     },
     onTag: (tag) => showTag(tag),
@@ -989,7 +994,7 @@
   function renderPreview() {
     if (!current) return;
     const text = files.get(current).content;
-    const env = { resolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
+    const env = { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
     const tokens = md.parse(text, env);
     outline = [];
     for (let i = 0; i < tokens.length; i++) {
@@ -1491,7 +1496,9 @@
           '<span class="name">' + esc(name) + '</span></div>';
         if (isOpen) html += '<div class="tree-children" style="--depth:' + depth + '">' + draw(f, depth + 1) + '</div>';
       });
-      node.files.sort((a, b) => cmp(baseName(a), baseName(b))).forEach((p) => {
+      const fs = settings.fileSort || 'name';
+      const mt = (x) => (files.get(x) || {}).mtime || 0;
+      node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
         html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" style="--depth:' + depth +
           '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span></div>';
       });
@@ -2031,6 +2038,38 @@
   ];
   const cmdById = new Map(commands.map((c) => [c.id, c]));
 
+  /* 핵심 기능 (Obsidian 의 Core plugins) – 쓰지 않는 기능은 끄면 명령·단추·패널이 사라진다 */
+  const FEATURES = [
+    ['graph', '그래프 보기', '노트와 링크를 점과 선으로 보여 줍니다.', ['graph:open']],
+    ['outline', '개요', '오른쪽 사이드바의 제목 목록입니다.', ['view:outline'], 'outline'],
+    ['backlinks', '백링크', '이 노트를 가리키는 노트와 링크되지 않은 언급을 보여 줍니다.', ['view:backlinks'], 'backlinks'],
+    ['outgoing', '나가는 링크', '이 노트가 가리키는 노트와 아직 없는 노트를 보여 줍니다.', ['view:outgoing'], 'outgoing'],
+    ['bookmarks', '북마크', '자주 여는 노트와 제목을 모아 둡니다.', ['view:bookmarks', 'bookmark:toggle', 'bookmark:heading', 'bookmark:list'], 'bookmarks'],
+    ['daily', '오늘의 노트', '날짜 이름의 노트를 한 번에 엽니다.', ['note:daily']],
+    ['templates', '템플릿', '템플릿 폴더의 노트를 커서 자리에 넣습니다.', ['template:insert']],
+    ['composer', '노트 합치기 · 나누기', '고른 글을 새 노트로 옮기거나 노트를 다른 노트에 합칩니다.', ['note:extract', 'note:merge']],
+    ['tags', '태그 목록', '보관함의 태그와 노트 수를 보여 줍니다.', ['nav:tags']],
+    ['random', '무작위 노트', '아무 노트나 하나 엽니다.', ['nav:random']],
+    ['symbols', '수식 기호 팔레트', '기호를 이름으로 찾아 넣습니다 (Ctrl+Alt+M).', ['latex:symbols']],
+    ['export', '내보내기', 'PDF · Word · HTML · 마크다운으로 내보내기와 인쇄.', ['export:html', 'export:md', 'export:copy-html', 'export:pdf', 'export:docx', 'export:print']]
+  ];
+  const featureOn = (id) => !(settings.features && settings.features[id] === false);
+  const featureOfCmd = new Map();
+  for (const [fid, , , ids] of FEATURES) for (const id of ids) {
+    const c = cmdById.get(id);
+    if (!c) continue;
+    featureOfCmd.set(id, fid);
+    const w = c.when;
+    c.when = () => featureOn(fid) && (!w || w());
+  }
+  function applyFeatures() {
+    $$('[data-cmd]').forEach((n) => { const f = featureOfCmd.get(n.dataset.cmd); if (f) n.hidden = !featureOn(f); });
+    $$('[data-rtab]').forEach((n) => { const f = FEATURES.find((x) => x[4] === n.dataset.rtab); if (f) n.hidden = !featureOn(f[0]); });
+    const cur = FEATURES.find((x) => x[4] === settings.rightTab);
+    if (cur && !featureOn(cur[0])) { const first = FEATURES.find((x) => x[4] && featureOn(x[0])); settings.rightTab = first ? first[4] : 'outline'; }
+  }
+  applyFeatures();
+
   function hotkeyLabel(hk) {
     return hk.split('+').map((k) => ({
       Mod: IS_MAC ? '⌘' : 'Ctrl', Shift: IS_MAC ? '⇧' : 'Shift', Alt: IS_MAC ? '⌥' : 'Alt',
@@ -2232,13 +2271,14 @@
     const hash = target.indexOf('#');
     const note = hash < 0 ? target : target.slice(0, hash);
     const path = note.trim() ? resolve(note) : current;
+    if (!path && isEgg(note)) return { title: '2718challenger', path: null, html: '<div class="hover-empty">🔒 읽기 전용 · 눌러서 열어 보세요.</div>' };
     if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
     let text = files.get(path).content;
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     if (text.length > 30000) text = text.slice(0, 30000);
     let body;
     embedDepth++;
-    try { body = md.render(text, { resolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }); } finally { embedDepth--; }
+    try { body = md.render(text, { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }); } finally { embedDepth--; }
     return { title: baseName(path) + (hash >= 0 ? ' › ' + target.slice(hash + 1) : ''), path, html: sanitize(body) || '<div class="hover-empty">빈 노트입니다.</div>' };
   }
   function hideHover() {
@@ -2378,6 +2418,79 @@
     open(dst);
     notice('“' + baseName(src) + '” 를 “' + newName + '” 에 합쳤습니다.' + (relinked ? ' 링크 ' + relinked + '개를 바꿨습니다.' : ''), 3500);
   }
+
+  /* 이스터에그 – [[2718challenger]]: 만든 사람의 읽기 전용 노트 (프로필 · 개발 비하인드 · 미니 게임) */
+  const E_DIGITS = '7182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274';
+  var egg = null;
+  function closeEgg() { if (egg) { egg.remove(); egg = null; } }
+  function openEgg() {
+    closeEgg();
+    closeGraph();
+    if (settings.mode === 'edit' && !current) setMode('read');
+    const best = +(store.get('fluorite.eggBest', 0)) || 0;
+    const wrap = document.createElement('div');
+    wrap.className = 'egg-view';
+    wrap.innerHTML =
+      '<div class="graph-bar"><span class="graph-title">' + flIcon('file', 16) + ' 2718challenger</span><span class="egg-lock">읽기 전용</span>' +
+      '<button class="icon-btn egg-close" title="닫기 (Esc)" aria-label="닫기">' + flIcon('x', 16) + '</button></div>' +
+      '<div class="egg-scroll"><div class="egg-page markdown-preview">' +
+      '<div class="egg-card"><div class="egg-avatar"><img src="build/icon.svg" alt=""><span>e</span></div><div>' +
+      '<div class="egg-name">2718challenger</div><div class="egg-role">Fluorite 를 만든 사람</div>' +
+      '<div class="egg-chips"><span>e ≈ 2.718…</span><span>수학 · LaTeX</span><span>Claude Code 와 함께</span></div></div></div>' +
+      '<p>이름의 <b>2718</b> 은 자연상수 <i>e</i> = 2.718281828… 의 앞자리입니다. 숫자를 좋아해서, 수식을 편하게 쓰고 싶어서 이 앱을 만들었습니다.</p>' +
+      '<h2>개발 비하인드</h2>' +
+      '<ul class="egg-timeline">' +
+      '<li><b>처음</b> Obsidian 같은 마크다운 앱을 Windows 에서 — CommonMark 명세 예제 652개를 모두 통과시키는 것부터</li>' +
+      '<li><b>1.5</b> LaTeX 원문에 색을 칠하고, 고치는 중에도 수식이 줄마다 그려지게</li>' +
+      '<li><b>1.6</b> Android 앱. 휴대폰 저장소의 EACCES 와 한참 씨름했습니다</li>' +
+      '<li><b>1.7</b> LaTeX Suite — <code>sum</code> 을 치면 <code>\\sum</code> 이 되는 그 기능</li>' +
+      '<li><b>1.9</b> Windows 에서만 <code>\\</code> 가 <code>₩</code> 로 보이던 굴림체 사건</li>' +
+      '<li><b>1.10</b> 속성 · 페이지 미리보기 · 템플릿 · 북마크 · 접기, 그리고 0.15초짜리 애니메이션</li>' +
+      '<li><b>지금</b> 이 노트를 찾아내셨군요 👋</li></ul>' +
+      '<h2>미니 게임 — <i>e</i> 외우기</h2>' +
+      '<p class="egg-desc">2.71 다음 자리를 하나씩 쳐 보세요. 틀리면 끝. 최고 기록: <b class="egg-best">' + best + '</b>자리</p>' +
+      '<div class="egg-game"><div class="egg-digits"><span class="egg-fixed">2.</span><span class="egg-typed"></span><span class="egg-caret"></span></div>' +
+      '<input class="egg-input" inputmode="numeric" autocomplete="off" aria-label="다음 자리" placeholder="여기를 누르고 숫자를 치세요">' +
+      '<div class="egg-msg"></div><button class="mod-button egg-retry" hidden>다시 하기</button></div>' +
+      '<h2>자외선 손전등</h2>' +
+      '<p class="egg-desc">형석은 자외선을 받으면 빛납니다. 아래 어두운 곳에 마우스(손가락)를 대 보세요.</p>' +
+      '<div class="egg-uv"><div class="egg-uv-text">생각을 받으면 빛나는 노트가 되기를.<br>— 2718challenger</div></div>' +
+      '</div></div>';
+    el.view.appendChild(wrap);
+    egg = wrap;
+    wrap.querySelector('.egg-close').addEventListener('click', closeEgg);
+    // e 외우기
+    const inp = wrap.querySelector('.egg-input'), typed = wrap.querySelector('.egg-typed'), msg = wrap.querySelector('.egg-msg'), retry = wrap.querySelector('.egg-retry');
+    let n = 0, over = false;
+    const reset = () => { n = 0; over = false; typed.textContent = ''; msg.textContent = ''; retry.hidden = true; inp.disabled = false; inp.value = ''; inp.focus(); };
+    inp.addEventListener('input', () => {
+      const ch = inp.value.replace(/\D/g, '').slice(-1);
+      inp.value = '';
+      if (!ch || over) return;
+      if (ch === E_DIGITS[n]) {
+        n++;
+        const d = document.createElement('span'); d.textContent = ch; d.className = 'egg-ok'; typed.appendChild(d);
+        if (n === 2) msg.textContent = '2.718 — 좋아요!';
+        else if (n === 10) msg.textContent = '10자리! 2.7182818284';
+        else if (n === E_DIGITS.length) { msg.textContent = '100자리 완주… 당신이 진짜 2718challenger 입니다.'; over = true; }
+      } else {
+        over = true;
+        const d = document.createElement('span'); d.textContent = ch; d.className = 'egg-bad'; typed.appendChild(d);
+        msg.textContent = n + '자리까지 맞혔습니다. 다음 자리는 ' + E_DIGITS[n] + ' 였어요.';
+        inp.disabled = true; retry.hidden = false;
+      }
+      const b2 = +(store.get('fluorite.eggBest', 0)) || 0;
+      if (n > b2) { store.set('fluorite.eggBest', n); wrap.querySelector('.egg-best').textContent = n; }
+    });
+    retry.addEventListener('click', reset);
+    // 자외선 손전등
+    const uv = wrap.querySelector('.egg-uv');
+    const move = (e) => { const r = uv.getBoundingClientRect(); uv.style.setProperty('--x', (e.clientX - r.left) + 'px'); uv.style.setProperty('--y', (e.clientY - r.top) + 'px'); uv.classList.add('is-lit'); };
+    uv.addEventListener('pointermove', move);
+    uv.addEventListener('pointerdown', move);
+    uv.addEventListener('pointerleave', () => uv.classList.remove('is-lit'));
+  }
+  window.addEventListener('keydown', (e) => { if (egg && e.key === 'Escape' && !modal.cfg && !settingsOpen()) { e.preventDefault(); closeEgg(); } }, true);
 
   // 속성 추가: 머리말이 없으면 만들고, 있으면 끝에 새 줄. 새 키 이름을 골라 둔다
   function addProperty() {
@@ -2932,6 +3045,14 @@
     document.body.classList.toggle('no-anim', settings.animations === false || reduce);
     root.setProperty('--p-spacing', (settings.paragraphSpacing == null ? 1 : settings.paragraphSpacing) + 'em');
     root.setProperty('--tab-size', String(+settings.tabSize || 4));
+    const ui = +settings.uiFontSize || 13;
+    root.setProperty('--font-ui-small', ui + 'px');
+    root.setProperty('--font-ui-smaller', (ui - 1) + 'px');
+    root.setProperty('--font-ui-medium', (ui + 2) + 'px');
+    if (window.innerWidth > 640) { root.setProperty('--left-w', (+settings.leftWidth || 260) + 'px'); root.setProperty('--right-w', (+settings.rightWidth || 260) + 'px'); }
+    document.body.classList.toggle('no-ribbon', settings.showRibbon === false);
+    document.body.classList.toggle('no-status', settings.showStatus === false);
+    document.body.classList.toggle('no-tabbar', settings.showTabs === false);
     let userCss = document.getElementById('fl-user-css');
     if (!userCss) { userCss = document.createElement('style'); userCss.id = 'fl-user-css'; document.head.append(userCss); }
     userCss.textContent = settings.userCssOn === false ? '' : (settings.userCss || '');
@@ -3009,22 +3130,79 @@
   const heading = (text) => h('div', { class: 'setting-heading' }, text);
 
   const SECTIONS = [
-    ['general', '일반', 'info'], ['editor', '편집기', 'pencil'], ['latex', '수식 · LaTeX', 'sigma'], ['appearance', '모양', 'sun'],
-    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['hotkeys', '단축키', 'command']
+    ['general', '일반', 'settings'], ['editor', '편집기', 'pencil'], ['latex', '수식 · LaTeX', 'sigma'], ['appearance', '모양', 'sun'],
+    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['features', '핵심 기능', 'check-square'], ['hotkeys', '단축키', 'command'], ['about', '정보', 'info']
   ];
+  const sectionFn = () => ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
+  let settingsQuery = '';
   function renderSettings() {
     sEl.nav.innerHTML = '';
     sEl.nav.append(h('div', { class: 'settings-nav-title' }, '설정'));
+    // 설정 찾기 (모든 분류에서)
+    const search = h('input', { type: 'search', class: 'text-input settings-search', placeholder: '설정 찾기…', spellcheck: 'false', value: settingsQuery, 'aria-label': '설정 찾기' });
+    let st = 0;
+    search.addEventListener('input', () => { clearTimeout(st); st = setTimeout(() => { settingsQuery = search.value; renderSettings(); }, 120); });
+    sEl.nav.append(search);
     SECTIONS.forEach(([id, name, icon]) => sEl.nav.append(h('button', {
-      class: 'settings-nav-item' + (id === settingsTab ? ' is-active' : ''), 'data-section': id,
-      onclick: () => { settingsTab = id; recording = null; renderSettings(); }
+      class: 'settings-nav-item' + (id === settingsTab && !settingsQuery.trim() ? ' is-active' : ''), 'data-section': id,
+      onclick: () => { settingsTab = id; settingsQuery = ''; recording = null; renderSettings(); }
     }, h('span', { class: 'settings-nav-icon', html: flIcon(icon, 16) }), name)));
     const body = sEl.body;
     body.innerHTML = '';
     body.scrollTop = 0;
+    const q = settingsQuery.trim().toLowerCase();
+    if (q) {
+      body.append(h('h2', { class: 'settings-title' }, '“' + settingsQuery.trim() + '” 찾기'));
+      let n = 0;
+      for (const [id, name] of SECTIONS) {
+        if (id === 'about') continue;
+        const tmp = h('div');
+        sectionFn()[id](tmp);
+        const hits = Array.from(tmp.querySelectorAll('.setting-item, .hotkey-row')).filter((it) => it.textContent.toLowerCase().includes(q) || (fuzzy(settingsQuery.trim(), (it.querySelector('.setting-name, .hotkey-name') || it).textContent) || {}).score > 0);
+        if (!hits.length) continue;
+        body.append(heading(name));
+        hits.forEach((it) => body.append(it));
+        n += hits.length;
+      }
+      if (!n) body.append(h('p', { class: 'settings-note' }, '맞는 설정이 없습니다.'));
+      requestAnimationFrame(() => { const s = sEl.nav.querySelector('.settings-search'); if (s && document.activeElement !== s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } });
+      return;
+    }
     const title = SECTIONS.find((s) => s[0] === settingsTab)[1];
     body.append(h('h2', { class: 'settings-title' }, title));
-    ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, hotkeys: hotkeySection })[settingsTab](body);
+    sectionFn()[settingsTab](body);
+  }
+
+  function featuresSection(b) {
+    b.append(h('p', { class: 'settings-note' }, 'Obsidian 의 “핵심 플러그인”처럼, 쓰지 않는 기능을 끄면 그 명령과 단추, 사이드바 패널이 사라집니다. 노트는 그대로입니다.'));
+    for (const [fid, name, desc] of FEATURES) {
+      const on = featureOn(fid);
+      const t = h('button', { class: 'toggle' + (on ? ' is-on' : ''), role: 'switch', 'aria-checked': String(on), 'data-key': 'feature-' + fid });
+      t.addEventListener('click', () => {
+        const v = !t.classList.contains('is-on');
+        t.classList.toggle('is-on', v); t.setAttribute('aria-checked', String(v));
+        settings.features = Object.assign({}, settings.features, { [fid]: v });
+        saveSettings(); applyFeatures(); renderRight();
+        if (!v && fid === 'graph' && graph) closeGraph();
+      });
+      b.append(item(name, desc, t));
+    }
+    b.append(heading('기능 안의 옵션'),
+      item('LaTeX Suite', '수식을 짧게 쳐서 쓰는 자동 완성 (설정 → 수식 · LaTeX).', toggle('latexSuite', true)),
+      item('/ 명령', '줄 처음이나 띄어쓰기 뒤의 / 로 명령 목록.', toggle('slash', true)),
+      item('페이지 미리보기', '링크에 마우스를 올리면 그 노트를 작은 창으로.', toggle('hoverPreview', true)));
+  }
+
+  function aboutSection(b) {
+    b.append(
+      h('div', { class: 'about-card' },
+        h('img', { src: 'build/icon.svg', alt: '', class: 'about-logo' }),
+        h('div', {}, h('div', { class: 'about-name' }, 'Fluorite'), h('div', { class: 'about-ver' }, '버전 ' + (APP_VERSION || '') + (native ? ' · 데스크톱' : mobile ? ' · Android' : ' · 브라우저')),
+          h('div', { class: 'about-tag' }, '생각이 빛나는 마크다운 노트'))),
+      item('만든 사람', '2718challenger — 이름의 2718 은 자연상수 <i>e</i> = 2.718… 의 앞자리입니다. 노트에 <code>[[2718challenger]]</code> 라고 써서 눌러 보세요.', button('[[2718challenger]]', () => { closeSettings(); openEgg(); })),
+      item('새 소식', '새 버전과 변경 내역은 GitHub 릴리스에 있습니다.', button('릴리스 열기', () => openExternal('https://github.com/2718challenger/Claude/releases'))),
+      item('만든 재료', 'CodeMirror 6 (편집기) · markdown-it (읽기 보기) · KaTeX (수식) · Electron (Windows) · Capacitor (Android) — 모두 MIT 라이선스. CommonMark 0.31.2 명세 예제 652개를 모두 통과합니다.', null)
+    );
   }
 
   function mobileStorageItem() {
@@ -3052,8 +3230,35 @@
           notice('설정을 처음 값으로 되돌렸습니다.');
         });
       }, 'mod-warning')),
+      item('설정 내보내기 · 가져오기', '모든 설정(단축키 · 내 스니펫 · 내 CSS 포함)을 JSON 파일로 저장하거나, 저장해 둔 파일에서 불러옵니다. 다른 컴퓨터로 옮길 때 씁니다.',
+        h('div', { class: 'control-row' }, button('내보내기', exportSettings), button('가져오기', importSettings))),
       native && native.update ? updateSection() : null
     ].filter(Boolean));
+  }
+  const PRIVATE_KEYS = ['tabsByVault', 'recentFiles', 'lastOpenByVault', 'lastOpen', 'recentCmds', 'bookmarks', 'collapsed'];
+  function exportSettings() {
+    const out = {};
+    for (const [k, v] of Object.entries(settings)) if (!PRIVATE_KEYS.includes(k)) out[k] = v;
+    download('fluorite-설정.json', JSON.stringify({ app: 'Fluorite', version: APP_VERSION, settings: out }, null, 2), 'application/json');
+  }
+  function importSettings() {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json';
+    inp.addEventListener('change', async () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        const src = data && data.settings && typeof data.settings === 'object' ? data.settings : data;
+        if (!src || typeof src !== 'object' || Array.isArray(src)) throw new Error('설정 파일이 아닙니다');
+        let n = 0;
+        for (const [k, v] of Object.entries(src)) if (/^[a-zA-Z][A-Za-z0-9]*$/.test(k) && !PRIVATE_KEYS.includes(k)) { settings[k] = v; n++; }
+        saveSettings(); makeParsers(); memoMap.clear(); applySettings(); applyTheme(); applyFeatures(); editor.setLivePreview(settings.livePreview !== false); renderAll(); renderSettings();
+        notice('설정 ' + n + '개를 불러왔습니다.', 2500);
+      } catch (e) { notice('불러오지 못했습니다: ' + e.message, 4000); }
+    });
+    inp.click();
   }
 
   /* 자동 업데이트 – 설정은 메인 프로세스의 fluorite.json 에만 저장한다 (토큰은 화면으로 돌아오지 않는다) */
@@ -3353,6 +3558,13 @@
         dropdown('theme', [['null', '시스템 설정 따르기'], ['dark', '다크'], ['light', '라이트']], 'null', applyTheme)),
       item('강조색', '체크박스·링크·태그·활성 탭 등에 쓰는 색입니다. 기본은 형석 그린입니다.', accentRow),
       item('애니메이션', '창·메뉴·사이드바·콜아웃을 열고 닫을 때 짧게(0.1~0.2초) 움직입니다. 끄면 바로 나타나고 사라집니다. 운영체제에서 “동작 줄이기”를 켜 두면 저절로 꺼집니다.', toggle('animations', true)),
+      heading('인터페이스'),
+      item('인터페이스 글자 크기', '사이드바·메뉴·설정 같은 화면 글자 크기입니다 (본문은 아래 “글자 크기”).', slider('uiFontSize', 11, 17, 1, 13, (v) => v + 'px')),
+      item('왼쪽 사이드바 너비', '', slider('leftWidth', 180, 420, 10, 260, (v) => v + 'px')),
+      item('오른쪽 사이드바 너비', '', slider('rightWidth', 180, 420, 10, 260, (v) => v + 'px')),
+      item('리본 보이기', '맨 왼쪽의 아이콘 줄입니다. 끄면 명령 팔레트(<code>Ctrl+P</code>)로 씁니다.', toggle('showRibbon', true)),
+      item('탭 막대 보이기', '끄면 탭 막대를 숨기고 노트 하나만 보입니다 (탭은 그대로, <code>Ctrl+Tab</code> 으로 오갑니다).', toggle('showTabs', true)),
+      item('상태 표시줄 보이기', '오른쪽 아래의 단어 수 · 저장 상태 줄입니다.', toggle('showStatus', true)),
       heading('글꼴'),
       item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code> 로도 바꿉니다.', slider('fontSize', 12, 26, 1, 16, (v) => v + 'px')),
       item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
@@ -3382,6 +3594,8 @@
         [['folder', '아래에 지정한 폴더'], ['note', '지금 노트와 같은 폴더']], 'folder', () => { attachInput.disabled = settings.attachmentLocation === 'note'; })),
       item('첨부 폴더', '비워 두면 보관함 최상위에 저장합니다.', attachInput),
       item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
+      item('링크를 누르면 새 탭에서', '켜면 <code>[[링크]]</code> 를 누를 때마다 새 탭에서 엽니다. 끄면 지금 탭에서 열고 <code>Ctrl+클릭</code> 으로 새 탭.', toggle('linkNewTab', false)),
+      item('파일 목록 정렬', '왼쪽 파일 목록에서 노트를 늘어놓는 순서입니다 (폴더는 늘 이름순).', dropdown('fileSort', [['name', '이름 (가 → 하)'], ['name-desc', '이름 (하 → 가)'], ['mtime', '고친 날 (최근 먼저)'], ['mtime-asc', '고친 날 (오래된 먼저)']], 'name', () => renderTree())),
       item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.' + (native ? ' 지운 노트는 휴지통으로 갑니다.' : ''), toggle('confirmDelete', true)),
       heading('템플릿'),
       item('템플릿 폴더', '이 폴더의 노트를 “템플릿 넣기” 명령으로 커서 자리에 넣습니다. <code>{{title}}</code> 노트 이름, <code>{{date}}</code> <code>{{time}}</code> 지금 날짜·시각, <code>{{date:YYYY년 M월 D일}}</code> 처럼 형식도 씁니다. 템플릿의 속성은 노트에 없는 키만 합칩니다.',
@@ -3612,7 +3826,7 @@
     if (embed) { const host = embed.closest('[data-href]'); if (host) navigate(host.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
     const a = e.target.closest('a');
     if (!a) return;
-    if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
+    if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href, { newTab: e.ctrlKey || e.metaKey || !!settings.linkNewTab }); return; }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#')) {
       // 각주·되돌아가기: 주소(#fn1)를 바꾸지 않고 미리보기 안에서만 옮겨 간다
