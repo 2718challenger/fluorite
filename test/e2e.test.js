@@ -1228,42 +1228,33 @@ const url = require('url');
   await p.keyboard.press('Escape'); await p.waitForTimeout(250);
   ok('설정: 찾기, 핵심 기능 켜고 끄기(단추·패널·명령), 상태 표시줄 숨기기, 파일 목록 정렬, 정보');
 
-  // 이스터에그 [[2718challenger]]
-  const eggBefore = await p.evaluate(() => fluorite.files().size);
-  await setDoc('만든 사람 [[2718challenger]]'); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 0 } })); await p.waitForTimeout(150);
-  assert.ok(await p.$eval('.cm-fl-wikilink', (e) => !e.classList.contains('is-unresolved')), '없는 노트처럼 흐리지 않음');
-  await p.click('.cm-fl-wikilink'); await p.waitForTimeout(300);
-  assert.ok(await p.$('.egg-view .egg-card'), '특별 노트');
-  assert.strictEqual(await p.evaluate(() => fluorite.files().size), eggBefore, "빈 노트를 만들지 않음");
-  await p.click('.egg-input'); await p.keyboard.type('71828', { delay: 30 }); await p.keyboard.type('0', { delay: 30 });
-  assert.ok(/5자리까지/.test(await p.$eval('.egg-msg', (e) => e.textContent)), 'e 외우기 게임');
+  // 숨은 기능: ```matrix 비 · 코나미 커맨드 8비트 모드 · 버전 일곱 번 비밀 노트
+  await p.evaluate(async () => { await fluorite.createFile('매트릭스.md', '```matrix\nwake up\n```\n'); fluorite.open('매트릭스.md'); fluorite.runCommand('view:edit'); });
+  await p.waitForTimeout(300);
+  assert.ok(await p.evaluate(() => !!document.querySelector('#view > .matrix-rain')), '```matrix → 비');
+  await setDoc('그냥 글'); await p.waitForTimeout(300);
+  assert.strictEqual(await p.$('.matrix-rain'), null, 'matrix 블록이 없어지면 그침');
+  const KON = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'];
+  for (const k of KON) await p.keyboard.press(k);
+  assert.ok(!(await p.evaluate(() => document.body.classList.contains('pixel-mode'))), '편집기에서는 코나미가 동작하지 않음');
+  await p.evaluate(() => fluorite.runCommand('graph:open')); await p.waitForTimeout(200);
+  for (const k of KON) await p.keyboard.press(k);
+  await p.waitForTimeout(100);
+  assert.ok(await p.evaluate(() => document.body.classList.contains('pixel-mode') && document.querySelectorAll('.tab .pixel-icon, .pixel-icon').length > 0), '그래프 보기에서 코나미 → 8비트 모드');
+  for (const k of KON) await p.keyboard.press(k);
+  assert.ok(!(await p.evaluate(() => document.body.classList.contains('pixel-mode'))), '다시 하면 꺼짐');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
-  assert.strictEqual(await p.$('.egg-view'), null, 'Esc 로 닫힘');
-  ok('[[2718challenger]] 이스터에그: 노트를 만들지 않고 읽기 전용 특별 노트(프로필 · 비하인드 · e 외우기 · 자외선 손전등)');
-
-  // 숨은 게임기 [[playtetris]] · [[playsnake]]
-  await p.evaluate(() => fluorite.runCommand('view:edit'));
-  const gBefore = await p.evaluate(() => fluorite.files().size);
-  await setDoc('[[playtetris]] [[playsnake]]'); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(150);
-  assert.ok(await p.$$eval('.cm-fl-wikilink', (l) => l.length === 2 && l.every((e) => !e.classList.contains('is-unresolved'))), '흐린 링크가 아님');
-  await p.click('.cm-fl-wikilink >> nth=0'); await p.waitForTimeout(300);
-  const g1 = await p.evaluate(() => fluorite.arcade && fluorite.arcade.state());
-  assert.ok(g1 && g1.piece && !g1.over, '블록 게임');
-  await p.keyboard.press('ArrowLeft'); await p.keyboard.press('Space'); await p.waitForTimeout(80);
-  const g2 = await p.evaluate(() => fluorite.arcade.state());
-  assert.ok(g2.filled === 4 && g2.score > 0, '바로 놓기 ' + JSON.stringify(g2));
-  assert.strictEqual(await docNow(), '[[playtetris]] [[playsnake]]', '노트 글은 그대로 (키가 편집기로 가지 않음)');
-  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
-  assert.strictEqual(await p.$('.fl-arcade'), null, 'Esc 로 나가기');
-  await p.evaluate(() => fluorite.navigate('playsnake')); await p.waitForTimeout(300);
-  const s0 = await p.evaluate(() => fluorite.arcade.state());
-  await p.keyboard.press('ArrowDown'); await p.waitForTimeout(400);
-  const s1 = await p.evaluate(() => fluorite.arcade.state());
-  assert.ok(s1.head[1] > s0.head[1] && s1.dir[1] === 1, '뱀이 아래로 ' + JSON.stringify([s0, s1]));
-  await p.evaluate(() => fluorite.open('Fluorite 문법 안내.md')); await p.waitForTimeout(150);
-  assert.strictEqual(await p.$('.fl-arcade'), null, '다른 노트를 열면 닫힘');
-  assert.strictEqual(await p.evaluate(() => fluorite.files().size), gBefore, '노트를 만들지 않음');
-  ok('숨은 게임기: [[playtetris]] 결정 쌓기 · [[playsnake]] 빛의 뱀, 노트를 만들지 않고 키는 게임으로, Esc · 다른 노트로 닫힘');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(200);
+  for (let i = 0; i < 6; i++) await p.click('.version-tap');
+  assert.ok(await p.evaluate(() => !fluorite.files().has('비밀 노트 – 2718challenger.md')), '여섯 번은 아직');
+  await p.click('.version-tap'); await p.waitForTimeout(400);
+  assert.strictEqual(await cur(), '비밀 노트 – 2718challenger.md', '일곱 번 → 비밀 노트');
+  assert.ok(/고마워요/.test(await p.evaluate(() => fluorite.files().get('비밀 노트 – 2718challenger.md').content)));
+  assert.ok(!(await p.evaluate(() => !document.querySelector('#settings').hidden && !document.querySelector('#settings').classList.contains('is-closing'))), '설정 창은 닫힘');
+  await p.evaluate(async () => { await fluorite.createFile('2718challenger 시험.md', '[[2718challenger]]'); fluorite.open('2718challenger 시험.md'); fluorite.runCommand('view:read'); });
+  await p.waitForTimeout(200);
+  assert.ok(await p.$eval('#preview a.internal-link', (a) => a.classList.contains('is-unresolved')), '[[2718challenger]] 는 이제 보통 링크');
+  ok('숨은 기능: ```matrix 글자 비, 그래프·설정에서 코나미 커맨드 → 8비트 모드, 버전 일곱 번 → 감사 편지 노트');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

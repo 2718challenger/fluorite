@@ -65,6 +65,16 @@
   };
   const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
   const saveSettings = () => store.set('fluorite.settings', settings);
+  // 8비트 모드(숨은 기능): 노트 아이콘이 도트로 그린 형석 결정이 된다
+  const PIXEL_GEM = ['...oo...', '..oaao..', '.oaabbo.', 'oaaabbbo', 'occcdddo', '.occddo.', '..ocdo..', '...oo...'];
+  const PIXEL_COLORS = { o: '#0b3b26', a: '#c4ffe2', b: '#5fe3a1', c: '#2fb874', d: '#17784a' };
+  function pixelSvg(size) {
+    let r = '';
+    PIXEL_GEM.forEach((row, y) => row.split('').forEach((ch, x) => { if (PIXEL_COLORS[ch]) r += '<rect x="' + x + '" y="' + y + '" width="1" height="1" fill="' + PIXEL_COLORS[ch] + '"/>'; }));
+    return '<svg class="svg-icon pixel-icon" width="' + size + '" height="' + size + '" viewBox="0 0 8 8" shape-rendering="crispEdges">' + r + '</svg>';
+  }
+  const flIconBase = window.flIcon;
+  window.flIcon = function (name, size) { return settings.pixelMode && name === 'file' ? pixelSvg(size || 16) : flIconBase(name, size); };
   // 예전 판의 “내 스니펫” 글(latexCustom)을 목록 모양으로 한 번 옮긴다
   if (!Array.isArray(settings.latexSnippets)) {
     const lib = window.FluoriteEditor;
@@ -413,11 +423,7 @@
     }
   }
   const resolve = (name) => nameIndex.get(normName(name)) || null;
-  // 이스터에그: 같은 이름의 노트가 없으면 [[2718challenger]] 는 만든 사람의 특별한 노트로
-  const isEgg = (name) => normName(String(name || '').split('#')[0]) === '2718challenger' && !resolve(String(name).split('#')[0]);
-  // 숨은 게임기: [[playtetris]] · [[playsnake]] (같은 이름의 노트가 없을 때)
-  const gameOf = (name) => { const k = normName(String(name || '').split('#')[0]); const g = window.FluoriteGames && window.FluoriteGames.kinds[k]; return g && !resolve(k) ? g : null; };
-  const linkResolve = (name) => resolve(name) || (isEgg(name) ? '2718challenger' : gameOf(name) ? 'game' : null);
+  const linkResolve = (name) => resolve(name);
 
   function uniquePath(folder, name) {
     const prefix = folder ? folder + '/' : '';
@@ -722,7 +728,6 @@
    * ------------------------------------------------------------------ */
   function open(path, { push = true, line = null, heading = null, newTab: inNewTab = false } = {}) {
     if (!files.has(path)) return;
-    closeEgg();
     if (inNewTab) { saveScroll(); tabs.splice(activeTab + 1, 0, newTabObj()); activeTab++; }
     saveScroll();
     const tb = tab();
@@ -754,8 +759,6 @@
     const note = hash < 0 ? target : target.slice(0, hash);
     const heading = hash < 0 ? null : target.slice(hash + 1);
     if (!note) { if (heading) scrollToHeading(heading); return; }   // [[#제목]] · [[#^블록]] – 지금 노트 안
-    if (isEgg(note)) { openEgg(); return; }
-    if (gameOf(note)) { openArcade(gameOf(note)); return; }
     let path = resolve(note);
     if (!path) {
       if (!newNote) return;
@@ -901,6 +904,7 @@
       f.mtime = Date.now();
       scheduleSave(path);
       if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
+      if (path === current && (!!rain) !== MATRIX_RE.test(text)) updateRain();
       if (path === current) schedulePreview();
     },
     onLink({ type, target, newTab: nt }) {
@@ -995,6 +999,7 @@
   }
 
   function renderPreview() {
+    updateRain();
     if (!current) return;
     const text = files.get(current).content;
     const env = { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
@@ -1077,6 +1082,54 @@
     for (const h of el.preview.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')) toggleHeadingFold(h, on);
     applyHeadingFolds();
   }
+
+  /* ```matrix – 노트에 matrix 코드 블록이 있으면 편집기 뒤로 초록 글자가 비처럼 내린다 (숨은 기능) */
+  const MATRIX_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*matrix[ \t]*$/im;
+  let rain = null;
+  function updateRain() {
+    const want = !!current && files.has(current) && MATRIX_RE.test(files.get(current).content) && !document.hidden;
+    if (want && !rain) rain = startRain();
+    else if (!want && rain) { rain.stop(); rain = null; }
+  }
+  function startRain() {
+    const host = el.view;
+    const cv = document.createElement('canvas');
+    cv.className = 'matrix-rain';
+    host.prepend(cv);
+    document.body.classList.add('matrix-on');
+    const ctx = cv.getContext('2d');
+    const CH = '01ΣπλΔ∫∂√∞≈∑∏e2718ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ'.split('');
+    const fs = 15;
+    let drops = [], w = 0, h = 0, raf = 0, last = 0;
+    const size = () => {
+      const r = host.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      w = r.width; h = r.height;
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const cols = Math.ceil(w / fs);
+      drops = Array.from({ length: cols }, (_, i) => drops[i] != null ? drops[i] : Math.random() * -h / fs);
+    };
+    size();
+    const ro = new ResizeObserver(size); ro.observe(host);
+    const bg = () => getComputedStyle(document.body).getPropertyValue('--bg-primary').trim() || '#1e1e1e';
+    const frame = (t) => {
+      raf = requestAnimationFrame(frame);
+      if (t - last < 50) return;                            // 초당 20장이면 충분
+      last = t;
+      ctx.globalAlpha = 0.14; ctx.fillStyle = bg(); ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1;
+      ctx.font = fs + 'px ' + getComputedStyle(document.body).getPropertyValue('--font-mono');
+      for (let i = 0; i < drops.length; i++) {
+        const y = drops[i] * fs;
+        ctx.fillStyle = Math.random() < 0.06 ? '#d8ffec' : '#3ddc84';
+        ctx.fillText(CH[(Math.random() * CH.length) | 0], i * fs, y);
+        drops[i] = y > h && Math.random() > 0.975 ? 0 : drops[i] + 1;
+      }
+    };
+    if (animOn()) raf = requestAnimationFrame(frame);
+    else { for (let k = 0; k < 60; k++) frame(k * 60); cancelAnimationFrame(raf); }   // 움직임 줄이기: 멈춘 한 장
+    return { stop() { cancelAnimationFrame(raf); ro.disconnect(); cv.remove(); document.body.classList.remove('matrix-on'); } };
+  }
+  document.addEventListener('visibilitychange', () => updateRain());
 
   let previewTimer = 0;
   const schedulePreview = (ms = 120) => { clearTimeout(previewTimer); previewTimer = setTimeout(renderPreview, ms); };
@@ -1337,7 +1390,12 @@
         const lit = !focus || n === focus || near.has(n);
         ctx.globalAlpha = lit ? 1 : 0.3;
         ctx.fillStyle = n.p === current ? colors.cur : n === focus ? colors.hi : colors.node;
-        ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill();
+        if (settings.pixelMode) {
+          const r = n.r * 1.7;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(pixelSprite(), n.x - r, n.y - r, r * 2, r * 2);
+          if (n.p === current || n === focus) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 / view.k; ctx.strokeRect(n.x - r - 2 / view.k, n.y - r - 2 / view.k, r * 2 + 4 / view.k, r * 2 + 4 / view.k); }
+        } else { ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill(); }
       }
       ctx.font = 12 / view.k + 'px ' + col('--font-interface');
       ctx.textAlign = 'center';
@@ -1382,6 +1440,15 @@
     size();
     raf = requestAnimationFrame(tick);
     graph = { wrap, stop() { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('mousemove', graph_move); window.removeEventListener('mouseup', graph_up); N.forEach((n) => graphPos.set(n.p, { x: n.x, y: n.y })); }, nodes: N };
+  }
+  let pixelCanvas = null;
+  function pixelSprite() {
+    if (pixelCanvas) return pixelCanvas;
+    pixelCanvas = document.createElement('canvas');
+    pixelCanvas.width = pixelCanvas.height = 8;
+    const c = pixelCanvas.getContext('2d');
+    PIXEL_GEM.forEach((row, y) => row.split('').forEach((ch, x) => { if (PIXEL_COLORS[ch]) { c.fillStyle = PIXEL_COLORS[ch]; c.fillRect(x, y, 1, 1); } }));
+    return pixelCanvas;
   }
   function closeGraph() {
     if (!graph) return;
@@ -2274,8 +2341,6 @@
     const hash = target.indexOf('#');
     const note = hash < 0 ? target : target.slice(0, hash);
     const path = note.trim() ? resolve(note) : current;
-    if (!path && gameOf(note)) return { title: '🎮', path: null, html: '<div class="hover-empty">눌러 보세요.</div>' };
-    if (!path && isEgg(note)) return { title: '2718challenger', path: null, html: '<div class="hover-empty">🔒 읽기 전용 · 눌러서 열어 보세요.</div>' };
     if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
     let text = files.get(path).content;
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
@@ -2423,87 +2488,59 @@
     notice('“' + baseName(src) + '” 를 “' + newName + '” 에 합쳤습니다.' + (relinked ? ' 링크 ' + relinked + '개를 바꿨습니다.' : ''), 3500);
   }
 
-  /* 이스터에그 – [[2718challenger]]: 만든 사람의 읽기 전용 노트 (프로필 · 개발 비하인드 · 미니 게임) */
-  const E_DIGITS = '7182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274';
-  var egg = null;
-  function closeEgg() { if (egg) { egg.remove(); egg = null; } closeArcade(); }
-  // 숨은 게임기: 편집 영역이 작은 게임기로 바뀐다 (js/games.js)
-  var arcade = null;
-  function closeArcade() { if (arcade) { const a = arcade; arcade = null; a.close(); } }
-  function openArcade(kind) {
-    closeEgg();
-    closeGraph();
-    if (!window.FluoriteGames) return;
-    arcade = window.FluoriteGames.open(el.view, kind, () => { arcade = null; if (editorVisible()) editor.focus(); });
+  /* 코나미 커맨드 – 그래프 보기나 설정 창에서 ↑ ↑ ↓ ↓ ← → ← → B A : 8비트 모드 켜고 끄기 (숨은 기능)
+   *  한글 자판이어도 되도록 글자 대신 키 위치(code)로 본다 */
+  const KONAMI = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'KeyB', 'KeyA'];
+  let konamiAt = 0;
+  window.addEventListener('keydown', (e) => {
+    if (!graph && !settingsOpen()) { konamiAt = 0; return; }
+    if (e.code === KONAMI[konamiAt]) {
+      konamiAt++;
+      if (konamiAt === KONAMI.length) { konamiAt = 0; togglePixelMode(); }
+    } else konamiAt = e.code === KONAMI[0] ? 1 : 0;
+  }, true);
+  function togglePixelMode() {
+    settings.pixelMode = !settings.pixelMode;
+    saveSettings();
+    document.body.classList.toggle('pixel-mode', !!settings.pixelMode);
+    renderTabs(); renderTree(); renderRight();
+    if (settingsOpen()) renderSettings();
+    notice(settings.pixelMode ? '★ 8비트 모드 ★  노트가 도트 형석이 되었습니다' : '8비트 모드를 껐습니다', 3000);
   }
-  function openEgg() {
-    closeEgg();
-    closeGraph();
-    if (settings.mode === 'edit' && !current) setMode('read');
-    const best = +(store.get('fluorite.eggBest', 0)) || 0;
-    const wrap = document.createElement('div');
-    wrap.className = 'egg-view';
-    wrap.innerHTML =
-      '<div class="graph-bar"><span class="graph-title">' + flIcon('file', 16) + ' 2718challenger</span><span class="egg-lock">읽기 전용</span>' +
-      '<button class="icon-btn egg-close" title="닫기 (Esc)" aria-label="닫기">' + flIcon('x', 16) + '</button></div>' +
-      '<div class="egg-scroll"><div class="egg-page markdown-preview">' +
-      '<div class="egg-card"><div class="egg-avatar"><img src="build/icon.svg" alt=""><span>e</span></div><div>' +
-      '<div class="egg-name">2718challenger</div><div class="egg-role">Fluorite 를 만든 사람</div>' +
-      '<div class="egg-chips"><span>e ≈ 2.718…</span><span>수학 · LaTeX</span><span>Claude Code 와 함께</span></div></div></div>' +
-      '<p>이름의 <b>2718</b> 은 자연상수 <i>e</i> = 2.718281828… 의 앞자리입니다. 숫자를 좋아해서, 수식을 편하게 쓰고 싶어서 이 앱을 만들었습니다.</p>' +
-      '<h2>개발 비하인드</h2>' +
-      '<ul class="egg-timeline">' +
-      '<li><b>처음</b> Obsidian 같은 마크다운 앱을 Windows 에서 — CommonMark 명세 예제 652개를 모두 통과시키는 것부터</li>' +
-      '<li><b>1.5</b> LaTeX 원문에 색을 칠하고, 고치는 중에도 수식이 줄마다 그려지게</li>' +
-      '<li><b>1.6</b> Android 앱. 휴대폰 저장소의 EACCES 와 한참 씨름했습니다</li>' +
-      '<li><b>1.7</b> LaTeX Suite — <code>sum</code> 을 치면 <code>\\sum</code> 이 되는 그 기능</li>' +
-      '<li><b>1.9</b> Windows 에서만 <code>\\</code> 가 <code>₩</code> 로 보이던 굴림체 사건</li>' +
-      '<li><b>1.10</b> 속성 · 페이지 미리보기 · 템플릿 · 북마크 · 접기, 그리고 0.15초짜리 애니메이션</li>' +
-      '<li><b>지금</b> 이 노트를 찾아내셨군요 👋</li></ul>' +
-      '<h2>미니 게임 — <i>e</i> 외우기</h2>' +
-      '<p class="egg-desc">2.71 다음 자리를 하나씩 쳐 보세요. 틀리면 끝. 최고 기록: <b class="egg-best">' + best + '</b>자리</p>' +
-      '<div class="egg-game"><div class="egg-digits"><span class="egg-fixed">2.</span><span class="egg-typed"></span><span class="egg-caret"></span></div>' +
-      '<input class="egg-input" inputmode="numeric" autocomplete="off" aria-label="다음 자리" placeholder="여기를 누르고 숫자를 치세요">' +
-      '<div class="egg-msg"></div><button class="mod-button egg-retry" hidden>다시 하기</button></div>' +
-      '<h2>자외선 손전등</h2>' +
-      '<p class="egg-desc">형석은 자외선을 받으면 빛납니다. 아래 어두운 곳에 마우스(손가락)를 대 보세요.</p>' +
-      '<div class="egg-uv"><div class="egg-uv-text">생각을 받으면 빛나는 노트가 되기를.<br>— 2718challenger</div></div>' +
-      '</div></div>';
-    el.view.appendChild(wrap);
-    egg = wrap;
-    wrap.querySelector('.egg-close').addEventListener('click', closeEgg);
-    // e 외우기
-    const inp = wrap.querySelector('.egg-input'), typed = wrap.querySelector('.egg-typed'), msg = wrap.querySelector('.egg-msg'), retry = wrap.querySelector('.egg-retry');
-    let n = 0, over = false;
-    const reset = () => { n = 0; over = false; typed.textContent = ''; msg.textContent = ''; retry.hidden = true; inp.disabled = false; inp.value = ''; inp.focus(); };
-    inp.addEventListener('input', () => {
-      const ch = inp.value.replace(/\D/g, '').slice(-1);
-      inp.value = '';
-      if (!ch || over) return;
-      if (ch === E_DIGITS[n]) {
-        n++;
-        const d = document.createElement('span'); d.textContent = ch; d.className = 'egg-ok'; typed.appendChild(d);
-        if (n === 2) msg.textContent = '2.718 — 좋아요!';
-        else if (n === 10) msg.textContent = '10자리! 2.7182818284';
-        else if (n === E_DIGITS.length) { msg.textContent = '100자리 완주… 당신이 진짜 2718challenger 입니다.'; over = true; }
-      } else {
-        over = true;
-        const d = document.createElement('span'); d.textContent = ch; d.className = 'egg-bad'; typed.appendChild(d);
-        msg.textContent = n + '자리까지 맞혔습니다. 다음 자리는 ' + E_DIGITS[n] + ' 였어요.';
-        inp.disabled = true; retry.hidden = false;
-      }
-      const b2 = +(store.get('fluorite.eggBest', 0)) || 0;
-      if (n > b2) { store.set('fluorite.eggBest', n); wrap.querySelector('.egg-best').textContent = n; }
-    });
-    retry.addEventListener('click', reset);
-    // 자외선 손전등
-    const uv = wrap.querySelector('.egg-uv');
-    const move = (e) => { const r = uv.getBoundingClientRect(); uv.style.setProperty('--x', (e.clientX - r.left) + 'px'); uv.style.setProperty('--y', (e.clientY - r.top) + 'px'); uv.classList.add('is-lit'); };
-    uv.addEventListener('pointermove', move);
-    uv.addEventListener('pointerdown', move);
-    uv.addEventListener('pointerleave', () => uv.classList.remove('is-lit'));
+
+  /* 버전 번호 일곱 번 – 설정의 버전 글자를 연달아 일곱 번 누르면 만든 사람의 감사 편지가 보관함에 생긴다 (숨은 기능) */
+  let versionTaps = 0, versionTapT = 0;
+  function tapVersion() {
+    clearTimeout(versionTapT);
+    versionTapT = setTimeout(() => { versionTaps = 0; }, 1500);
+    versionTaps++;
+    if (versionTaps >= 4 && versionTaps < 7) notice('비밀까지 ' + (7 - versionTaps) + '번', 900);
+    if (versionTaps < 7) return;
+    versionTaps = 0;
+    makeSecretNote();
   }
-  window.addEventListener('keydown', (e) => { if (egg && e.key === 'Escape' && !modal.cfg && !settingsOpen()) { e.preventDefault(); closeEgg(); } }, true);
+  async function makeSecretNote() {
+    const path = '비밀 노트 – 2718challenger.md';
+    if (!files.has(path)) {
+      const today = formatDate(new Date(), 'YYYY-MM-DD');
+      await createFile(path, [
+        '---', 'tags: [비밀]', 'from: 2718challenger', '찾은 날: ' + today, '---',
+        '# 고마워요', '',
+        '> [!quote] 2718challenger 가 보내는 짧은 편지',
+        '> 버전 번호를 일곱 번이나 눌러 본 그 호기심이, 좋은 노트의 시작이라고 생각합니다.', '',
+        'Fluorite 를 써 주셔서 고맙습니다.', '',
+        '이 앱은 수식을 편하게 쓰고 싶은 마음에서 시작했습니다. 밤마다 고치고, 테스트를 돌리고, 또 고쳤습니다.',
+        '형석이 자외선을 받아 스스로 빛나듯, 여기에 적은 생각들도 언젠가 빛나기를 바랍니다.', '',
+        '제 이름의 2718 은 이 수에서 왔습니다.', '',
+        '$$', 'e = \\sum_{n=0}^{\\infty} \\frac{1}{n!} = 2.718281828\\ldots', '$$', '',
+        '앞으로도 잘 부탁합니다.', '',
+        '— 2718challenger', ''
+      ].join('\n'));
+    }
+    if (settingsOpen()) closeSettings();
+    open(path);
+    notice('✦ 비밀 노트를 찾았습니다 ✦', 3000);
+  }
 
   // 속성 추가: 머리말이 없으면 만들고, 있으면 끝에 새 줄. 새 키 이름을 골라 둔다
   function addProperty() {
@@ -3053,6 +3090,7 @@
     document.body.classList.toggle('no-code-label', settings.codeLabel === false);
     document.body.classList.toggle('no-mobile-toolbar', settings.mobileToolbar === false);
     document.body.classList.toggle('fl-heading-numbers', !!settings.headingNumbers);
+    document.body.classList.toggle('pixel-mode', !!settings.pixelMode);
     let reduce = false;
     try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* 그대로 */ }
     document.body.classList.toggle('no-anim', settings.animations === false || reduce);
@@ -3210,7 +3248,7 @@
     b.append(
       h('div', { class: 'about-card' },
         h('img', { src: 'build/icon.svg', alt: '', class: 'about-logo' }),
-        h('div', {}, h('div', { class: 'about-name' }, 'Fluorite'), h('div', { class: 'about-ver' }, '버전 ' + (APP_VERSION || '') + (native ? ' · 데스크톱' : mobile ? ' · Android' : ' · 브라우저')),
+        h('div', {}, h('div', { class: 'about-name' }, 'Fluorite'), h('div', { class: 'about-ver' }, h('span', { class: 'version-tap' }, '버전 ' + (APP_VERSION || '')), (native ? ' · 데스크톱' : mobile ? ' · Android' : ' · 브라우저')),
           h('div', { class: 'about-tag' }, '생각이 빛나는 마크다운 노트'))),
       item('만든 사람', '2718challenger — 이름의 2718 은 자연상수 <i>e</i> = 2.718… 의 앞자리입니다.', null),
       item('새 소식', '새 버전과 변경 내역은 GitHub 릴리스에 있습니다.', button('릴리스 열기', () => openExternal('https://github.com/2718challenger/Claude/releases'))),
@@ -3226,7 +3264,7 @@
   }
   function general(b) {
     b.append(...[
-      item('버전', 'Fluorite ' + esc(APP_VERSION || '') + (native ? ' · 데스크톱 앱' : mobile ? ' · Android 앱' : ' · 브라우저'), button('안내 노트 최신판으로', restoreWelcome)),
+      item('버전', '<span class="version-tap">Fluorite ' + esc(APP_VERSION || '') + '</span>' + (native ? ' · 데스크톱 앱' : mobile ? ' · Android 앱' : ' · 브라우저'), button('안내 노트 최신판으로', restoreWelcome)),
       mobile && vault.kind === 'mobile' ? mobileStorageItem() : null,
       item('보관함', esc(vault.where || vault.root || vault.name) + '<br>노트 ' + files.size + '개',
         mobile ? null : h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
@@ -3702,6 +3740,7 @@
     renderAll();
   }
   sEl.root.addEventListener('mousedown', (e) => { if (e.target === sEl.root) closeSettings(); });
+  sEl.body.addEventListener('click', (e) => { if (e.target.closest('.version-tap')) tapVersion(); });
   sEl.root.querySelector('.settings-close').addEventListener('click', closeSettings);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && settingsOpen() && !recording && !modal.cfg) { e.preventDefault(); e.stopPropagation(); closeSettings(); }
@@ -4159,7 +4198,7 @@
 
   // 디버그·테스트용
   window.fluorite = {
-    commands, runCommand, open, navigate, get arcade() { return arcade; }, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
+    commands, runCommand, open, navigate, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
     get current() { return current; }, get tabs() { return tabs.map((t) => t.path); }, get activeTab() { return activeTab; }
   };
 })();
