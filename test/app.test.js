@@ -93,6 +93,13 @@ const path = require('path');
   const docXml = require('child_process').execFileSync('unzip', ['-p', path.join(saveDir, '앱 테스트2.docx'), 'word/document.xml']).toString();
   assert.ok(docXml.includes('제목') && docXml.includes('형광') && docXml.includes('<w:tbl>') && docXml.includes('콜아웃'), docXml.slice(0, 300));
   ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃 포함');
+  await win.evaluate(() => window.fluorite.runCommand('export:hwpx'));
+  await win.waitForFunction(() => /한글 문서로 저장했습니다/.test(document.body.textContent), null, { timeout: 30000 });
+  const hwpxPath = path.join(saveDir, '앱 테스트2.hwpx');
+  assert.strictEqual(fs.readFileSync(hwpxPath).slice(0, 2).toString(), 'PK');
+  const secXml = require('child_process').execFileSync('unzip', ['-p', hwpxPath, 'Contents/section0.xml']).toString();
+  assert.ok(secXml.includes('<hp:script>x ^{2}</hp:script>') && secXml.includes('<hp:tbl ') && secXml.includes('콜아웃'), secXml.slice(0, 300));
+  ok('한글(.hwpx) 로 저장 – 바이트 그대로 파일에, 표·수식(한글 수식)·콜아웃 포함');
 
   // 자동 업데이트: 개발 실행에서는 확인하지 않고 이유를 알려 준다, 토큰은 화면으로 돌아오지 않는다
   const up = await win.evaluate(async () => {

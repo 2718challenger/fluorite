@@ -228,7 +228,9 @@ function registerIpc() {
   ipcMain.handle('save-file', async (e, name, content) => {
     const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
     if (!target) return null;
-    await fsp.writeFile(target, content, 'utf8');
+    // 글(문자열)이면 UTF-8, 한글 문서 같은 바이트(Uint8Array)면 그대로
+    if (typeof content === 'string') await fsp.writeFile(target, content, 'utf8');
+    else await fsp.writeFile(target, Buffer.from(content));
     return target;
   });
 

@@ -1256,6 +1256,34 @@ const url = require('url');
   assert.ok(await p.$eval('#preview a.internal-link', (a) => a.classList.contains('is-unresolved')), '[[2718challenger]] 는 이제 보통 링크');
   ok('숨은 기능: ```matrix 글자 비, 그래프·설정에서 코나미 커맨드 → 8비트 모드, 버전 일곱 번 → 감사 편지 노트');
 
+  // 1.14: 한글(.hwpx) 내보내기 – 수식은 한글 수식 개체로
+  assert.deepStrictEqual(await p.evaluate(() => [
+    FluoriteHwp.latexToHwp('\\frac{a}{b}'), FluoriteHwp.latexToHwp('x^2 \\le \\sqrt[3]{y}'),
+    FluoriteHwp.latexToHwp('\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}'), FluoriteHwp.latexToHwp('\\sum_{k=1}^{n} \\Gamma \\pm \\text{속도}'),
+    (() => { try { FluoriteHwp.latexToHwp('\\color{red}{x}'); return 'no'; } catch (e) { return 'throws'; } })(),
+    FluoriteHwp.measure('{a} over {b}', 1100)
+  ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도"}', 'throws',
+    { width: 1133, height: 2552, baseLine: 66 }], 'LaTeX → 한글 수식, 상자 크기');
+  await p.evaluate(async () => {
+    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n못 바꿈 $\\color{red}{x}$\n');
+    fluorite.open('한글 내보내기.md');
+  });
+  await p.waitForTimeout(300);
+  const [hdl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => fluorite.runCommand('export:hwpx'))]);
+  const hwpx = require('fs').readFileSync(await hdl.path());
+  assert.strictEqual(hwpx.slice(0, 4).toString('latin1'), 'PK\u0003\u0004', 'ZIP');
+  assert.strictEqual(hwpx.slice(30, 38).toString(), 'mimetype', 'mimetype 이 맨 앞');
+  const hx = hwpx.toString('utf8');
+  for (const want of ['application/hwp+zip', '<hp:script>x = {{ - b +- sqrt { b ^{2} - 4 a c }} over {2 a }}</hp:script>', '<hp:script>a x ^{2} + b x + c = 0</hp:script>',
+    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '• ', 'font="HancomEQN"', '$\\color{red}{x}$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
+  await p.waitForTimeout(100);
+  assert.ok(/수식 1개는 한글 수식으로 바꾸지 못해/.test(await p.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).join(' '))), '못 바꾼 수식 알림');
+  await p.evaluate(() => { fluorite.runCommand('view:edit'); navigator.clipboard.writeText = (t) => { window.__clip = t; return Promise.resolve(); }; });
+  await p.evaluate(() => { const v = fluorite.editor.view, d = v.state.doc.toString(); v.dispatch({ selection: { anchor: d.indexOf('bx') } }); });
+  await p.evaluate(() => fluorite.runCommand('edit:copy-hwp-eq')); await p.waitForTimeout(100);
+  assert.strictEqual(await p.evaluate(() => window.__clip), 'a x ^{2} + b x + c = 0', '커서 아래 수식을 한글 수식으로 복사');
+  ok('한글(.hwpx) 내보내기: 제목·목록·표·수식(한글 수식 개체·상자 크기), 못 바꾼 수식은 글자로 남기고 알림, 커서 아래 수식을 한글 수식으로 복사');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

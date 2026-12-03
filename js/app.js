@@ -2098,6 +2098,8 @@
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
     C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('export:hwpx', '내보내기', '한글 문서(.hwpx)로 저장', exportHWPX, { icon: 'download', when: () => !!current && !!window.FluoriteHwp, keywords: 'export hwp hwpx hangul hancom 한글 한컴 아래아' }),
+    C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && settings.mode !== 'read', keywords: 'hwp hancom equation latex 한글 수식 복사' }),
     C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
     C('app:update-check', '앱', '업데이트 확인', () => { openSettings('general'); native.update.check(); }, { when: () => !!(native && native.update), keywords: 'update 업데이트' }),
     C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => native.update.install(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
@@ -2121,7 +2123,7 @@
     ['tags', '태그 목록', '보관함의 태그와 노트 수를 보여 줍니다.', ['nav:tags']],
     ['random', '무작위 노트', '아무 노트나 하나 엽니다.', ['nav:random']],
     ['symbols', '수식 기호 팔레트', '기호를 이름으로 찾아 넣습니다 (Ctrl+Alt+M).', ['latex:symbols']],
-    ['export', '내보내기', 'PDF · Word · HTML · 마크다운으로 내보내기와 인쇄.', ['export:html', 'export:md', 'export:copy-html', 'export:pdf', 'export:docx', 'export:print']]
+    ['export', '내보내기', 'PDF · Word · 한글 · HTML · 마크다운으로 내보내기와 인쇄.', ['export:html', 'export:md', 'export:copy-html', 'export:pdf', 'export:docx', 'export:hwpx', 'export:print']]
   ];
   const featureOn = (id) => !(settings.features && settings.features[id] === false);
   const featureOfCmd = new Map();
@@ -3033,6 +3035,50 @@
       const saved = await native.exportDocx(html, baseName(current) + '.docx');
       if (saved) notice('Word 문서로 저장했습니다: ' + saved, 5000);
     } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + e.message, 6000); }
+  }
+  // 한글(.hwpx): 앱 안에서 바로 만든다 (Windows · Android · 브라우저 모두). 수식은 한글 수식 개체로.
+  async function exportHWPX() {
+    try {
+      const text = files.get(current).content;
+      await warmCode(text);
+      const body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
+      const r = FluoriteHwp.build(body, { title: baseName(current) });
+      const extra = r.failed.length ? ' · 수식 ' + r.failed.length + '개는 한글 수식으로 바꾸지 못해 LaTeX 글자로 넣었습니다' : '';
+      saveBinary(baseName(current) + '.hwpx', r.bytes, 'application/hwp+zip', (where) => notice('한글 문서로 저장했습니다' + (where ? ': ' + where : '') + extra, 6000));
+    } catch (e) { notice('한글 문서로 저장하지 못했습니다: ' + e.message, 6000); }
+  }
+  // 커서가 있는 $수식$(또는 고른 LaTeX)을 한글 수식 편집기 문법으로 바꿔 복사한다
+  function copyHwpEquation() {
+    const view = editor && editor.view;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    let tex = view.state.sliceDoc(sel.from, sel.to);
+    if (!tex.trim()) {
+      const doc = view.state.doc.toString(), pos = sel.head, re = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+      let m;
+      while ((m = re.exec(doc))) { if (m.index <= pos && pos <= m.index + m[0].length) { tex = m[1] || m[2]; break; } }
+    }
+    tex = tex.trim().replace(/^\$\$?|\$\$?$/g, '').trim();
+    if (!tex) { notice('수식($…$) 안에 커서를 두거나 LaTeX 를 고르세요.'); return; }
+    let script;
+    try { script = FluoriteHwp.latexToHwp(tex); } catch (e) { notice('한글 수식으로 바꾸지 못했습니다: ' + e.message, 5000); return; }
+    (navigator.clipboard ? navigator.clipboard.writeText(script) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
+      .then(() => notice('한글 수식을 복사했습니다: ' + script, 5000), (e) => notice(e.message));
+  }
+  function saveBinary(name, bytes, type, done) {
+    if (mobile && vault.kind === 'mobile') {
+      const rel = '내보내기/' + name;
+      vault.writeBinary(rel, bytes).then(() => done(vault.where + '/' + rel), (e) => notice('저장하지 못했습니다: ' + e.message, 6000));
+      return;
+    }
+    if (native) { native.saveFile(name, bytes).then((saved) => { if (saved) done(saved); }); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type }));
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    done('');
   }
   function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
   function exportMD() { download(baseName(current) + '.md', files.get(current).content, 'text/markdown;charset=utf-8'); }
