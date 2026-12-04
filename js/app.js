@@ -1561,7 +1561,7 @@
       Array.from(node.folders.keys()).sort(cmp).forEach((name) => {
         const f = node.folders.get(name);
         const isOpen = !collapsed.has(f.path);
-        html += '<div class="tree-item is-folder' + (isOpen ? ' is-open' : '') + '" role="treeitem" style="--depth:' + depth +
+        html += '<div class="tree-item is-folder' + (isOpen ? ' is-open' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
           '" data-folder="' + escAttr(f.path) + '">' + flIcon('chevron', 14).replace('svg-icon', 'svg-icon chev') +
           '<span class="name">' + esc(name) + '</span></div>';
         if (isOpen) html += '<div class="tree-children" style="--depth:' + depth + '">' + draw(f, depth + 1) + '</div>';
@@ -1569,7 +1569,7 @@
       const fs = settings.fileSort || 'name';
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
-        html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" style="--depth:' + depth +
+        html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
           '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span></div>';
       });
       return html;
@@ -2105,6 +2105,7 @@
     C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => native.update.install(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
 
     C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
+    C('help:manual', '도움말', '사용 설명서 열기 (처음 쓰는 분께)', openManual, { icon: 'help', keywords: 'help manual guide tutorial beginner 사용법 설명서 처음 초보' }),
     C('help:restore', '도움말', '안내 노트 최신판으로 바꾸기', restoreWelcome, { keywords: 'welcome restore update guide' }),
     C('help:about', '도움말', 'Fluorite 버전 보기', showAbout, { icon: 'info', keywords: 'about version' })
   ];
@@ -2904,6 +2905,13 @@
       try { await vault.write(p, c); n++; } catch (e) { /* 다음에 다시 */ }
     }
     if (n) notice('안내 노트 ' + n + '개를 최신판(' + APP_VERSION + ')으로 바꿨습니다.', 4000);
+  }
+  // 사용 설명서: 보관함에 없으면 만들어서 연다
+  async function openManual() {
+    const p = window.FL_MANUAL_PATH;
+    if (!p || !window.FL_MANUAL) return;
+    if (!files.has(p)) { await createFile(p, window.FL_MANUAL); renderAll(); }
+    open(p);
   }
   // 명령: 안내 노트를 최신판으로. 직접 고친 노트는 “(이전 판)” 사본을 남긴다
   async function restoreWelcome() {
@@ -4017,6 +4025,85 @@
       if (!opening && kids && animOn()) { kids.classList.add('is-closing'); item.classList.remove('is-open'); setTimeout(redraw, 110); }
       else redraw();
     }
+  });
+  /* 파일 목록에서 끌어서 옮기기 – 노트·폴더를 다른 폴더 위(또는 목록의 빈 곳 = 맨 위)에 놓는다 */
+  let treeDrag = null;   // { path } 또는 { folder }
+  let treeDropEl = null;
+  const treeDropMark = (node) => {
+    if (treeDropEl === node) return;
+    if (treeDropEl) treeDropEl.classList.remove('is-drop-target');
+    treeDropEl = node;
+    if (node) node.classList.add('is-drop-target');
+  };
+  // 놓을 곳: 폴더 줄이면 그 폴더, 노트 줄이면 그 노트가 든 폴더, 빈 곳이면 맨 위('')
+  function treeDropFolder(e) {
+    const item = e.target.closest('.tree-item');
+    if (!item) return '';
+    return item.dataset.folder != null ? item.dataset.folder : folderOf(item.dataset.path);
+  }
+  function treeCanDrop(folder) {
+    if (!treeDrag) return false;
+    if (treeDrag.path != null) return folderOf(treeDrag.path) !== folder;
+    const f = treeDrag.folder;
+    return folder !== f && !folder.startsWith(f + '/') && folderOf(f) !== folder;
+  }
+  async function moveIntoFolder(drag, folder) {
+    const where = folder ? '“' + folder + '” 폴더' : '맨 위';
+    if (drag.path != null) {
+      const to = (folder ? folder + '/' : '') + drag.path.split('/').pop();
+      if (files.has(to)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
+      await flush(drag.path);
+      if (await renamePath(drag.path, to)) { renderAll(); notice('“' + baseName(to) + '” 노트를 ' + where + '(으)로 옮겼습니다.'); }
+      return;
+    }
+    const from = drag.folder, to = (folder ? folder + '/' : '') + from.split('/').pop();
+    if (Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice(where + '에 같은 이름의 폴더가 이미 있습니다.'); return; }
+    const moving = Array.from(files.keys()).filter((p) => p.startsWith(from + '/'));
+    if (vault.renameFolder) {
+      // 데스크톱·휴대폰: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
+      await flushAll();
+      try { await vault.renameFolder(from, to); } catch (e) { notice('폴더를 옮기지 못했습니다: ' + e.message, 6000); return; }
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true });
+    } else {
+      for (const p of moving) await renamePath(p, to + p.slice(from.length));
+      if (vault.removeFolder) await vault.removeFolder(from);
+    }
+    // 접어 둔 폴더 상태도 새 경로로
+    settings.collapsed = settings.collapsed.map((c) => (c === from || c.startsWith(from + '/') ? to + c.slice(from.length) : c));
+    saveSettings();
+    renderAll();
+    notice('“' + from.split('/').pop() + '” 폴더를 ' + where + '(으)로 옮겼습니다.');
+  }
+  el.tree.addEventListener('dragstart', (e) => {
+    const item = e.target.closest('.tree-item');
+    if (!item) return;
+    treeDrag = item.dataset.path != null ? { path: item.dataset.path } : { folder: item.dataset.folder };
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', treeDrag.path != null ? baseName(treeDrag.path) : treeDrag.folder);
+    item.classList.add('is-drag-source');
+  });
+  el.tree.addEventListener('dragover', (e) => {
+    if (!treeDrag) return;
+    const folder = treeDropFolder(e);
+    if (!treeCanDrop(folder)) { treeDropMark(null); return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    treeDropMark(folder ? el.tree.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(folder) + '"]') : el.tree);
+  });
+  el.tree.addEventListener('dragleave', (e) => { if (!el.tree.contains(e.relatedTarget)) treeDropMark(null); });
+  el.tree.addEventListener('drop', (e) => {
+    if (!treeDrag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const drag = treeDrag, folder = treeDropFolder(e), ok = treeCanDrop(folder);
+    treeDrag = null;
+    treeDropMark(null);
+    if (ok) moveIntoFolder(drag, folder);
+  });
+  el.tree.addEventListener('dragend', () => {
+    treeDrag = null;
+    treeDropMark(null);
+    $$('.tree-item.is-drag-source', el.tree).forEach((n) => n.classList.remove('is-drag-source'));
   });
   el.tree.addEventListener('contextmenu', (e) => {
     const item = e.target.closest('.tree-item');

@@ -126,6 +126,17 @@ const path = require('path');
   assert.ok(await win.evaluate(() => window.fluorite.files().has('바깥에서 만든 노트.md')));
   ok('다른 프로그램에서 만든 파일을 창으로 돌아올 때 반영');
 
+  // 파일 목록에서 끌어서 옮기기 – 디스크의 파일·폴더도 옮겨짐
+  await win.evaluate(async () => { await window.fluorite.createFile('끌기 상자/안.md', 'x'); await window.fluorite.createFile('끌기 목적지/a.md', 'y'); });
+  await win.waitForTimeout(400);
+  await win.locator('.tree-item[data-path="바깥에서 만든 노트.md"]').dragTo(win.locator('.tree-item[data-folder="끌기 목적지"]'));
+  await win.waitForTimeout(500);
+  await win.locator('.tree-item[data-folder="끌기 상자"]').dragTo(win.locator('.tree-item[data-folder="끌기 목적지"]'));
+  await win.waitForTimeout(600);
+  assert.ok(fs.existsSync(path.join(root, '끌기 목적지', '바깥에서 만든 노트.md')) && !fs.existsSync(path.join(root, '바깥에서 만든 노트.md')), '노트 파일이 폴더로 옮겨짐');
+  assert.ok(fs.existsSync(path.join(root, '끌기 목적지', '끌기 상자', '안.md')) && !fs.existsSync(path.join(root, '끌기 상자')), '폴더가 통째로 옮겨짐');
+  ok('파일 목록에서 끌어서 노트·폴더 옮기기 (디스크에도 반영)');
+
   // 테마 전환 + 스크린샷
   await win.evaluate(() => window.fluorite.runCommand('app:toggle-theme'));
   await win.evaluate(() => window.fluorite.open('Fluorite 문법 안내.md'));

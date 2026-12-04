@@ -1284,6 +1284,27 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => window.__clip), 'a x ^{2} + b x + c = 0', '커서 아래 수식을 한글 수식으로 복사');
   ok('한글(.hwpx) 내보내기: 제목·목록·표·수식(한글 수식 개체·상자 크기), 못 바꾼 수식은 글자로 남기고 알림, 커서 아래 수식을 한글 수식으로 복사');
 
+  // 1.15: 처음 쓰는 분을 위한 사용 설명서, 파일 목록에서 끌어서 옮기기
+  assert.ok(await p.evaluate(() => typeof window.FL_MANUAL === 'string' && window.FL_MANUAL.includes('수식(LaTeX) 처음 쓰기')), '사용 설명서 내용');
+  await p.evaluate(() => fluorite.runCommand('help:manual')); await p.waitForTimeout(300);
+  assert.strictEqual(await cur(), 'Fluorite 사용 설명서.md', '사용 설명서 열기');
+  await p.evaluate(async () => { await fluorite.createFile('끌기/옮길 노트.md', '[형석](../광물 노트/형석.md)'); await fluorite.createFile('끌기 상자/안.md', 'x'); await fluorite.createFile('끌기 목적지/a.md', 'y'); });
+  await p.waitForTimeout(300);
+  const fileList = () => p.evaluate(() => [...fluorite.files().keys()]);
+  await p.locator('.tree-item[data-path="끌기/옮길 노트.md"]').dragTo(p.locator('.tree-item[data-folder="끌기 목적지"]'));
+  await p.waitForTimeout(400);
+  assert.ok((await fileList()).includes('끌기 목적지/옮길 노트.md'), '노트 → 폴더');
+  await p.locator('.tree-item[data-folder="끌기 상자"]').dragTo(p.locator('.tree-item[data-folder="끌기 목적지"]'));
+  await p.waitForTimeout(400);
+  assert.ok((await fileList()).includes('끌기 목적지/끌기 상자/안.md'), '폴더 → 폴더');
+  await p.locator('.tree-item[data-folder="끌기 목적지"]').dragTo(p.locator('.tree-item[data-folder="끌기 목적지/끌기 상자"]'));
+  await p.waitForTimeout(300);
+  assert.ok((await fileList()).includes('끌기 목적지/끌기 상자/안.md'), '자기 안으로는 못 옮김');
+  await p.locator('.tree-item[data-path="끌기 목적지/옮길 노트.md"]').dragTo(p.locator('#tree'), { targetPosition: { x: 40, y: (await p.locator('#tree').boundingBox()).height - 10 } });
+  await p.waitForTimeout(400);
+  assert.ok((await fileList()).includes('옮길 노트.md'), '빈 곳에 놓으면 맨 위로');
+  ok('사용 설명서(처음 쓰는 분께) 열기, 파일 목록에서 노트·폴더를 끌어서 옮기기');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
