@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fluorite – 마크다운과 수식을 위한 노트 앱</title>
+  <meta name="description" content="Fluorite 는 마크다운과 LaTeX 수식을 쓰는 즉시 보여 주는 무료 노트 앱입니다. Windows, Android, iPhone(웹 앱)에서 씁니다.">
+  <meta property="og:title" content="Fluorite – 마크다운과 수식을 위한 노트 앱">
+  <meta property="og:description" content="쓰는 즉시 보이는 마크다운, LaTeX 수식, 한글(.hwpx) 내보내기. 노트는 내 기기에 .md 파일로 남습니다.">
+  <meta property="og:image" content="assets/hero-light.webp">
+  <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/icon.svg">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="app/js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./" aria-label="Fluorite 처음으로">
+        <img src="assets/icon.svg" alt="" width="28" height="28">
+        <span>Fluorite</span>
+      </a>
+      <nav class="top-nav" aria-label="사이트">
+        <a href="#features">기능</a>
+        <a href="#download">다운로드</a>
+        <a href="#start">시작하기</a>
+        <a href="https://github.com/2718challenger/fluorite/blob/main/docs/%EC%82%AC%EC%9A%A9%20%EC%84%A4%EB%AA%85%EC%84%9C.md">설명서</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a>
+        <a href="https://github.com/2718challenger/fluorite" class="top-gh">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 첫 화면: 왼쪽은 소개와 받기, 오른쪽은 바로 써 보는 편집기 -->
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1>마크다운과 수식을<br>쓰는 즉시 보는 노트</h1>
+          <p class="lede">Fluorite 는 글을 쓰는 동안 제목, 표, LaTeX 수식이 바로 제 모양으로 보이는 노트 앱입니다. 노트는 내 기기에 평범한 <code>.md</code> 파일로 남고, 과제는 한글(.hwpx)로 내보낼 수 있습니다.</p>
+          <div class="cta" id="cta">
+            <a class="btn btn-primary" id="cta-main" href="#download">Fluorite 받기</a>
+            <a class="btn btn-quiet" id="cta-web" href="app/">브라우저에서 열기</a>
+          </div>
+          <p class="cta-note" id="cta-note">무료입니다. 버전 {{VERSION}} 은 Windows, Android, iPhone(웹 앱)에서 씁니다.</p>
+        </div>
+
+        <figure class="demo" aria-label="직접 써 보기">
+          <div class="demo-bar">
+            <span class="demo-title">직접 써 보기</span>
+            <div class="demo-chips" role="group" aria-label="예시 넣기">
+              <button type="button" data-ex="hl">형광펜</button>
+              <button type="button" data-ex="math">수식</button>
+              <button type="button" data-ex="todo">할 일</button>
+              <button type="button" data-ex="table">표</button>
+            </div>
+          </div>
+          <div class="demo-panes">
+            <label class="sr" for="demo-in">마크다운 입력</label>
+            <textarea id="demo-in" spellcheck="false"></textarea>
+            <div class="demo-out" id="demo-out" aria-live="polite"></div>
+          </div>
+          <figcaption>왼쪽을 고치면 오른쪽이 바로 바뀝니다. 앱에서도 같은 문법을 씁니다.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="shot" aria-label="Fluorite 화면">
+      <div class="wrap">
+        <picture>
+          <source srcset="assets/hero-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="assets/hero-light.webp" width="1600" height="1000" alt="Fluorite 화면: 왼쪽 파일 목록, 가운데 편집기와 결과 보기, 오른쪽 개요" loading="eager">
+        </picture>
+      </div>
+    </section>
+
+    <section class="features" id="features">
+      <div class="wrap">
+        <h2 class="sec-title">노트를 쓰는 데 필요한 것</h2>
+
+        <article class="feat">
+          <div class="feat-text">
+            <h3>쓰는 곳이 곧 결과</h3>
+            <p>라이브 프리뷰는 커서가 있는 줄만 기호를 보여 주고 나머지는 결과 모양으로 둡니다. 편집, 나란히 보기, 읽기 보기를 <kbd>Ctrl</kbd>+<kbd>E</kbd> 로 오갑니다.</p>
+            <ul class="ticks">
+              <li><code>==형광펜==</code>, 콜아웃, 각주, 할 일 목록</li>
+              <li>Obsidian 문법과 보관함을 그대로 엽니다</li>
+            </ul>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/live-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/live-light.webp" width="1200" height="760" alt="라이브 프리뷰로 수식과 표가 보이는 편집 화면" loading="lazy">
+          </picture>
+        </article>
+
+        <article class="feat">
+          <div class="feat-text">
+            <h3>LaTeX 수식을 처음부터 편하게</h3>
+            <p><code>$x^2$</code> 처럼 달러 기호로 감싸면 수식이 됩니다. 명령 이름을 몇 글자 치면 자동완성이 뜨고, LaTeX Suite 식 스니펫과 기호 팔레트가 있어 외우지 않아도 됩니다.</p>
+          </div>
+          <div class="feat-math" aria-label="수식 예시">
+            <div class="fm-row"><code>$\frac{-b \pm \sqrt{b^2-4ac}}{2a}$</code><span class="fm-out" data-tex="\frac{-b \pm \sqrt{b^2-4ac}}{2a}"></span></div>
+            <div class="fm-row"><code>$\int_0^{2\pi} \sin^2\theta\,d\theta$</code><span class="fm-out" data-tex="\int_0^{2\pi} \sin^2\theta\,d\theta"></span></div>
+            <div class="fm-row"><code>$\lim_{n\to\infty}\left(1+\frac1n\right)^n$</code><span class="fm-out" data-tex="\lim_{n\to\infty}\left(1+\frac1n\right)^n"></span></div>
+            <div class="fm-row"><code>$\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}$</code><span class="fm-out" data-tex="\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}"></span></div>
+          </div>
+        </article>
+
+        <article class="feat">
+          <div class="feat-text">
+            <h3>노트끼리 잇고 한눈에 보기</h3>
+            <p><code>[[노트 이름]]</code> 으로 링크를 걸면 백링크와 그래프가 저절로 생깁니다. 이름을 바꾸거나 다른 폴더로 끌어 옮겨도 링크는 따라 고쳐집니다.</p>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/graph-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/graph-light.webp" width="1200" height="760" alt="노트 사이 링크를 점과 선으로 보여 주는 그래프 보기" loading="lazy">
+          </picture>
+        </article>
+
+        <article class="feat">
+          <div class="feat-text">
+            <h3>과제는 한글 문서로</h3>
+            <p>노트를 한글(.hwpx)로 저장하면 제목, 목록, 표가 그대로 가고 LaTeX 수식은 한글 수식 개체로 바뀝니다. PDF, Word, HTML 로도 저장합니다.</p>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/export-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/export-light.webp" width="1200" height="760" alt="명령 팔레트에서 한글 문서로 저장을 고르는 화면" loading="lazy">
+          </picture>
+        </article>
+
+        <article class="feat feat-phone">
+          <div class="feat-text">
+            <h3>휴대폰에서도 같은 노트</h3>
+            <p>Android 앱은 휴대폰의 <code>문서/Fluorite</code> 폴더를 보관함으로 씁니다. iPhone 과 iPad 는 웹 앱을 홈 화면에 추가하면 인터넷 없이도 열립니다. 키보드 위에는 굵게, 형광펜, 수식 같은 편집 도구가 붙습니다.</p>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/phone-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/phone-light.webp" width="520" height="1125" alt="휴대폰 화면에서 노트를 읽는 모습" loading="lazy">
+          </picture>
+        </article>
+
+        <div class="more">
+          <h3>그 밖에</h3>
+          <ul class="more-list">
+            <li><strong>내 파일 그대로</strong>노트는 폴더 속 <code>.md</code> 파일입니다. 메모장으로 열어도 됩니다.</li>
+            <li><strong>명령 팔레트</strong><kbd>Ctrl</kbd>+<kbd>P</kbd> 로 모든 기능을 이름으로 찾습니다.</li>
+            <li><strong>오늘의 노트와 템플릿</strong>날짜별 노트, 자주 쓰는 틀을 한 번에.</li>
+            <li><strong>전체 검색과 북마크</strong>보관함 안의 모든 노트에서 찾습니다.</li>
+            <li><strong>다크 모드와 강조색</strong>글꼴, 줄 간격, 색을 설정에서 바꿉니다.</li>
+            <li><strong>자동 업데이트</strong>Windows 설치판은 새 버전을 스스로 받습니다.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="download" id="download">
+      <div class="wrap">
+        <div class="dl-head">
+          <h2 class="sec-title">다운로드</h2>
+          <p class="dl-meta">최신 버전 <strong>{{VERSION}}</strong><span id="dl-date"></span> <a href="https://github.com/2718challenger/fluorite/releases/tag/v{{VERSION}}">이번 버전에서 바뀐 점</a></p>
+        </div>
+        <table class="dl-table">
+          <thead>
+            <tr><th scope="col">기기</th><th scope="col">파일</th><th scope="col">크기</th><th scope="col">필요한 것</th><th scope="col"><span class="sr">받기</span></th></tr>
+          </thead>
+          <tbody>
+            <tr data-os="windows">
+              <th scope="row">Windows 설치판</th>
+              <td><code>Fluorite-Setup-{{VERSION}}.exe</code></td>
+              <td data-size="Fluorite-Setup-{{VERSION}}.exe">–</td>
+              <td>Windows 10 이상, 64비트. 자동 업데이트</td>
+              <td><a class="btn btn-small" href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-Setup-{{VERSION}}.exe">받기</a></td>
+            </tr>
+            <tr data-os="windows-portable">
+              <th scope="row">Windows 휴대용</th>
+              <td><code>Fluorite-{{VERSION}}-portable.exe</code></td>
+              <td data-size="Fluorite-{{VERSION}}-portable.exe">–</td>
+              <td>설치 없이 USB 등에서 실행</td>
+              <td><a class="btn btn-small" href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-{{VERSION}}-portable.exe">받기</a></td>
+            </tr>
+            <tr data-os="android">
+              <th scope="row">Android</th>
+              <td><code>Fluorite-{{VERSION}}.apk</code></td>
+              <td data-size="Fluorite-{{VERSION}}.apk">–</td>
+              <td>Android 7.0 이상. 처음 한 번 “이 출처의 앱 설치 허용”</td>
+              <td><a class="btn btn-small" href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-{{VERSION}}.apk">받기</a></td>
+            </tr>
+            <tr data-os="ios">
+              <th scope="row">iPhone · iPad</th>
+              <td>웹 앱</td>
+              <td>설치 없음</td>
+              <td>Safari 로 열고 공유 단추에서 “홈 화면에 추가”</td>
+              <td><a class="btn btn-small" href="app/">열기</a></td>
+            </tr>
+            <tr data-os="web">
+              <th scope="row">Mac · Linux · 그 밖의 기기</th>
+              <td>웹 앱</td>
+              <td>설치 없음</td>
+              <td>Chrome, Edge, Safari, Firefox 최신판</td>
+              <td><a class="btn btn-small" href="app/">열기</a></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="dl-foot">웹 앱은 한 번 열어 두면 인터넷 없이도 열리고, 노트는 그 기기의 브라우저에 저장됩니다. 지난 버전은 <a href="https://github.com/2718challenger/fluorite/releases">릴리스 목록</a>에 있습니다.</p>
+      </div>
+    </section>
+
+    <section class="start" id="start">
+      <div class="wrap">
+        <h2 class="sec-title">처음 시작하기</h2>
+        <ol class="steps">
+          <li>
+            <h3>받아서 설치합니다</h3>
+            <p>Windows 에서 “PC 보호” 창이 뜨면 <strong>추가 정보 → 실행</strong>을 누릅니다. 아직 코드 서명을 하지 않은 앱이라 뜨는 안내입니다.</p>
+          </li>
+          <li>
+            <h3>안내 노트를 열어 봅니다</h3>
+            <p>처음 켜면 <code>문서\Fluorite</code> 폴더가 보관함이 되고, 문법 안내와 사용 설명서 노트가 들어 있습니다.</p>
+          </li>
+          <li>
+            <h3>첫 노트를 씁니다</h3>
+            <p><kbd>Ctrl</kbd>+<kbd>N</kbd> 으로 새 노트를 만들고, 막히면 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”를 고릅니다.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="faq" id="faq">
+      <div class="wrap faq-grid">
+        <h2 class="sec-title">자주 묻는 질문</h2>
+        <div class="faq-list">
+          <details>
+            <summary>정말 무료인가요?</summary>
+            <p>네. 광고나 계정 없이 모든 기능을 씁니다. 소스 코드도 GitHub 에 공개되어 있습니다.</p>
+          </details>
+          <details>
+            <summary>노트는 어디에 저장되나요?</summary>
+            <p>Windows 와 Android 앱은 기기의 폴더(기본 <code>문서/Fluorite</code>)에 <code>.md</code> 파일로 저장합니다. 웹 앱은 그 기기의 브라우저 저장소에 두며, 명령 팔레트의 “보관함 백업하기”로 .zip 을 만들 수 있습니다. 어디에도 노트를 보내지 않습니다.</p>
+          </details>
+          <details>
+            <summary>Obsidian 보관함을 그대로 열 수 있나요?</summary>
+            <p>네. 보관함 이름 → “다른 폴더를 보관함으로 열기”로 Obsidian 보관함 폴더를 고르면 됩니다. <code>[[위키링크]]</code>, 콜아웃, 형광펜 같은 문법을 그대로 읽습니다.</p>
+          </details>
+          <details>
+            <summary>iPhone 용 앱은 App Store 에 있나요?</summary>
+            <p>아직 없습니다. 대신 Safari 로 웹 앱을 열고 “홈 화면에 추가”하면 아이콘이 생기고 전체 화면으로 열립니다.</p>
+          </details>
+          <details>
+            <summary>한글(.hwp)로도 저장되나요?</summary>
+            <p>Fluorite 는 한글 2014 이후에서 여는 .hwpx 로 저장합니다. 꼭 .hwp 가 필요하면 한글에서 연 뒤 “다른 이름으로 저장”을 쓰세요.</p>
+          </details>
+          <details>
+            <summary>문제를 찾았거나 기능을 제안하고 싶어요</summary>
+            <p><a href="https://github.com/2718challenger/fluorite/issues">GitHub Issues</a> 에 남겨 주세요.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src="assets/icon.svg" alt="" width="22" height="22">
+        <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
+      </div>
+      <nav class="foot-nav" aria-label="바닥글">
+        <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
+        <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
+        <a href="app/">웹 앱</a>
+      </nav>
+      <p class="foot-legal">KaTeX, markdown-it, CodeMirror(MIT), python-hwpx 의 문서 틀(Apache-2.0)을 씁니다.</p>
+    </div>
+  </footer>
+
+  <script src="app/js/vendor/markdown-it.min.js"></script>
+  <script src="app/js/vendor/markdown-it-footnote.min.js"></script>
+  <script src="app/js/vendor/katex/katex.min.js"></script>
+  <script src="app/js/syntax.js"></script>
+  <script src="site.js"></script>
+</body>
+</html>
