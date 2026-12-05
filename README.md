@@ -105,7 +105,7 @@ cd android && gradlew assembleRelease
 - Safari 는 오래 열지 않은 **웹사이트** 의 저장소를 지울 수 있습니다. 홈 화면에 추가한 앱은 이 대상이 아니지만, 중요한 노트는 가끔 백업해 두세요.
 - PDF·Word·한글 내보내기도 공유 시트로 저장합니다. 파일 목록에서 끌어서 옮기기는 터치로는 안 되므로 이름 바꾸기로 경로를 바꿉니다.
 - 웹 앱 파일은 `npm run build:web` 으로 `dist/web/` 에 만들어지며, 아무 정적 호스팅에나 올려도 됩니다. Releases 의 `Fluorite-<버전>-web.zip` 이 같은 파일입니다.
-- **GitHub Pages 처음 켜기 (한 번만)**: 저장소 **Settings → Pages → Build and deployment → Source** 를 **GitHub Actions** 로 바꿉니다. 그다음부터 main 에 올라갈 때마다 자동으로 올라갑니다. (비공개 저장소는 GitHub Pro 이상에서만 Pages 를 쓸 수 있고, 올라간 웹 앱 페이지는 누구나 열 수 있습니다. 노트는 각자 기기에만 저장됩니다.)
+- **GitHub Pages 처음 켜기 (한 번만)**: main 에 올라갈 때마다 CI 가 웹 앱을 `gh-pages` 브랜치에 올립니다(아티팩트 저장 용량을 쓰지 않음). 저장소 **Settings → Pages → Build and deployment → Source** 를 **Deploy from a branch**, 브랜치 **gh-pages** / **(root)** 로 한 번 정해 두면 됩니다. (비공개 저장소는 GitHub Pro 이상에서만 Pages 를 쓸 수 있고, 올라간 웹 앱 페이지는 누구나 열 수 있습니다. 노트는 각자 기기에만 저장됩니다.)
 
 ## 보관함
 
