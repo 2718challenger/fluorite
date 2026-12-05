@@ -1,4 +1,4 @@
-// 배포 사이트 테스트 – npm run build:site 결과를 띄워 체험 편집기·수식·기기별 받기 단추·링크를 확인한다
+// 배포 사이트 테스트 – npm run build:site 결과를 띄워 체험 편집기·수식·기기별 받기 단추·링크·안내서를 확인한다
 // 실행: node test/site.test.js
 'use strict';
 const { chromium, devices } = require('playwright');
@@ -12,7 +12,7 @@ const root = path.join(__dirname, '..');
 const out = path.join(root, 'dist/site-test');
 execFileSync(process.execPath, [path.join(root, 'tools/build-site.js'), 'dist/site-test'], { stdio: 'inherit' });
 const version = require(path.join(root, 'package.json')).version;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.json': 'application/json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const server = http.createServer((req, res) => {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (rel.endsWith('/')) rel += 'index.html';
@@ -53,6 +53,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.$('.dl-table tr.is-mine[data-os="windows"]'), 'Windows 줄 강조');
   const links = await p.$$eval('.dl-table a', (l) => l.map((a) => a.getAttribute('href')));
   for (const f of ['Fluorite-Setup-' + version + '.exe', 'Fluorite-' + version + '-portable.exe', 'Fluorite-' + version + '.apk']) assert.ok(links.some((h) => h.endsWith('/v' + version + '/' + f)), '받기 링크: ' + f);
+  assert.ok((await p.$$('.gt-group a')).length >= 10, '첫 화면: 안내서 목록');
   assert.ok(fs.existsSync(path.join(out, 'app/index.html')) && fs.existsSync(path.join(out, 'app/sw.js')), '웹 앱이 app/ 에 함께');
   for (const src of await p.$$eval('img', (l) => l.map((i) => i.getAttribute('src')))) assert.ok(fs.existsSync(path.join(out, src)), '그림 있음: ' + src);
   await ctx.close();
@@ -65,11 +66,61 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.strictEqual(await i.p.$eval('#cta-main', (x) => x.getAttribute('href')), 'app/', 'iPhone: 웹 앱');
   assert.ok(await i.p.$eval('#cta-web', (x) => x.hidden), 'iPhone: 같은 곳으로 가는 둘째 단추는 숨김');
   assert.ok(await i.p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'iPhone: 가로로 넘치지 않음');
+  assert.ok(!(await i.p.isVisible('#top-nav a[href="guide/"]')), 'iPhone: 메뉴는 접혀 있음');
+  await i.p.click('.menu-btn');
+  assert.ok(await i.p.isVisible('#top-nav a[href="guide/"]'), 'iPhone: 메뉴 단추로 펼침');
+  await i.p.click('#top-nav a[href="#download"]');
+  assert.ok(!(await i.p.isVisible('#top-nav a[href="guide/"]')), 'iPhone: 메뉴 링크를 누르면 닫힘');
   await i.ctx.close();
   const m = await open({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15' });
   assert.strictEqual(await m.p.$eval('#cta-main', (x) => x.getAttribute('href')), '#download', 'Mac: 다운로드 목록으로');
   await m.ctx.close();
   ok('기기별 받기 단추 (Android → APK, iPhone → 웹 앱, Mac → 목록), 휴대폰 화면에서 가로 넘침 없음');
+
+  // 안내서
+  const g = await open({ viewport: { width: 1440, height: 900 } });
+  await g.p.goto(base + 'guide/');
+  assert.ok((await g.p.$$('.g-nav a')).length >= 18, '안내서 차례: 장이 모두 보임');
+  const guideLinks = await g.p.$$eval('.gi-group a', (l) => l.map((a) => a.getAttribute('href')));
+  for (const h of guideLinks) assert.ok(fs.existsSync(path.join(out, 'guide', h)), '안내서 페이지 있음: ' + h);
+  await g.p.goto(base + 'guide/math.html');
+  assert.ok((await g.p.$$('.doc .katex')).length > 50, '수식 장: KaTeX 로 미리 그려 둠');
+  assert.ok(await g.p.$('.g-nav a[aria-current="page"][href="math.html"]'), '지금 장 표시');
+  assert.ok((await g.p.$$('.g-toc a')).length >= 10, '이 페이지에서: 작은 제목 목록');
+  assert.ok(await g.p.$('.g-prev[href="markdown.html"]') && await g.p.$('.g-next'), '앞뒤 장 링크');
+  // 모든 안내서 페이지의 안쪽 링크가 실제 페이지와 제목을 가리키는지
+  for (const f of fs.readdirSync(path.join(out, 'guide')).filter((x) => x.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(out, 'guide', f), 'utf8');
+    assert.ok(!html.includes('internal-link') && !html.includes('{{VERSION'), f + ': 앱 전용 링크·자리표시 없음');
+    for (const [, href] of html.matchAll(/<a href="([a-z-]*\.html)?(#[^"]*)?"/g)) {
+      if (!href) continue;
+      assert.ok(fs.existsSync(path.join(out, 'guide', href)), f + ' → ' + href);
+    }
+    for (const [, page, id] of html.matchAll(/<a href="([a-z-]+\.html)#([^"]+)"/g)) {
+      const target = fs.readFileSync(path.join(out, 'guide', page), 'utf8');
+      assert.ok(target.includes('id="' + id + '"'), f + ' → ' + page + '#' + id);
+    }
+  }
+  // 찾기
+  await g.p.fill('#g-q', '형광펜');
+  await g.p.waitForSelector('#g-results a');
+  assert.ok((await g.p.$$eval('#g-results a', (l) => l.length)) >= 2, '찾기: 결과가 뜸');
+  await Promise.all([g.p.waitForURL(/\.html#/), g.p.keyboard.press('Enter')]);
+  await g.p.goto(base + 'guide/about.html');
+  await g.p.keyboard.press('/');
+  assert.ok(await g.p.evaluate(() => document.activeElement.id === 'g-q'), '/ 키로 찾기 칸');
+  await g.p.fill('#g-q', '없는낱말쀍');
+  await g.p.waitForSelector('.g-empty');
+  await g.ctx.close();
+  const gp = await open({ ...devices['iPhone 13'] });
+  await gp.p.goto(base + 'guide/syntax-math.html');
+  assert.ok(await gp.p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), '휴대폰 안내서: 가로 넘침 없음');
+  assert.ok(!(await gp.p.$eval('.g-toggle', (d) => d.open)), '휴대폰: 차례는 접혀 있음');
+  await gp.p.click('.menu-btn');
+  assert.ok(await gp.p.isVisible('#top-nav a[href="../guide/"]'), '휴대폰: 메뉴 단추로 메뉴가 펼쳐짐');
+  await gp.ctx.close();
+  assert.ok(fs.existsSync(path.join(out, '404.html')), '없는 주소 페이지');
+  ok('안내서: 18쪽, 차례·이 페이지에서·앞뒤 장, 안쪽 링크 모두 이어짐, 찾기(/ 키, Enter), 휴대폰 차례 접기·메뉴');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();

@@ -2,7 +2,7 @@
 
 > 형광펜이 태어난 광물 **형석(Fluorite)** 의 이름을 딴, Obsidian 감성의 마크다운 노트 앱 (Windows 데스크톱 · Android)
 
-**배포 사이트: https://2718challenger.github.io/fluorite/** – 기기에 맞는 파일 받기, 웹 앱 열기, 직접 써 보기
+**배포 사이트: https://2718challenger.github.io/fluorite/** – 기기에 맞는 파일 받기, 웹 앱 열기, 직접 써 보기, [안내서](https://2718challenger.github.io/fluorite/guide/)(사용 설명서·문법 사전)
 
 형석은 자외선을 받으면 스스로 빛을 냅니다. 이 현상에 붙은 이름이 **형광**(fluorescence)이고,
 우리가 쓰는 **형광펜**도 여기서 나왔습니다. 그래서 Fluorite에서는 `==형광펜==`이 기본 문법입니다.
@@ -352,6 +352,7 @@ fluorite/
 ├─ js/web.js             웹 앱 시작 (서비스 워커 등록, 아이폰 키보드 높이) – tools/build-web.js 가 dist/web 에 넣음
 ├─ build/web/            웹 앱 아이콘 (홈 화면)
 ├─ site/                 배포 사이트 (tools/build-site.js → dist/pages, 웹 앱은 dist/pages/app)
+├─ tools/build-guide.js  안내서 – docs/사용 설명서.md 와 문법 정리를 장마다 페이지로 (dist/pages/guide)
 ├─ js/vendor/            markdown-it 14.3.3, markdown-it-footnote 4 (MIT)
 ├─ build/                앱 아이콘 (svg / png / ico)
 ├─ test/                 CommonMark 명세·문법·화면·앱 테스트
