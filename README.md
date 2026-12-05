@@ -2,6 +2,8 @@
 
 > 형광펜이 태어난 광물 **형석(Fluorite)** 의 이름을 딴, Obsidian 감성의 마크다운 노트 앱 (Windows 데스크톱 · Android)
 
+**배포 사이트: https://2718challenger.github.io/fluorite/** – 기기에 맞는 파일 받기, 웹 앱 열기, 직접 써 보기
+
 형석은 자외선을 받으면 스스로 빛을 냅니다. 이 현상에 붙은 이름이 **형광**(fluorescence)이고,
 우리가 쓰는 **형광펜**도 여기서 나왔습니다. 그래서 Fluorite에서는 `==형광펜==`이 기본 문법입니다.
 
@@ -92,7 +94,7 @@ cd android && gradlew assembleRelease
 
 설치 파일 없이 Safari 로 여는 웹 앱입니다. 한 번 열어 두면 인터넷이 없어도 열립니다.
 
-1. Safari 로 웹 앱 주소(GitHub Pages: `https://2718challenger.github.io/fluorite/`)를 엽니다.
+1. Safari 로 웹 앱 주소 `https://2718challenger.github.io/fluorite/app/` 를 엽니다. (배포 사이트의 다운로드 목록에서도 열 수 있습니다.)
 2. 아래 **공유** 단추 → **홈 화면에 추가**를 누르면 앱처럼 아이콘이 생기고 주소창 없이 전체 화면으로 열립니다.
 
 - 노트와 그림은 **그 기기의 Safari 저장소(IndexedDB)** 에 저장됩니다. 다른 기기와 자동으로 맞춰지지 않습니다.
@@ -100,7 +102,7 @@ cd android && gradlew assembleRelease
 - Safari 는 오래 열지 않은 **웹사이트** 의 저장소를 지울 수 있습니다. 홈 화면에 추가한 앱은 이 대상이 아니지만, 중요한 노트는 가끔 백업해 두세요.
 - PDF·Word·한글 내보내기도 공유 시트로 저장합니다. 파일 목록에서 끌어서 옮기기는 터치로는 안 되므로 이름 바꾸기로 경로를 바꿉니다.
 - 웹 앱 파일은 `npm run build:web` 으로 `dist/web/` 에 만들어지며, 아무 정적 호스팅에나 올려도 됩니다. Releases 의 `Fluorite-<버전>-web.zip` 이 같은 파일입니다.
-- **GitHub Pages 처음 켜기 (한 번만)**: main 에 올라갈 때마다 CI 가 웹 앱을 `gh-pages` 브랜치에 올립니다(아티팩트 저장 용량을 쓰지 않음). 저장소 **Settings → Pages → Build and deployment → Source** 를 **Deploy from a branch**, 브랜치 **gh-pages** / **(root)** 로 한 번 정해 두면 됩니다. (웹 앱 페이지는 누구나 열 수 있지만, 노트는 각자 기기에만 저장됩니다.)
+- **GitHub Pages 처음 켜기 (한 번만)**: main 에 올라갈 때마다 CI 가 배포 사이트(`/`)와 웹 앱(`/app/`)을 `gh-pages` 브랜치에 올립니다(아티팩트 저장 용량을 쓰지 않음). 저장소 **Settings → Pages → Build and deployment → Source** 를 **Deploy from a branch**, 브랜치 **gh-pages** / **(root)** 로 한 번 정해 두면 됩니다. (웹 앱 페이지는 누구나 열 수 있지만, 노트는 각자 기기에만 저장됩니다.)
 
 ## 보관함
 
@@ -349,6 +351,7 @@ fluorite/
 ├─ js/manual.js          사용 설명서 노트 (docs/사용 설명서.md → npm run build:manual)
 ├─ js/web.js             웹 앱 시작 (서비스 워커 등록, 아이폰 키보드 높이) – tools/build-web.js 가 dist/web 에 넣음
 ├─ build/web/            웹 앱 아이콘 (홈 화면)
+├─ site/                 배포 사이트 (tools/build-site.js → dist/pages, 웹 앱은 dist/pages/app)
 ├─ js/vendor/            markdown-it 14.3.3, markdown-it-footnote 4 (MIT)
 ├─ build/                앱 아이콘 (svg / png / ico)
 ├─ test/                 CommonMark 명세·문법·화면·앱 테스트

@@ -2,7 +2,7 @@
 # push 되거나, Actions 탭에서 직접 실행하면
 #  - windows: 설치 파일(Fluorite-Setup-*.exe)·휴대용(*-portable.exe)·latest.yml·blockmap
 #  - android: Fluorite-<버전>.apk
-#  - web: 아이폰 등에서 쓰는 웹 앱 (Fluorite-<버전>-web.zip, main 이면 gh-pages 브랜치 = GitHub Pages 에도 올림)
+#  - web: 배포 사이트와 아이폰 등에서 쓰는 웹 앱 (Fluorite-<버전>-web.zip, main 이면 gh-pages 브랜치 = GitHub Pages 에도 올림)
 # 을 만든다.
 # main 에 올라온 버전이면 각 빌드 작업이 GitHub Release(v버전)에 자기 파일을 바로 올린다.
 # (아티팩트 저장 용량이 차면 업로드가 막혀 릴리스까지 멈췄기 때문에, 릴리스는 아티팩트를 거치지 않는다.
@@ -126,19 +126,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 웹 앱 만들기
+      - name: 배포 사이트와 웹 앱 만들기
         run: |
-          node tools/build-web.js
+          node tools/build-site.js
           V=$(node -p "require('./package.json').version")
           mkdir -p release-web
-          (cd dist/web && zip -r -q "../../release-web/Fluorite-$V-web.zip" .)
+          (cd dist/pages/app && zip -r -q "../../../release-web/Fluorite-$V-web.zip" .)
           ls -l release-web
       - name: GitHub Release 에 올리기 (main)
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/scripts/release-upload.sh release-web/Fluorite-$(node -p "require('./package.json').version")-web.zip
-      # GitHub Pages – 아티팩트 저장 용량을 쓰지 않도록 dist/web 을 gh-pages 브랜치에 커밋 하나로 덮어쓴다
+      # GitHub Pages – 사이트(/)와 웹 앱(/app/)을 gh-pages 브랜치에 커밋 하나로 덮어쓴다 (아티팩트 용량을 쓰지 않음)
       # (저장소 Settings → Pages → Source: Deploy from a branch, gh-pages / (root) 로 한 번 설정)
       - name: GitHub Pages(gh-pages 브랜치)에 올리기 (main)
         if: github.ref == 'refs/heads/main'
@@ -146,11 +146,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           V=$(node -p "require('./package.json').version")
-          cd dist/web
+          cd dist/pages
           git init -q -b gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "Fluorite 웹 앱 $V"
+          git commit -q -m "Fluorite 사이트·웹 앱 $V"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
           echo "gh-pages 에 올림 ($V)"
