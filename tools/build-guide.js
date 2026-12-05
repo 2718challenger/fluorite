@@ -171,27 +171,60 @@ function head(title, desc, up) {
   <link rel="stylesheet" href="${up}style.css">
 </head>`;
 }
-/** 위 메뉴 – index.html 의 것과 같은 모양 (current: 'guide' 면 안내서에 표시) */
-function topBar(up, current) {
-  const cur = (k) => (current === k ? ' aria-current="page"' : '');
+/** 위 막대와 옆 메뉴 – 첫 화면·안내서·없는 주소가 함께 쓴다
+ *  막대에는 이름과 메뉴 단추만 두고, 둘러보기·안내서 차례·바깥 링크는 단추를 눌러야 옆에서 나온다
+ *  (current: 'guide' 면 안내서 쪽, currentSlug: 지금 장) */
+function topBar(up, current, pages, currentSlug) {
+  const home = up || './';
+  const cur = (yes) => (yes ? ' aria-current="page"' : '');
+  const groups = GROUPS.map((g) => {
+    const items = (pages || []).filter((p) => p.group === g.name);
+    if (!items.length) return '';
+    return `
+          <p class="drawer-sub">${esc(g.name)}</p>
+          <ul>${items.map((p) => `<li><a href="${up}guide/${p.slug}.html"${cur(p.slug === currentSlug)}>${esc(p.title)}</a></li>`).join('')}</ul>`;
+  }).join('');
   return `
   <a class="skip" href="#main">본문으로 건너뛰기</a>
   <header class="top">
     <div class="wrap top-inner">
-      <a class="brand" href="${up || './'}" aria-label="Fluorite 처음으로">
+      <a class="brand" href="${home}" aria-label="Fluorite 처음으로">
         <img src="${up}assets/icon.svg" alt="" width="28" height="28">
         <span>Fluorite</span>
       </a>
-      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="top-nav"><span class="sr">메뉴</span><span class="menu-icon" aria-hidden="true"></span></button>
-      <nav class="top-nav" id="top-nav" aria-label="사이트">
-        <a href="${up}#features">기능</a>
-        <a href="${up}#download">다운로드</a>
-        <a href="${up}guide/"${cur('guide')}>안내서</a>
-        <a href="${REPO}/releases">변경 내역</a>
-        <a href="${REPO}" class="top-gh">GitHub</a>
-      </nav>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-menu"><span class="menu-icon" aria-hidden="true"></span><span class="menu-label">메뉴</span></button>
     </div>
-  </header>`;
+  </header>
+  <div class="drawer-scrim" aria-hidden="true"></div>
+  <nav class="drawer" id="site-menu" aria-label="사이트 메뉴">
+    <div class="drawer-head">
+      <span class="drawer-title">메뉴</span>
+      <button class="drawer-close" type="button"><span class="sr">메뉴 닫기</span><span aria-hidden="true">×</span></button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h2 class="drawer-h">둘러보기</h2>
+        <ul>
+          <li><a href="${home}">처음 화면</a></li>
+          <li><a href="${up}#features">기능</a></li>
+          <li><a href="${up}#download">다운로드</a></li>
+          <li><a href="${up}#start">처음 시작하기</a></li>
+          <li><a href="${up}#faq">자주 묻는 질문</a></li>
+        </ul>
+      </section>
+      <section class="drawer-sec drawer-guide">
+        <h2 class="drawer-h"><a href="${up}guide/"${cur(current === 'guide' && !currentSlug)}>안내서</a></h2>
+        <p class="drawer-note">사용 설명서와 문법 사전</p>${groups}
+      </section>
+      <section class="drawer-sec">
+        <ul class="drawer-out">
+          <li><a href="${up}app/">웹 앱 열기</a></li>
+          <li><a href="${REPO}/releases">변경 내역</a></li>
+          <li><a href="${REPO}">GitHub</a></li>
+        </ul>
+      </section>
+    </div>
+  </nav>`;
 }
 function foot(up) {
   return `
@@ -202,7 +235,6 @@ function foot(up) {
         <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
       </div>
       <nav class="foot-nav" aria-label="바닥글">
-        <a href="${up}guide/">안내서</a>
         <a href="${REPO}">소스 코드</a>
         <a href="${REPO}/releases">릴리스</a>
         <a href="${REPO}/issues">문제 신고</a>
@@ -245,7 +277,7 @@ function pageHtml(p, pages, prev, next) {
           ${next ? `<a class="g-next" href="${next.slug}.html"><span>다음</span>${esc(next.title)}</a>` : '<span></span>'}
         </nav>`;
   return `${head(p.title + ' – Fluorite 안내서', firstPara || p.title, '../')}
-<body class="is-guide">${topBar('../', 'guide')}
+<body class="is-guide">${topBar('../', 'guide', pages, p.slug)}
   <div class="wrap guide">${sideNav(pages, p.slug)}
     <main id="main" class="g-main">
       <article class="doc">
@@ -273,7 +305,7 @@ function indexHtml(pages) {
         </section>`;
   }).join('');
   return `${head('안내서 – Fluorite', 'Fluorite 사용 설명서와 문법 사전. 마크다운과 LaTeX 수식이 처음인 분을 위한 안내.', '../')}
-<body class="is-guide">${topBar('../', 'guide')}
+<body class="is-guide">${topBar('../', 'guide', pages, '')}
   <div class="wrap guide">${sideNav(pages, '')}
     <main id="main" class="g-main gi">
       <article class="doc">
@@ -293,16 +325,7 @@ function indexHtml(pages) {
 `;
 }
 
-/** 첫 화면(index.html)의 안내서 목록 */
-function homeList(pages) {
-  return GROUPS.filter((g) => g.name !== '도움말').map((g) => `
-          <div class="gt-group">
-            <h3>${esc(g.name)}</h3>
-            <ul>${pages.filter((p) => p.group === g.name).slice(0, 4).map((p) => `<li><a href="guide/${p.slug}.html">${esc(p.title)}</a></li>`).join('')}</ul>
-          </div>`).join('');
-}
-
-module.exports = { build, homeList, topBar, foot, head };
+module.exports = { build, topBar, foot, head };
 if (require.main === module) {
   const out = path.join(root, process.argv[2] || 'dist/pages');
   const pages = build(out);
