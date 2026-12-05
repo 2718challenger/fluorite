@@ -278,7 +278,7 @@ function registerIpc() {
 /* ---------------- 자동 업데이트 (GitHub Releases) ----------------
  * main 에 병합되면 워크플로가 Release 를 만들고, 앱은 시작할 때 새 버전을 확인한다.
  * 저장소가 비공개면 설정에 GitHub 토큰(읽기 권한)을 넣어야 받을 수 있다. */
-const UPDATE_REPO = { provider: 'github', owner: '2718challenger', repo: 'Claude' };
+const UPDATE_REPO = { provider: 'github', owner: '2718challenger', repo: 'fluorite' };
 let updater = null;
 let updateState = { state: 'idle' };
 function sendUpdate(s) {

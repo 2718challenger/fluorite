@@ -1,0 +1,156 @@
+# Fluorite 빌드 – Windows 설치 파일과 Android APK
+# push 되거나, Actions 탭에서 직접 실행하면
+#  - windows: 설치 파일(Fluorite-Setup-*.exe)·휴대용(*-portable.exe)·latest.yml·blockmap
+#  - android: Fluorite-<버전>.apk
+#  - web: 아이폰 등에서 쓰는 웹 앱 (Fluorite-<버전>-web.zip, main 이면 gh-pages 브랜치 = GitHub Pages 에도 올림)
+# 을 만든다.
+# main 에 올라온 버전이면 각 빌드 작업이 GitHub Release(v버전)에 자기 파일을 바로 올린다.
+# (아티팩트 저장 용량이 차면 업로드가 막혀 릴리스까지 멈췄기 때문에, 릴리스는 아티팩트를 거치지 않는다.
+#  Artifacts 는 하루만 보관하는 참고용이고 실패해도 빌드를 멈추지 않는다.)
+# (데스크톱 앱의 자동 업데이트는 latest.yml 을 받는다)
+name: Fluorite 빌드 (Windows · Android · 웹)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: CommonMark·문법 테스트
+        run: npm test
+      - name: 설치 파일 빌드
+        run: npx electron-builder --win --x64 --publish never
+      - name: 업데이트에 필요한 파일 확인
+        shell: bash
+        run: |
+          V=$(node -p "require('./package.json').version")
+          ls -l release
+          for f in Fluorite-Setup-$V.exe Fluorite-Setup-$V.exe.blockmap latest.yml Fluorite-$V-portable.exe; do
+            [ -f "release/$f" ] || { echo "::error::빠진 파일: $f"; exit 1; }
+          done
+          grep -q "Fluorite-Setup-$V.exe" release/latest.yml || { echo "::error::latest.yml 이 설치 파일을 가리키지 않음"; cat release/latest.yml; exit 1; }
+          cat release/latest.yml
+      - name: GitHub Release 에 올리기 (main)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/release-upload.sh release/Fluorite-Setup-$(node -p "require('./package.json').version").exe release/Fluorite-Setup-$(node -p "require('./package.json').version").exe.blockmap release/latest.yml release/Fluorite-$(node -p "require('./package.json').version")-portable.exe
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: Fluorite-Windows
+          retention-days: 1
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - name: 웹 자산 만들고 Android 프로젝트에 넣기
+        run: |
+          node tools/build-mobile.js
+          npx cap sync android
+      # 서명 키는 저장소에 두지 않고 GitHub Secrets 로만 받는다.
+      # 없으면 디버그 키로 서명한다 (설치는 되지만 빌드마다 키가 달라 업데이트 때 지우고 다시 깔아야 한다).
+      - name: 서명 키 준비
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fluorite.jks"
+            echo "FLUORITE_KEYSTORE=$RUNNER_TEMP/fluorite.jks" >> "$GITHUB_ENV"
+            echo "고정 서명 키로 서명합니다."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 Secret 이 없어 디버그 키로 서명합니다. 새 버전을 설치할 때 기존 앱을 지워야 할 수 있습니다."
+          fi
+      - name: APK 빌드
+        working-directory: android
+        env:
+          FLUORITE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLUORITE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FLUORITE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: APK 이름 붙이기
+        run: |
+          V=$(node -p "require('./package.json').version")
+          mkdir -p release-android
+          cp android/app/build/outputs/apk/release/app-release.apk "release-android/Fluorite-$V.apk"
+          ls -l release-android
+      - name: GitHub Release 에 올리기 (main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/release-upload.sh release-android/Fluorite-$(node -p "require('./package.json').version").apk
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: Fluorite-Android
+          retention-days: 1
+          path: release-android/*.apk
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 웹 앱 만들기
+        run: |
+          node tools/build-web.js
+          V=$(node -p "require('./package.json').version")
+          mkdir -p release-web
+          (cd dist/web && zip -r -q "../../release-web/Fluorite-$V-web.zip" .)
+          ls -l release-web
+      - name: GitHub Release 에 올리기 (main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/release-upload.sh release-web/Fluorite-$(node -p "require('./package.json').version")-web.zip
+      # GitHub Pages – 아티팩트 저장 용량을 쓰지 않도록 dist/web 을 gh-pages 브랜치에 커밋 하나로 덮어쓴다
+      # (저장소 Settings → Pages → Source: Deploy from a branch, gh-pages / (root) 로 한 번 설정)
+      - name: GitHub Pages(gh-pages 브랜치)에 올리기 (main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          cd dist/web
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Fluorite 웹 앱 $V"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          echo "gh-pages 에 올림 ($V)"

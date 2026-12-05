@@ -26,14 +26,9 @@ GitHub 저장소의 **Releases** 에서 최신 `Fluorite-Setup-<버전>.exe` 를
 설치판은 켤 때 GitHub Releases 에서 새 버전을 찾아 내려받고, 앱을 끌 때 설치합니다
 (설정 → 일반 → 업데이트, 또는 명령 팔레트의 **업데이트 확인**). 휴대용 실행 파일은 자동 업데이트가 되지 않습니다.
 
-이 저장소는 **비공개**이므로, 업데이트를 받으려면 GitHub 토큰이 필요합니다.
+이 저장소는 공개라서 토큰 없이 업데이트됩니다. (예전 비공개 저장소 시절 설정 → 일반 → **GitHub 토큰** 에 넣어 둔 토큰은 지워도 됩니다. 만료된 토큰이 남아 있으면 업데이트 확인이 실패할 수 있습니다.)
 
-1. GitHub → Settings → Developer settings → **Fine-grained tokens** → 새 토큰
-2. Repository access: 이 저장소만, Permissions: **Contents – Read-only**
-3. Fluorite 설정 → 일반 → **GitHub 토큰** 칸에 붙여 넣고 `Enter`
-
-토큰은 이 PC 의 앱 설정 파일(`%APPDATA%\Fluorite\fluorite.json`)에만 저장되며, 화면으로 다시 보내지 않고 보관함이나 저장소에도 들어가지 않습니다.
-저장소를 공개로 바꾸면 토큰 없이도 업데이트됩니다.
+1.16.0 까지는 `2718challenger/Claude` 저장소에서 배포했습니다. 그때 설치한 앱은 1.17.0 으로 한 번 업데이트되면 그다음부터 이 저장소에서 업데이트를 받습니다.
 
 ### 직접 빌드
 
@@ -97,7 +92,7 @@ cd android && gradlew assembleRelease
 
 설치 파일 없이 Safari 로 여는 웹 앱입니다. 한 번 열어 두면 인터넷이 없어도 열립니다.
 
-1. Safari 로 웹 앱 주소(GitHub Pages: `https://2718challenger.github.io/Claude/`)를 엽니다.
+1. Safari 로 웹 앱 주소(GitHub Pages: `https://2718challenger.github.io/fluorite/`)를 엽니다.
 2. 아래 **공유** 단추 → **홈 화면에 추가**를 누르면 앱처럼 아이콘이 생기고 주소창 없이 전체 화면으로 열립니다.
 
 - 노트와 그림은 **그 기기의 Safari 저장소(IndexedDB)** 에 저장됩니다. 다른 기기와 자동으로 맞춰지지 않습니다.
@@ -105,7 +100,7 @@ cd android && gradlew assembleRelease
 - Safari 는 오래 열지 않은 **웹사이트** 의 저장소를 지울 수 있습니다. 홈 화면에 추가한 앱은 이 대상이 아니지만, 중요한 노트는 가끔 백업해 두세요.
 - PDF·Word·한글 내보내기도 공유 시트로 저장합니다. 파일 목록에서 끌어서 옮기기는 터치로는 안 되므로 이름 바꾸기로 경로를 바꿉니다.
 - 웹 앱 파일은 `npm run build:web` 으로 `dist/web/` 에 만들어지며, 아무 정적 호스팅에나 올려도 됩니다. Releases 의 `Fluorite-<버전>-web.zip` 이 같은 파일입니다.
-- **GitHub Pages 처음 켜기 (한 번만)**: main 에 올라갈 때마다 CI 가 웹 앱을 `gh-pages` 브랜치에 올립니다(아티팩트 저장 용량을 쓰지 않음). 저장소 **Settings → Pages → Build and deployment → Source** 를 **Deploy from a branch**, 브랜치 **gh-pages** / **(root)** 로 한 번 정해 두면 됩니다. (비공개 저장소는 GitHub Pro 이상에서만 Pages 를 쓸 수 있고, 올라간 웹 앱 페이지는 누구나 열 수 있습니다. 노트는 각자 기기에만 저장됩니다.)
+- **GitHub Pages 처음 켜기 (한 번만)**: main 에 올라갈 때마다 CI 가 웹 앱을 `gh-pages` 브랜치에 올립니다(아티팩트 저장 용량을 쓰지 않음). 저장소 **Settings → Pages → Build and deployment → Source** 를 **Deploy from a branch**, 브랜치 **gh-pages** / **(root)** 로 한 번 정해 두면 됩니다. (웹 앱 페이지는 누구나 열 수 있지만, 노트는 각자 기기에만 저장됩니다.)
 
 ## 보관함
 
