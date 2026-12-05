@@ -16,12 +16,12 @@ const pages = guide.build(out);
 for (const f of ['index.html', 'site.js', '404.html']) {
   const p = path.join(out, f);
   if (!fs.existsSync(p)) continue;
-  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/\{\{VERSION\}\}/g, version).replace('{{GUIDE_LIST}}', guide.homeList(pages)));
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/\{\{VERSION\}\}/g, version).replace('{{TOP_BAR}}', () => guide.topBar('', '', pages, '')));
 }
 // 없는 주소 – GitHub Pages 는 어느 깊이에서든 이 파일을 보여 주므로 주소를 /fluorite/ 기준으로 쓴다
 const BASE = '/fluorite/';
 fs.writeFileSync(path.join(out, '404.html'), guide.head('찾는 페이지가 없습니다 – Fluorite', 'Fluorite 사이트에 없는 주소입니다.', BASE) + `
-<body>${guide.topBar(BASE, '')}
+<body>${guide.topBar(BASE, '', pages, '')}
   <main id="main" class="wrap notfound">
     <h1>찾는 페이지가 없습니다</h1>
     <p>주소가 바뀌었거나 잘못 적혔을 수 있습니다. 아래에서 가려던 곳을 골라 주세요.</p>

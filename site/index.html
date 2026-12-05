@@ -19,37 +19,37 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <a class="skip" href="#main">본문으로 건너뛰기</a>
-
-  <header class="top">
-    <div class="wrap top-inner">
-      <a class="brand" href="./" aria-label="Fluorite 처음으로">
-        <img src="assets/icon.svg" alt="" width="28" height="28">
-        <span>Fluorite</span>
-      </a>
-      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="top-nav"><span class="sr">메뉴</span><span class="menu-icon" aria-hidden="true"></span></button>
-      <nav class="top-nav" id="top-nav" aria-label="사이트">
-        <a href="#features">기능</a>
-        <a href="#download">다운로드</a>
-        <a href="guide/">안내서</a>
-        <a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a>
-        <a href="https://github.com/2718challenger/fluorite" class="top-gh">GitHub</a>
-      </nav>
-    </div>
-  </header>
+  {{TOP_BAR}}
 
   <main id="main">
-    <!-- 첫 화면: 왼쪽은 소개와 받기, 오른쪽은 바로 써 보는 편집기 -->
-    <section class="hero">
+    <!-- 첫 화면: 받기만 크게 보여 준다. 소개는 아래로 내리면 나온다 -->
+    <section class="landing" aria-labelledby="landing-title">
+      <div class="wrap landing-inner">
+        <img class="landing-icon" src="assets/icon.svg" alt="" width="84" height="84">
+        <h1 id="landing-title">Fluorite</h1>
+        <p class="landing-lede">마크다운과 LaTeX 수식을 쓰는 즉시 보여 주는 무료 노트 앱</p>
+        <a class="btn btn-primary btn-big" id="cta-main" href="#download">Fluorite 받기</a>
+        <p class="cta-note" id="cta-note">무료입니다. 버전 {{VERSION}} 은 Windows, Android, iPhone(웹 앱)에서 씁니다.</p>
+        <ul class="landing-alt" aria-label="다른 기기용">
+          <li><a href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-Setup-{{VERSION}}.exe" data-os="windows">Windows</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-{{VERSION}}-portable.exe" data-os="windows-portable">Windows 휴대용</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-{{VERSION}}.apk" data-os="android">Android</a></li>
+          <li><a href="app/" data-os="web">iPhone · 웹 앱</a></li>
+        </ul>
+      </div>
+      <a class="scroll-cue" href="#intro">둘러보기<span aria-hidden="true"></span></a>
+    </section>
+
+    <!-- 아래로 내리면: 소개와 직접 써 보기 -->
+    <section class="hero" id="intro">
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <h1>마크다운과 수식을<br>쓰는 즉시 보는 노트</h1>
+          <h2 class="hero-title">마크다운과 수식을<br>쓰는 즉시 보는 노트</h2>
           <p class="lede">Fluorite 는 글을 쓰는 동안 제목, 표, LaTeX 수식이 바로 제 모양으로 보이는 노트 앱입니다. 노트는 내 기기에 평범한 <code>.md</code> 파일로 남고, 과제는 한글(.hwpx)로 내보낼 수 있습니다.</p>
-          <div class="cta" id="cta">
-            <a class="btn btn-primary" id="cta-main" href="#download">Fluorite 받기</a>
+          <div class="cta">
+            <a class="btn btn-primary" href="#download">다운로드 목록</a>
             <a class="btn btn-quiet" id="cta-web" href="app/">브라우저에서 열기</a>
           </div>
-          <p class="cta-note" id="cta-note">무료입니다. 버전 {{VERSION}} 은 Windows, Android, iPhone(웹 앱)에서 씁니다.</p>
         </div>
 
         <figure class="demo" aria-label="직접 써 보기">
@@ -222,25 +222,13 @@
           </li>
           <li>
             <h3>안내 노트를 열어 봅니다</h3>
-            <p>처음 켜면 <code>문서\Fluorite</code> 폴더가 보관함이 되고, 문법 안내와 사용 설명서 노트가 들어 있습니다. 같은 글을 이 사이트의 <a href="guide/">안내서</a>에서도 읽습니다.</p>
+            <p>처음 켜면 <code>문서\Fluorite</code> 폴더가 보관함이 되고, 문법 안내와 사용 설명서 노트가 들어 있습니다.</p>
           </li>
           <li>
             <h3>첫 노트를 씁니다</h3>
             <p><kbd>Ctrl</kbd>+<kbd>N</kbd> 으로 새 노트를 만들고, 막히면 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”를 고릅니다.</p>
           </li>
         </ol>
-      </div>
-    </section>
-
-    <section class="guide-teaser" id="guide">
-      <div class="wrap gt-grid">
-        <div class="gt-intro">
-          <h2 class="sec-title">처음이라도 차근차근</h2>
-          <p>안내서는 마크다운도 LaTeX 도 처음인 분을 위해 썼습니다. 쓰는 법과 결과를 나란히 보여 주고, 앱 안의 사용 설명서와 같은 글입니다.</p>
-          <a class="btn btn-quiet" href="guide/">안내서 읽기</a>
-        </div>
-        <div class="gt-lists">{{GUIDE_LIST}}
-        </div>
       </div>
     </section>
 
@@ -272,7 +260,6 @@
             <summary>문제를 찾았거나 기능을 제안하고 싶어요</summary>
             <p><a href="https://github.com/2718challenger/fluorite/issues">GitHub Issues</a> 에 남겨 주세요.</p>
           </details>
-          <p class="faq-more">더 많은 질문은 안내서의 <a href="guide/faq.html">자주 묻는 질문</a>에 있습니다.</p>
         </div>
       </div>
     </section>
@@ -285,7 +272,6 @@
         <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
       </div>
       <nav class="foot-nav" aria-label="바닥글">
-        <a href="guide/">안내서</a>
         <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
         <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
         <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
