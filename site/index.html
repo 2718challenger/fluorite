@@ -27,11 +27,11 @@
         <img src="assets/icon.svg" alt="" width="28" height="28">
         <span>Fluorite</span>
       </a>
-      <nav class="top-nav" aria-label="사이트">
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="top-nav"><span class="sr">메뉴</span><span class="menu-icon" aria-hidden="true"></span></button>
+      <nav class="top-nav" id="top-nav" aria-label="사이트">
         <a href="#features">기능</a>
         <a href="#download">다운로드</a>
-        <a href="#start">시작하기</a>
-        <a href="https://github.com/2718challenger/fluorite/blob/main/docs/%EC%82%AC%EC%9A%A9%20%EC%84%A4%EB%AA%85%EC%84%9C.md">설명서</a>
+        <a href="guide/">안내서</a>
         <a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a>
         <a href="https://github.com/2718challenger/fluorite" class="top-gh">GitHub</a>
       </nav>
@@ -222,13 +222,25 @@
           </li>
           <li>
             <h3>안내 노트를 열어 봅니다</h3>
-            <p>처음 켜면 <code>문서\Fluorite</code> 폴더가 보관함이 되고, 문법 안내와 사용 설명서 노트가 들어 있습니다.</p>
+            <p>처음 켜면 <code>문서\Fluorite</code> 폴더가 보관함이 되고, 문법 안내와 사용 설명서 노트가 들어 있습니다. 같은 글을 이 사이트의 <a href="guide/">안내서</a>에서도 읽습니다.</p>
           </li>
           <li>
             <h3>첫 노트를 씁니다</h3>
             <p><kbd>Ctrl</kbd>+<kbd>N</kbd> 으로 새 노트를 만들고, 막히면 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”를 고릅니다.</p>
           </li>
         </ol>
+      </div>
+    </section>
+
+    <section class="guide-teaser" id="guide">
+      <div class="wrap gt-grid">
+        <div class="gt-intro">
+          <h2 class="sec-title">처음이라도 차근차근</h2>
+          <p>안내서는 마크다운도 LaTeX 도 처음인 분을 위해 썼습니다. 쓰는 법과 결과를 나란히 보여 주고, 앱 안의 사용 설명서와 같은 글입니다.</p>
+          <a class="btn btn-quiet" href="guide/">안내서 읽기</a>
+        </div>
+        <div class="gt-lists">{{GUIDE_LIST}}
+        </div>
       </div>
     </section>
 
@@ -260,6 +272,7 @@
             <summary>문제를 찾았거나 기능을 제안하고 싶어요</summary>
             <p><a href="https://github.com/2718challenger/fluorite/issues">GitHub Issues</a> 에 남겨 주세요.</p>
           </details>
+          <p class="faq-more">더 많은 질문은 안내서의 <a href="guide/faq.html">자주 묻는 질문</a>에 있습니다.</p>
         </div>
       </div>
     </section>
@@ -272,6 +285,7 @@
         <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
       </div>
       <nav class="foot-nav" aria-label="바닥글">
+        <a href="guide/">안내서</a>
         <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
         <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
         <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
@@ -285,6 +299,7 @@
   <script src="app/js/vendor/markdown-it-footnote.min.js"></script>
   <script src="app/js/vendor/katex/katex.min.js"></script>
   <script src="app/js/syntax.js"></script>
+  <script src="nav.js"></script>
   <script src="site.js"></script>
 </body>
 </html>
