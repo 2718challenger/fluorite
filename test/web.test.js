@@ -1,0 +1,154 @@
+// 웹 앱(아이폰 등) 테스트 – npm run build:web 으로 만든 dist/web 을 작은 서버로 띄우고
+// 아이폰 화면에서 IndexedDB 저장·새로고침 뒤 유지·그림·오프라인 실행·백업/가져오기·예전 브라우저 보관함 옮기기를 확인한다.
+// 실행: node test/web.test.js
+'use strict';
+const { chromium, devices } = require('playwright');
+const assert = require('assert');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const { execFileSync } = require('child_process');
+
+const root = path.join(__dirname, '..');
+const out = path.join(root, 'dist/web-test');
+execFileSync(process.execPath, [path.join(root, 'tools/build-web.js'), 'dist/web-test'], { stdio: 'inherit' });
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((req, res) => {
+  let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+  const full = path.join(out, rel);
+  if (!full.startsWith(out) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream' });
+  fs.createReadStream(full).pipe(res);
+});
+const ok = (m) => console.log('  ✓ ' + m);
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC';
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port + '/';
+  const b = await chromium.launch();
+  const errs = [];
+  const iphone = devices['iPhone 13'];
+  const ctx = await b.newContext({ ...iphone, acceptDownloads: true });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errs.push(e.message));
+  const ready = () => p.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+  await p.goto(base); await ready();
+
+  // 첫 실행: 웹 앱 표시, 안내 노트·사용 설명서, IndexedDB 에 저장
+  assert.ok(await p.evaluate(() => document.body.classList.contains('is-web') && window.FL_WEB === true), '웹 앱 모드');
+  assert.ok(await p.evaluate(() => fluorite.files().has('Fluorite에 오신 것을 환영합니다.md') && fluorite.files().has('Fluorite 사용 설명서.md')), '안내 노트');
+  assert.ok(await p.$('link[rel="manifest"]') && await p.$('link[rel="apple-touch-icon"]'), '홈 화면 추가용 정보');
+  const mf = await (await p.request.get(base + 'manifest.webmanifest')).json();
+  assert.strictEqual(mf.display, 'standalone');
+  assert.ok(await p.evaluate(() => !document.querySelector('script[src*="mobile.bundle"]')), 'Android 묶음은 빠짐');
+  ok('웹 앱으로 열림 (is-web, 홈 화면 추가 정보 · manifest standalone), 안내 노트·사용 설명서');
+
+  // 노트 저장 → 새로고침해도 남음 (IndexedDB)
+  await p.evaluate(async () => { await fluorite.createFile('아이폰/첫 노트.md', '# 안녕\n\n$x^2$'); fluorite.open('아이폰/첫 노트.md'); });
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n고친 줄' } }); });
+  await p.waitForTimeout(1500);
+  await p.reload(); await ready();
+  assert.ok(/고친 줄/.test(await p.evaluate(() => (fluorite.files().get('아이폰/첫 노트.md') || {}).content)), '새로고침 뒤에도 노트와 고친 내용이 남음');
+  assert.strictEqual(await p.evaluate(() => localStorage.getItem('fluorite.vault')), null, '노트는 localStorage 가 아니라 IndexedDB 에');
+  ok('노트 만들기·고치기 → 새로고침해도 유지 (IndexedDB)');
+
+  // 그림 넣기 → 새로고침해도 표시
+  await p.evaluate(async (b64) => {
+    fluorite.open('아이폰/첫 노트.md');
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    await fluorite.attachFiles([new File([bin], '결정.png', { type: 'image/png' })], null, false);
+  }, PNG);
+  await p.waitForTimeout(800);
+  await p.reload(); await ready();
+  await p.evaluate(() => { fluorite.open('아이폰/첫 노트.md'); fluorite.runCommand('view:read'); });
+  await p.waitForTimeout(500);
+  const img = await p.evaluate(() => { const i = document.querySelector('#preview img'); return i && { src: i.src.slice(0, 5), w: i.naturalWidth }; });
+  assert.deepStrictEqual(img, { src: 'blob:', w: 2 }, '그림이 보관함에서 보임');
+  ok('그림 넣기 → 첨부 폴더에 저장, 새로고침 뒤에도 표시');
+
+  // 폴더 옮기기 → 노트·그림이 IndexedDB 에서도 옮겨짐 (폴더 이름 바꾸기와 같은 경로)
+  await p.evaluate(async () => { await fluorite.createFile('첨부/설명.md', '![[결정.png]]'); });
+  await p.setViewportSize({ width: 1100, height: 800 });
+  await p.evaluate(async () => { await fluorite.createFile('목적지/a.md', 'a'); });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); });
+  await p.waitForTimeout(300);
+  await p.locator('.tree-item[data-folder="첨부"]').dragTo(p.locator('.tree-item[data-folder="목적지"]'));
+  await p.waitForTimeout(800);
+  await p.reload(); await ready();
+  assert.ok(await p.evaluate(() => fluorite.files().has('목적지/첨부/설명.md') && !fluorite.files().has('첨부/설명.md')), '노트가 옮겨진 채로 남음');
+  await p.evaluate(() => { fluorite.open('목적지/첨부/설명.md'); fluorite.runCommand('view:read'); });
+  await p.waitForTimeout(400);
+  assert.ok(await p.evaluate(() => { const i = document.querySelector('#preview img'); return !!i && i.naturalWidth === 2; }), '옮긴 그림도 보임');
+  await p.setViewportSize(iphone.viewport);
+  ok('폴더를 끌어서 옮기면 안의 노트·그림도 함께 옮겨지고 새로고침 뒤에도 유지');
+
+  // 백업(.zip) → 다른 기기(새 브라우저)에서 가져오기
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => fluorite.runCommand('vault:backup'))]);
+  const zipPath = path.join(out, '..', 'web-test-backup.zip');
+  await dl.saveAs(zipPath);
+  const zbuf = fs.readFileSync(zipPath);
+  assert.strictEqual(zbuf.slice(0, 4).toString('latin1'), 'PK\u0003\u0004');
+  assert.ok(zbuf.includes(Buffer.from('아이폰/첫 노트.md')) && zbuf.includes(Buffer.from('목적지/첨부/결정.png')), '백업에 노트·그림이 경로째');
+  const ctx2 = await b.newContext({ ...iphone });
+  const p2 = await ctx2.newPage();
+  p2.on('pageerror', (e) => errs.push(e.message));
+  await p2.goto(base); await p2.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+  const [chooser] = await Promise.all([p2.waitForEvent('filechooser'), p2.evaluate(() => fluorite.runCommand('vault:import'))]);
+  await chooser.setFiles(zipPath);
+  await p2.waitForFunction(() => fluorite.files().has('아이폰/첫 노트.md'), null, { timeout: 5000 });
+  assert.ok(/고친 줄/.test(await p2.evaluate(() => fluorite.files().get('아이폰/첫 노트.md').content)));
+  assert.ok(!(await p2.evaluate(() => [...fluorite.files().keys()].some((k) => /\(가져옴\)/.test(k)))), '내용이 같은 안내 노트는 겹치지 않음');
+  await p2.evaluate(() => { fluorite.open('목적지/첨부/설명.md'); fluorite.runCommand('view:read'); });
+  await p2.waitForTimeout(400);
+  assert.ok(await p2.evaluate(() => { const i = document.querySelector('#preview img'); return !!i && i.naturalWidth === 2; }), '가져온 그림도 보임');
+  // 다른 프로그램이 deflate 로 묶은 zip 도 읽는다
+  const deflated = path.join(out, '..', 'web-test-deflate.zip');
+  fs.rmSync(deflated, { force: true });
+  const tmp = fs.mkdtempSync(path.join(out, '..', 'zsrc-'));
+  fs.mkdirSync(path.join(tmp, '내 노트'));
+  fs.writeFileSync(path.join(tmp, '내 노트', '압축.md'), '# 압축된 노트\n'.repeat(50));
+  execFileSync('zip', ['-r', '-q', deflated, '내 노트'], { cwd: tmp });
+  const [ch2] = await Promise.all([p2.waitForEvent('filechooser'), p2.evaluate(() => fluorite.runCommand('vault:import'))]);
+  await ch2.setFiles(deflated);
+  await p2.waitForFunction(() => fluorite.files().has('압축.md') || fluorite.files().has('내 노트/압축.md'), null, { timeout: 5000 });
+  ok('보관함 백업(.zip, 노트·그림 경로째) → 새 브라우저에서 가져오기, 다른 프로그램이 압축한 zip 도 읽음');
+
+  // 오프라인: 서비스 워커가 앱 파일을 저장해 두어 인터넷 없이 열린다
+  await p.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 10000 }).catch(async () => { await p.reload(); await ready(); });
+  assert.ok(await p.evaluate(() => !!navigator.serviceWorker.controller), '서비스 워커가 페이지를 맡음');
+  await p.waitForTimeout(500);
+  await ctx.setOffline(true);
+  await p.reload(); await ready();
+  assert.ok(await p.evaluate(() => fluorite.files().has('아이폰/첫 노트.md')), '오프라인에서도 열리고 노트가 있음');
+  await p.evaluate(() => { fluorite.open('아이폰/첫 노트.md'); fluorite.runCommand('view:read'); });
+  await p.waitForTimeout(400);
+  assert.ok(await p.evaluate(() => !!document.querySelector('#preview .katex')), '오프라인에서도 수식 표시');
+  await ctx.setOffline(false);
+  ok('오프라인 실행 (서비스 워커), 수식 표시');
+
+  // 휴대폰 화면: 서랍식 사이드바, 편집 도구
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.evaluate(() => fluorite.editor.focus());
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => getComputedStyle(document.querySelector('#mobile-toolbar')).display !== 'none'), '키보드 위 편집 도구');
+  ok('아이폰 화면: 편집할 때 키보드 위 편집 도구');
+
+  // 예전 브라우저 보관함(localStorage)은 처음 열 때 IndexedDB 로 옮긴다
+  const ctx3 = await b.newContext({ ...iphone });
+  await ctx3.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('fluorite.vault', JSON.stringify({ version: 1, files: { '예전 노트.md': { c: '예전 내용', t: 1 } } })); } });
+  const p3 = await ctx3.newPage();
+  p3.on('pageerror', (e) => errs.push(e.message));
+  await p3.goto(base); await p3.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+  assert.deepStrictEqual(await p3.evaluate(() => [...fluorite.files().keys()]), ['예전 노트.md'], '예전 브라우저 보관함을 그대로 가져옴');
+  ok('예전 브라우저 보관함(localStorage)을 IndexedDB 로 옮김');
+
+  console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
+  await b.close(); server.close();
+  fs.rmSync(out, { recursive: true, force: true });
+  for (const f of [zipPath, deflated, tmp]) fs.rmSync(f, { recursive: true, force: true });
+  if (errs.length) process.exit(1);
+})().catch((e) => { console.error('FAIL', e); server.close(); process.exit(1); });

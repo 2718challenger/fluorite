@@ -93,6 +93,20 @@ npm run android:sync          :: 웹 자산을 android\ 프로젝트에 넣기
 cd android && gradlew assembleRelease
 ```
 
+## 아이폰·아이패드 (웹 앱)
+
+설치 파일 없이 Safari 로 여는 웹 앱입니다. 한 번 열어 두면 인터넷이 없어도 열립니다.
+
+1. Safari 로 웹 앱 주소(GitHub Pages: `https://2718challenger.github.io/Claude/`)를 엽니다.
+2. 아래 **공유** 단추 → **홈 화면에 추가**를 누르면 앱처럼 아이콘이 생기고 주소창 없이 전체 화면으로 열립니다.
+
+- 노트와 그림은 **그 기기의 Safari 저장소(IndexedDB)** 에 저장됩니다. 다른 기기와 자동으로 맞춰지지 않습니다.
+- **백업**: 명령 팔레트 → **보관함 백업하기** 로 노트·그림을 폴더째 담은 `.zip` 을 만들어 공유 시트에서 **파일에 저장** 하세요. 다른 기기(데스크톱 앱의 보관함 폴더에 풀어도 됨)나 새 아이폰에서는 **백업·노트 가져오기** 로 `.zip` 이나 `.md` 파일을 불러옵니다.
+- Safari 는 오래 열지 않은 **웹사이트** 의 저장소를 지울 수 있습니다. 홈 화면에 추가한 앱은 이 대상이 아니지만, 중요한 노트는 가끔 백업해 두세요.
+- PDF·Word·한글 내보내기도 공유 시트로 저장합니다. 파일 목록에서 끌어서 옮기기는 터치로는 안 되므로 이름 바꾸기로 경로를 바꿉니다.
+- 웹 앱 파일은 `npm run build:web` 으로 `dist/web/` 에 만들어지며, 아무 정적 호스팅에나 올려도 됩니다. Releases 의 `Fluorite-<버전>-web.zip` 이 같은 파일입니다.
+- **GitHub Pages 처음 켜기 (한 번만)**: 저장소 **Settings → Pages → Build and deployment → Source** 를 **GitHub Actions** 로 바꿉니다. 그다음부터 main 에 올라갈 때마다 자동으로 올라갑니다. (비공개 저장소는 GitHub Pro 이상에서만 Pages 를 쓸 수 있고, 올라간 웹 앱 페이지는 누구나 열 수 있습니다. 노트는 각자 기기에만 저장됩니다.)
+
 ## 보관함
 
 - 처음 실행하면 `문서\Fluorite` 폴더를 보관함으로 만들고 안내 노트를 넣습니다.
@@ -338,6 +352,8 @@ fluorite/
 ├─ js/icons.js           선 아이콘
 ├─ js/welcome.js         처음 실행 시 안내 노트
 ├─ js/manual.js          사용 설명서 노트 (docs/사용 설명서.md → npm run build:manual)
+├─ js/web.js             웹 앱 시작 (서비스 워커 등록, 아이폰 키보드 높이) – tools/build-web.js 가 dist/web 에 넣음
+├─ build/web/            웹 앱 아이콘 (홈 화면)
 ├─ js/vendor/            markdown-it 14.3.3, markdown-it-footnote 4 (MIT)
 ├─ build/                앱 아이콘 (svg / png / ico)
 ├─ test/                 CommonMark 명세·문법·화면·앱 테스트

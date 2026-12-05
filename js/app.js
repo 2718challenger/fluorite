@@ -17,6 +17,8 @@
   if (native) document.body.classList.add('is-native');
   const mobile = window.FluoriteMobile || null;   // Android 앱(Capacitor)에서만 있다
   if (mobile) document.body.classList.add('is-mobile');
+  const web = !native && !mobile && !!window.FL_WEB;   // 웹 앱(아이폰 등, npm run build:web) – 노트를 IndexedDB 에 둔다
+  if (web) document.body.classList.add('is-web');
 
   const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
   // 마크다운 파서 (표 켜고 끄기 설정이 바뀌면 다시 만든다)
@@ -110,6 +112,107 @@
     async write() { this.persist(); }
     async remove() { this.persist(); }
   }
+
+  // 웹 앱(아이폰 등): 노트·그림을 브라우저의 IndexedDB 에 둔다 (localStorage 는 5MB 남짓이라 그림을 못 담는다)
+  //  kind 는 'local' 그대로 – 다른 프로그램이 고칠 일이 없어 다시 읽기를 건너뛰는 등 브라우저 보관함과 같이 다룬다
+  const idb = {
+    open() {
+      if (this.db) return this.db;
+      this.db = new Promise((resolve, reject) => {
+        const req = indexedDB.open('fluorite', 1);
+        req.onupgradeneeded = () => { const d = req.result; d.createObjectStore('notes'); d.createObjectStore('assets'); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return this.db;
+    },
+    async run(store, mode, fn) {
+      const d = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = d.transaction(store, mode), os = tx.objectStore(store);
+        let out;
+        Promise.resolve(fn(os)).then((v) => { out = v; });
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB 오류'));
+      });
+    },
+    all(store) {
+      return this.run(store, 'readonly', (os) => new Promise((resolve) => {
+        const out = new Map();
+        const req = os.openCursor();
+        req.onsuccess = () => { const c = req.result; if (c) { out.set(c.key, c.value); c.continue(); } else resolve(out); };
+      }));
+    }
+  };
+  class WebVault {
+    constructor() { this.kind = 'local'; this.web = true; this.name = 'Fluorite 보관함'; this.assets = new Map(); }
+    async load() {
+      const files = new Map();
+      const notes = await idb.all('notes');
+      if (notes.size) for (const [p, f] of notes) files.set(p, { content: f.c, mtime: f.t });
+      else {
+        // 처음: 예전 브라우저 보관함(localStorage)이 있으면 옮기고, 없으면 안내 노트를 넣는다
+        const old = store.get('fluorite.vault', null);
+        if (old && old.files) for (const [p, f] of Object.entries(old.files)) files.set(p, { content: f.c, mtime: f.t });
+        else { const now = Date.now(); Object.entries(window.FL_WELCOME || {}).forEach(([p, c], i) => files.set(p, { content: c, mtime: now - i * 1000 })); }
+        await idb.run('notes', 'readwrite', (os) => { for (const [p, f] of files) os.put({ c: f.content, t: f.mtime }, p); });
+      }
+      for (const u of this.assets.values()) URL.revokeObjectURL(u);
+      this.assets = new Map();
+      for (const [p, blob] of await idb.all('assets')) this.assets.set(p, URL.createObjectURL(blob));
+      // 저장 공간이 모자랄 때 브라우저가 지우지 않도록 부탁한다 (홈 화면에 추가한 앱은 대개 허락됨)
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* 그대로 */ }
+      this.files = files;
+      return files;
+    }
+    write(path, content) {
+      const f = this.files && this.files.get(path);
+      return idb.run('notes', 'readwrite', (os) => { os.put({ c: content, t: (f && f.mtime) || Date.now() }, path); });
+    }
+    remove(path) { return idb.run('notes', 'readwrite', (os) => { os.delete(path); }); }
+    persist() {   // 창을 닫기 직전 – 남은 노트를 한꺼번에 쓴다
+      const files = this.files || new Map();
+      idb.run('notes', 'readwrite', (os) => { for (const [p, f] of files) os.put({ c: f.content, t: f.mtime }, p); }).catch(() => { /* 다음에 다시 */ });
+    }
+    async writeBinary(path, data) {
+      const blob = new Blob([data], { type: mimeOf(path) });
+      await idb.run('assets', 'readwrite', (os) => { os.put(blob, path); });
+      if (this.assets.has(path)) URL.revokeObjectURL(this.assets.get(path));
+      this.assets.set(path, URL.createObjectURL(blob));
+    }
+    async readBinary(path) {
+      const blob = await idb.run('assets', 'readonly', (os) => new Promise((resolve) => { const r = os.get(path); r.onsuccess = () => resolve(r.result); }));
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    }
+    async renameFolder(from, to) {   // 폴더째 옮기기 – 노트(renamePath 는 skipDisk 로 부른다)와 그림을 함께
+      await idb.run('notes', 'readwrite', (os) => new Promise((resolve) => {
+        const req = os.openCursor();
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) { resolve(); return; }
+          if (String(c.key).startsWith(from + '/')) { os.put(c.value, to + String(c.key).slice(from.length)); c.delete(); }
+          c.continue();
+        };
+      }));
+      const moved = [...this.assets.keys()].filter((k) => k.startsWith(from + '/'));
+      for (const k of moved) {
+        const data = await this.readBinary(k);
+        if (data) await this.writeBinary(to + k.slice(from.length), data);
+        await this.removeAsset(k);
+      }
+    }
+    async removeAsset(path) {
+      await idb.run('assets', 'readwrite', (os) => { os.delete(path); });
+      if (this.assets.has(path)) URL.revokeObjectURL(this.assets.get(path));
+      this.assets.delete(path);
+    }
+    async removeFolder(folder) {
+      for (const k of [...this.assets.keys()]) if (k.startsWith(folder + '/')) await this.removeAsset(k);
+    }
+  }
+  const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif',
+    pdf: 'application/pdf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', heic: 'image/heic' };
+  const mimeOf = (p) => MIME_BY_EXT[(String(p).match(/\.(\w+)$/) || [])[1]?.toLowerCase()] || 'application/octet-stream';
 
   class FsVault {
     constructor(handle) { this.kind = 'fs'; this.handle = handle; this.name = handle.name; }
@@ -370,7 +473,7 @@
   /* ------------------------------------------------------------------
    * 상태
    * ------------------------------------------------------------------ */
-  let vault = new LocalVault();
+  let vault = web ? new WebVault() : new LocalVault();
   let files = new Map();
   let nameIndex = new Map();        // 정규화한 이름 → 경로
   let current = null;               // 지금 탭에 열린 노트 경로
@@ -2090,6 +2193,8 @@
 
     C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
     C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', when: () => !mobile, keywords: 'open folder directory disk vault' }),
+    C('vault:backup', '보관함', '보관함 백업하기 (.zip 으로 내려받기)', backupVault, { icon: 'download', when: () => vault.kind === 'local', keywords: 'backup export zip 백업 내보내기 아이폰' }),
+    C('vault:import', '보관함', '백업·노트 가져오기 (.zip / .md)', importVault, { icon: 'upload', when: () => vault.kind === 'local', keywords: 'import restore zip 복원 가져오기 아이폰' }),
     C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && !mobile && vault.kind !== 'local', keywords: 'browser local' }),
     C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
@@ -2800,6 +2905,80 @@
     const mr = el.menu.getBoundingClientRect();
     el.menu.style.top = Math.max(8, r.top - mr.height - 4) + 'px';
   }
+  /* 브라우저·웹 앱 보관함 백업 – 노트와 그림을 폴더 구조 그대로 ZIP 하나로 */
+  async function backupVault() {
+    await flushAll();
+    const entries = [];
+    for (const [p, f] of files) entries.push({ name: p, data: f.content });
+    if (vault.readBinary) for (const p of vault.assets.keys()) { const d = await vault.readBinary(p); if (d) entries.push({ name: p, data: d }); }
+    const d = new Date(), z = (n) => String(n).padStart(2, '0');
+    const name = 'Fluorite 백업 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.zip';
+    saveBinary(name, FluoriteHwp.zip(entries), 'application/zip', () => notice('노트 ' + files.size + '개' + (entries.length > files.size ? '·첨부 ' + (entries.length - files.size) + '개' : '') + '를 백업했습니다: ' + name, 6000));
+  }
+  // ZIP 읽기 (압축 안 함 · deflate) – 중앙 디렉터리를 따라 읽는다
+  async function unzip(bytes) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let end = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    if (end < 0) throw new Error('ZIP 파일이 아닙니다');
+    const count = dv.getUint16(end + 10, true);
+    let pos = dv.getUint32(end + 16, true);
+    // 이름: UTF-8 표시가 없어도 UTF-8 로 읽히면 UTF-8 (macOS·리눅스 zip), 아니면 한국어 Windows 의 CP949
+    const out = [], utf8 = new TextDecoder(), strict = new TextDecoder('utf-8', { fatal: true }), legacy = (() => { try { return new TextDecoder('euc-kr'); } catch (e) { return utf8; } })();
+    const nameOf = (b, flagged) => { if (flagged) return utf8.decode(b); try { return strict.decode(b); } catch (e) { return legacy.decode(b); } };
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('ZIP 목록이 깨졌습니다');
+      const flags = dv.getUint16(pos + 8, true), method = dv.getUint16(pos + 10, true), csize = dv.getUint32(pos + 20, true);
+      const nlen = dv.getUint16(pos + 28, true), xlen = dv.getUint16(pos + 30, true), clen = dv.getUint16(pos + 32, true), off = dv.getUint32(pos + 42, true);
+      const name = nameOf(bytes.subarray(pos + 46, pos + 46 + nlen), flags & 0x800);
+      pos += 46 + nlen + xlen + clen;
+      if (name.endsWith('/')) continue;
+      const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+      const raw = bytes.subarray(start, start + csize);
+      let data;
+      if (method === 0) data = raw;
+      else if (method === 8 && typeof DecompressionStream === 'function') data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      else continue;   // 모르는 압축 방식은 건너뛴다
+      out.push({ name, data });
+    }
+    return out;
+  }
+  function importVault() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.zip,.md,.markdown,.txt,application/zip,text/markdown,text/plain';
+    input.addEventListener('change', async () => {
+      const list = Array.from(input.files || []);
+      let notes = 0, assets = 0, skipped = 0, last = null;
+      const addNote = async (path, text) => {
+        if (files.has(path)) { const f = files.get(path); if (f.content === text) { skipped++; return; } path = uniquePath(folderOf(path), baseName(path) + ' (가져옴)'); }
+        last = await createFile(path, text); notes++;
+      };
+      for (const f of list) {
+        try {
+          if (/\.zip$/i.test(f.name) || f.type === 'application/zip') {
+            const ents = await unzip(new Uint8Array(await f.arrayBuffer()));
+            // 모든 항목이 같은 폴더 하나 안에 있으면(“백업/노트.md”) 그 폴더는 벗긴다
+            const tops = new Set(ents.map((e) => e.name.split('/')[0]));
+            const strip = tops.size === 1 && ents.every((e) => e.name.includes('/')) ? [...tops][0].length + 1 : 0;
+            for (const e of ents) {
+              const rel = e.name.slice(strip).split('/').filter((x) => x && x !== '..' && !x.startsWith('.') && x !== '__MACOSX').join('/');
+              if (!rel || rel.split('/').length !== e.name.slice(strip).split('/').filter(Boolean).length) continue;
+              if (/\.(md|markdown)$/i.test(rel)) await addNote(rel, new TextDecoder().decode(e.data));
+              else if (ATTACH_RE.test(rel) && vault.writeBinary) { await vault.writeBinary(rel, e.data); assets++; }
+            }
+          } else {
+            await addNote(uniquePath('', cleanName(f.name.replace(/\.(md|markdown|txt)$/i, '')) || '가져온 노트'), await f.text());
+          }
+        } catch (e) { notice('“' + f.name + '”을(를) 가져오지 못했습니다: ' + e.message, 6000); }
+      }
+      renderAll();
+      notice('노트 ' + notes + '개' + (assets ? '·첨부 ' + assets + '개' : '') + '를 가져왔습니다.' + (skipped ? ' (내용이 같은 노트 ' + skipped + '개는 건너뜀)' : ''), 6000);
+      if (last) open(last);
+    });
+    input.click();
+  }
   async function openFolder() {
     if (mobile) { notice('Android 앱은 ' + (vault.where || '문서/Fluorite') + ' 폴더를 보관함으로 씁니다.', 5000); return; }
     if (native) {
@@ -2828,7 +3007,7 @@
   async function useLocalVault() {
     if (vault.kind === 'local') return;
     await flushAll();
-    await switchVault(new LocalVault());
+    await switchVault(web ? new WebVault() : new LocalVault());
   }
   async function switchVault(v) {
     const loaded = await v.load();
@@ -2941,6 +3120,8 @@
 
   /* 내보내기 */
   function download(name, text, type) {
+    const sh = webShare(name, text, type);
+    if (sh) { sh.catch((e) => { if (!e || e.name !== 'AbortError') anchorSave(name, new Blob([text], { type })); }); return; }
     if (mobile && vault.kind === 'mobile') {
       const rel = '내보내기/' + name;
       vault.write(rel, text).then(() => notice('저장했습니다: ' + vault.where + '/' + rel, 5000), (e) => notice('저장하지 못했습니다: ' + e.message, 6000));
@@ -3073,20 +3254,32 @@
     (navigator.clipboard ? navigator.clipboard.writeText(script) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
       .then(() => notice('한글 수식을 복사했습니다: ' + script, 5000), (e) => notice(e.message));
   }
+  // 아이폰 홈 화면 앱에서는 a[download] 가 잘 안 되므로 공유 시트(파일에 저장 등)를 먼저 쓴다
+  function webShare(name, data, type) {
+    if (!web || !navigator.canShare || !/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || !('ontouchend' in document)) return null;
+    const file = new File([data], name, { type });
+    if (!navigator.canShare({ files: [file] })) return null;
+    return navigator.share({ files: [file] });
+  }
   function saveBinary(name, bytes, type, done) {
+    const sh = webShare(name, bytes, type);
+    if (sh) { sh.then(() => done(''), (e) => { if (e && e.name === 'AbortError') return; anchorSave(name, new Blob([bytes], { type })); done(''); }); return; }
     if (mobile && vault.kind === 'mobile') {
       const rel = '내보내기/' + name;
       vault.writeBinary(rel, bytes).then(() => done(vault.where + '/' + rel), (e) => notice('저장하지 못했습니다: ' + e.message, 6000));
       return;
     }
     if (native) { native.saveFile(name, bytes).then((saved) => { if (saved) done(saved); }); return; }
+    anchorSave(name, new Blob([bytes], { type }));
+    done('');
+  }
+  function anchorSave(name, blob) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([bytes], { type }));
+    a.href = URL.createObjectURL(blob);
     a.download = name;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    done('');
   }
   function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
   function exportMD() { download(baseName(current) + '.md', files.get(current).content, 'text/markdown;charset=utf-8'); }

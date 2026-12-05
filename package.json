@@ -1,7 +1,7 @@
 {
   "name": "fluorite",
   "productName": "Fluorite",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "description": "Fluorite — Obsidian 감성의 마크다운 노트 앱",
   "author": "Fluorite",
   "license": "MIT",
@@ -15,6 +15,8 @@
     "dist:dir": "electron-builder --win --dir",
     "build:html": "node tools/build-single.js",
     "build:manual": "node tools/build-manual.js",
+    "build:web": "node tools/build-web.js",
+    "test:web": "node test/web.test.js",
     "test:app": "node test/app.test.js",
     "build:editor": "node tools/build-editor.js",
     "build:mobile": "node tools/build-mobile.js",

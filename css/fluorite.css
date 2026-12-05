@@ -1251,3 +1251,17 @@ body.pixel-mode .tree-item.is-file::before { content: ''; flex: none; width: 12p
 body.pixel-mode .tree-item.is-file { display: flex; align-items: center; }
 /* 버전 글자 (눌러도 티 나지 않게) */
 .version-tap { cursor: default; -webkit-user-select: none; user-select: none; }
+
+/* ---------- 웹 앱 (아이폰 홈 화면) – 노치·홈 막대 자리를 비운다 ---------- */
+body.is-web {
+  --titlebar-h: env(safe-area-inset-top, 0px);
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  -webkit-text-size-adjust: 100%;
+}
+body.is-web.is-editing { padding-bottom: 0; }   /* 키보드가 올라오면 홈 막대 자리는 필요 없다 */
+body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: env(safe-area-inset-bottom, 0px); }
+@media (max-width: 640px) {
+  /* 아이폰 Safari 는 16px 보다 작은 입력칸을 누르면 화면을 확대한다 */
+  body.is-web input, body.is-web textarea, body.is-web select { font-size: max(16px, 1em); }
+}
