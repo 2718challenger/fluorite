@@ -2612,6 +2612,15 @@
     $('#titlebar-text').textContent = t;
   }
 
+  // 파일 목록에서 마지막으로 누른 노트·폴더 – 목록에 포커스가 있을 때 Delete 키로 지운다
+  let treeTarget = null;     // { path } 또는 { folder }
+  function markTreeTarget() {
+    el.tree.querySelectorAll('.tree-item.is-target').forEach((n) => n.classList.remove('is-target'));
+    if (!treeTarget) return;
+    const n = treeTarget.path != null ? el.tree.querySelector('.tree-item[data-path="' + CSS.escape(treeTarget.path) + '"]')
+      : el.tree.querySelector('.tree-item[data-folder="' + CSS.escape(treeTarget.folder) + '"]');
+    if (n) n.classList.add('is-target');
+  }
   function renderTree() {
     const root = { folders: new Map(), files: [] };
     for (const p of files.keys()) {
@@ -2646,6 +2655,7 @@
       return html;
     };
     el.tree.innerHTML = files.size ? draw(root, 0) : '<div class="tree-empty">노트가 없습니다.<br>새 노트를 만들어 보세요.</div>';
+    markTreeTarget();
   }
 
   function renderRight() {
@@ -3077,7 +3087,7 @@
     C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today' }),
     C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename' }),
     C('note:add-property', '노트', '속성 추가 (YAML 머리말)', addProperty, { when: () => !!current, icon: 'list', keywords: 'property properties frontmatter yaml metadata 속성 머리말 태그 별칭' }),
-    C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', when: () => !!current, keywords: 'delete remove' }),
+    C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', hotkey: IS_MAC ? 'Mod+Alt+Backspace' : 'Alt+Delete', when: () => !!current, keywords: 'delete remove 지우기 삭제' }),
     C('file:pdf', '노트', 'PDF 열기 (형광펜·메모)', () => openPdfPicker(), { icon: 'pdf', keywords: 'pdf open highlight annotate 형광펜 메모 인용 읽기' }),
     C('note:history', '노트', '노트 기록 보기 (이전 판으로 되돌리기)', () => openHistory(), { icon: 'history', when: () => !!current, keywords: 'history version revision snapshot 버전 되돌리기 이전 판 기록' }),
     C('file:trash', '노트', '휴지통 (지운 노트 되살리기)', openTrash, { icon: 'restore', keywords: 'trash restore deleted undelete 휴지통 되살리기 복구 삭제' }),
@@ -5229,6 +5239,9 @@
   el.tree.addEventListener('click', (e) => {
     const item = e.target.closest('.tree-item');
     if (!item) return;
+    treeTarget = item.dataset.path ? { path: item.dataset.path } : item.dataset.folder ? { folder: item.dataset.folder } : null;
+    markTreeTarget();
+    if (!isPhone()) el.tree.focus({ preventScroll: true });
     if (item.dataset.path) {
       open(item.dataset.path, { newTab: e.ctrlKey || e.metaKey });
       if (isPhone()) { settings.left = false; renderView(); }
@@ -5304,6 +5317,12 @@
     renderAll();
     notice('“' + from.split('/').pop() + '” 폴더를 ' + where + '(으)로 옮겼습니다.');
   }
+  // Delete: 파일 목록에서 고른 노트·폴더 지우기 (Windows 탐색기처럼). 글을 고치는 중에는 Delete 가 글자를 지우므로 목록에 포커스가 있을 때만
+  el.tree.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !treeTarget) return;
+    if (treeTarget.path != null) { if (files.has(treeTarget.path)) { e.preventDefault(); askDelete(treeTarget.path); } }
+    else if (treeTarget.folder) { e.preventDefault(); deleteFolder(treeTarget.folder); }
+  });
   el.tree.addEventListener('dragstart', (e) => {
     const item = e.target.closest('.tree-item');
     if (!item) return;
