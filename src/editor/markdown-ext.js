@@ -278,7 +278,9 @@ function fencedBlock(name, fence) {
       } else {
         let closed = false;
         while (cx.nextLine() && line.depth >= cx.depth) {
-          if (closeRe.test(line.text.slice(line.pos))) { cx.nextLine(); closed = true; break; }
+          const rest = line.text.slice(line.pos);
+          // $$ 블록은 “$$.” · “$$ 뒤 글” 처럼 $$ 로 시작하는 줄에서도 닫힌다
+          if (closeRe.test(rest) || (code == 36 && rest.startsWith(fence))) { cx.nextLine(); closed = true; break; }
         }
         void closed;
       }

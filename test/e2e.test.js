@@ -994,6 +994,43 @@ const url = require('url');
   assert.strictEqual(await docNow(), '$\\hat{x} + \\overline{y} + \\vec{w} + \\dot{a} + \\ddot{a} + \\tilde{n} + \\underline{x}$');
   ok('펼친 직후 Ctrl+Z 는 친 글자(sum · a/ · x1 · mk)로, 닫지 않은 `코드 안은 그대로, 접미 악센트 xhat → \\hat{x} …');
 
+  // 1.18.1: dm · mk 가 한글·문장 부호 뒤, 짝 없는 $ 뒤에서도 펼쳐짐 / 이름 자동 \ (그리스 문자, sinh) / 접미 첨자 xsr
+  await setDoc('다음과 같다'); await typeIn('dm');
+  assert.strictEqual(await docNow(), '다음과 같다$$\n\n$$\n', '한글 바로 뒤의 dm');
+  await setDoc('식:'); await typeIn('mkx1');
+  assert.strictEqual(await docNow(), '식:$x_{1}$', '문장 부호 뒤의 mk');
+  await setDoc('가격 $5 그리고 '); await typeIn('mkx1');
+  assert.strictEqual(await docNow(), '가격 $5 그리고 $x_{1}$', '$5 (돈) 뒤의 mk');
+  await setDoc('`$x` 코드 '); await typeIn('mk');
+  assert.strictEqual(await docNow(), '`$x` 코드 $$', '코드 안의 $ 는 세지 않음');
+  await setDoc('5$ 와 '); await typeIn('mk');
+  assert.strictEqual(await docNow(), '5$ 와 $$', '빈칸 앞의 $ 는 여는 $ 가 아님');
+  await setDoc('word'); await typeIn('dm');
+  assert.strictEqual(await docNow(), 'worddm', '영어 낱말 뒤는 그대로');
+  await setDoc('$$', 1); await typeIn('alpha + theta + epsilon + xsr + sinh + sin h');
+  assert.strictEqual(await docNow(), '$\\alpha + \\theta + \\epsilon + x^{2} + \\sinh + \\sin h$', '그리스 문자 이름, xsr, sinh');
+  await setDoc('$$', 1); await typeIn('f(x)/');
+  assert.strictEqual(await docNow(), '$\\frac{f(x)}{}$', 'f(x)/ 는 함수 전체가 분자');
+  await setDoc('$$', 1); await typeIn('[a]/2'); await p.keyboard.press('Tab'); await typeIn(' + \\sqrt[3]{x}/');
+  assert.strictEqual(await docNow(), '$\\frac{[a]}{2} + \\frac{\\sqrt[3]{x}}{}$', '[a]/ · \\sqrt[3]{x}/ 분수');
+  await setDoc('- [ ] 할 일 '); await typeIn('dm');
+  assert.strictEqual(await docNow(), '- [ ] 할 일 $$\n  \n  $$\n  ', '할 일 안의 dm 은 목록 들여쓰기만큼');
+  // 휴대폰처럼 조합 입력(IME)으로 친 dm
+  await setDoc('글 ');
+  const imeCdp = await p.context().newCDPSession(p);
+  await imeCdp.send('Input.imeSetComposition', { text: 'd', selectionStart: 1, selectionEnd: 1 });
+  await imeCdp.send('Input.imeSetComposition', { text: 'dm', selectionStart: 2, selectionEnd: 2 });
+  await imeCdp.send('Input.insertText', { text: 'dm' });
+  await p.waitForTimeout(200);
+  assert.strictEqual(await docNow(), '글 $$\n\n$$\n', '조합 입력으로 친 dm');
+  await imeCdp.detach();
+  // \( \) · \[ \] 붙여 넣기 → $ $ · $$ $$
+  await setDoc('');
+  await p.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', '식 \\(x^2\\) 과\n\\[\ny=1\n\\]\n`\\(code\\)`'); fluorite.editor.view.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); });
+  await p.waitForTimeout(100);
+  assert.strictEqual(await docNow(), '식 $x^2$ 과\n$$\ny=1\n$$\n`\\(code\\)`', '붙여 넣은 \\( \\) · \\[ \\] 를 $ 로');
+  ok('dm · mk: 한글·문장 부호·$5 뒤, 조합 입력에서도 펼침 / 그리스 문자 이름 · sinh · xsr / f(x)/ 분수 / \\( \\) 붙여 넣기 변환');
+
   // 표: 칸 가운데 Enter → 아래 행 같은 칸 (줄이 쪼개지지 않음), 마지막 행이면 새 행, Shift+Enter → <br>
   await setDoc('| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |', 25); await p.keyboard.press('Enter'); await typeIn('X');
   assert.strictEqual(await docNow(), '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나X | 2 |');
@@ -1260,12 +1297,15 @@ const url = require('url');
   assert.deepStrictEqual(await p.evaluate(() => [
     FluoriteHwp.latexToHwp('\\frac{a}{b}'), FluoriteHwp.latexToHwp('x^2 \\le \\sqrt[3]{y}'),
     FluoriteHwp.latexToHwp('\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}'), FluoriteHwp.latexToHwp('\\sum_{k=1}^{n} \\Gamma \\pm \\text{속도}'),
-    (() => { try { FluoriteHwp.latexToHwp('\\color{red}{x}'); return 'no'; } catch (e) { return 'throws'; } })(),
+    (() => { try { FluoriteHwp.latexToHwp('\\mathring{x}'); return 'no'; } catch (e) { return 'throws'; } })(),
     FluoriteHwp.measure('{a} over {b}', 1100)
   ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도"}', 'throws',
     { width: 1133, height: 2552, baseLine: 66 }], 'LaTeX → 한글 수식, 상자 크기');
+  assert.deepStrictEqual(await p.evaluate(() => ['\\lfloor x \\rfloor', '\\overbrace{a+b}^{n}', '\\boxed{E}', '\\begin{array}{cc}1&2\\\\3&4\\end{array}', '\\xrightarrow{\\Delta}', '\\stackrel{?}{=}', '\\color{red}{x}', 'x \\label{a} \\tag{1}']
+    .map((t) => FluoriteHwp.latexToHwp(t))),
+  ['⌊ x ⌋', '{ a + b } ^{ n }', '{ E }', 'matrix { 1 & 2 # 3 & 4 }', '{->} ^{ DELTA }', '{ = } ^{?}', '{ x }', 'x ~~ ( {rm "1"} )'], '한글 수식에 없는 명령은 가까운 꼴로');
   await p.evaluate(async () => {
-    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n못 바꿈 $\\color{red}{x}$\n');
+    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n못 바꿈 $\\mathring{x}$\n');
     fluorite.open('한글 내보내기.md');
   });
   await p.waitForTimeout(300);
@@ -1275,7 +1315,7 @@ const url = require('url');
   assert.strictEqual(hwpx.slice(30, 38).toString(), 'mimetype', 'mimetype 이 맨 앞');
   const hx = hwpx.toString('utf8');
   for (const want of ['application/hwp+zip', '<hp:script>x = {{ - b +- sqrt { b ^{2} - 4 a c }} over {2 a }}</hp:script>', '<hp:script>a x ^{2} + b x + c = 0</hp:script>',
-    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '• ', 'font="HancomEQN"', '$\\color{red}{x}$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
+    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '• ', 'font="HancomEQN"', '$\\mathring{x}$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
   await p.waitForTimeout(100);
   assert.ok(/수식 1개는 한글 수식으로 바꾸지 못해/.test(await p.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).join(' '))), '못 바꾼 수식 알림');
   await p.evaluate(() => { fluorite.runCommand('view:edit'); navigator.clipboard.writeText = (t) => { window.__clip = t; return Promise.resolve(); }; });

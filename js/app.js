@@ -1633,7 +1633,7 @@
 
   function renderMath(tex, display) {
     if (!window.katex) return '<code>' + esc(tex) + '</code>';
-    try { return window.katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore' }); }
+    try { return FluoriteSyntax.renderTex(tex, display); }
     catch (e) { return '<code>' + esc(tex) + '</code>'; }
   }
   let embedDepth = 0;
@@ -4720,7 +4720,7 @@
       settings.latexSuite === false ? null : item('스니펫', '<code>@a</code> → <code>\\alpha</code>, <code>sr</code> → <code>^{2}</code>, <code>sum</code> → <code>\\sum_{n=1}^{\\infty}</code>, <code>pmat</code> → 행렬 … 아래 목록을 보세요.', ref),
       settings.latexSuite === false ? null : item('자동 분수', '분자 뒤에 <code>/</code> 를 치면 <code>\\frac{분자}{ }</code> 가 됩니다. <code>(a+b)/</code> 처럼 괄호도 됩니다.', toggle('latexFraction', true)),
       settings.latexSuite === false ? null : item('글자 아래첨자', '<code>x1</code> → <code>x_{1}</code>, 이어서 <code>2</code> → <code>x_{12}</code>.', toggle('latexSubscript', true)),
-      settings.latexSuite === false ? null : item('함수 이름 앞의 \\', '<code>sin</code> → <code>\\sin </code>, <code>arcsin</code>, <code>log</code>, <code>exp</code> … 를 쳐도 \\ 가 붙습니다.', toggle('latexFunctions', true)),
+      settings.latexSuite === false ? null : item('함수 이름 앞의 \\', '<code>sin</code> → <code>\\sin </code>, <code>arcsin</code>, <code>log</code>, <code>exp</code>, <code>alpha</code>, <code>theta</code> … 를 쳐도 \\ 가 붙습니다.', toggle('latexFunctions', true)),
       settings.latexSuite === false ? null : item('접미 악센트', '글자 뒤에 붙여 칩니다: <code>xhat</code> → <code>\\hat{x}</code>, <code>ybar</code> → <code>\\overline{y}</code>, <code>vvec</code> · <code>adot</code> · <code>addot</code> · <code>ntilde</code> · <code>xund</code>.', toggle('latexPostfix', true)),
       settings.latexSuite === false ? null : heading('이동'),
       settings.latexSuite === false ? null : item('Tab 으로 괄호 밖으로', '닫는 괄호·<code>\\right)</code>·<code>$</code> 바로 앞에서 <code>Tab</code> 을 누르면 그 밖으로 나갑니다.', toggle('latexTabout', true)),
