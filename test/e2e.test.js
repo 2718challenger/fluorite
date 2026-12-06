@@ -1415,10 +1415,25 @@ const url = require('url');
   await p.keyboard.press('Escape'); await p.keyboard.press('Control+o'); await p.waitForTimeout(150); await p.keyboard.type('calcul', { delay: 15 }); await p.waitForTimeout(200);
   assert.ok((await p.evaluate(() => [...document.querySelectorAll('[role=option], .modal-item, .suggestion-item, .prompt-item')].map((e) => e.textContent).join('|'))).includes('calculus ↳ 별칭 노트'), '빠른 전환기에서 별칭으로 찾기');
   await p.keyboard.press('Escape');
+  // 노트 지우기 단축키: 파일 목록에서 Delete, 어디서나 Alt+Delete (둘 다 묻고 휴지통으로). 편집기 안의 Delete 는 글자만
+  const shownInput = () => p.evaluate(() => [...document.querySelectorAll('input')].filter((i) => i.offsetParent).map((i) => i.value).join('|'));
+  await p.evaluate(async () => { await fluorite.createFile('지울 노트.md', '내용'); await fluorite.createFile('남길 노트.md', '남김'); fluorite.open('남길 노트.md'); fluorite.runCommand('view:edit'); });
+  await p.click('.tree-item[data-path="지울 노트.md"]'); await p.waitForTimeout(150);
+  await p.keyboard.press('Delete'); await p.waitForTimeout(150);
+  assert.ok((await shownInput()).includes('“지울 노트” 노트를 삭제할까요?'), '목록에서 Delete → 묻기');
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  assert.ok(!(await p.evaluate(() => fluorite.files().has('지울 노트.md'))), '확인하면 지워짐');
+  await p.evaluate(() => { fluorite.open('남길 노트.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: 0 } }); });
+  await p.keyboard.press('Delete'); await p.waitForTimeout(150);
+  assert.deepStrictEqual(await p.evaluate(() => [fluorite.files().has('남길 노트.md'), fluorite.editor.getText()]), [true, '김'], '편집기의 Delete 는 글자만');
+  await p.keyboard.press('Alt+Delete'); await p.waitForTimeout(150);
+  assert.ok((await shownInput()).includes('“남길 노트” 노트를 삭제할까요?'), 'Alt+Delete → 지금 노트 지우기 묻기');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.ok(await p.evaluate(() => fluorite.files().has('남길 노트.md')), 'Esc 면 그대로');
   await p.emulateMedia({ media: 'print' });
   assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
   await p.emulateMedia({ media: 'screen' });
-  ok('이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+  ok('노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

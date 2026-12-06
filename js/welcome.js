@@ -1,5 +1,5 @@
 /* 처음 실행할 때 보관함에 넣어 두는 안내 노트 */
-window.FL_VERSION = '1.18.2';   // 브라우저판 표시용 (데스크톱은 package.json 버전)
+window.FL_VERSION = '1.18.3';   // 브라우저판 표시용 (데스크톱은 package.json 버전)
 window.FL_WELCOME = {
   'Fluorite에 오신 것을 환영합니다.md': `**Fluorite**는 생각을 연결하는 마크다운 노트 앱입니다.
 
