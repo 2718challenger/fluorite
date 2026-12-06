@@ -223,7 +223,7 @@
         for await (const [name, h] of dir.entries()) {
           if (name.startsWith('.') || name === 'node_modules') continue;
           if (h.kind === 'directory') await walk(h, prefix + name + '/');
-          else if (/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(name)) {
+          else if (ATTACH_RE.test(name)) {      // 그림 · PDF · 소리 · 영상
             if (!this.assets.has(prefix + name)) this.assets.set(prefix + name, URL.createObjectURL(await h.getFile()));
           }
           else if (/\.(md|markdown)$/i.test(name)) {
@@ -262,10 +262,33 @@
       await w.close();
       this.assets.set(path, URL.createObjectURL(new Blob([data])));
     }
+    // 폴더째 옮기기 – 노트뿐 아니라 그림·PDF 등 모든 파일을 새 폴더로 복사한 뒤 옛 폴더를 지운다
+    async renameFolder(from, to) {
+      let exists = true;
+      try { await this.dirFor(to + '/_', false); } catch (e) { exists = false; }
+      if (exists) throw new Error('같은 이름의 폴더가 이미 있습니다.');
+      const src = (await this.dirFor(from + '/_', false)).dir;
+      const copy = async (dir, rel) => {
+        for await (const [name, h] of dir.entries()) {
+          const r = rel + '/' + name;
+          if (h.kind === 'directory') { await copy(h, r); continue; }
+          const file = await h.getFile();
+          await this.writeBinary(to + r, await file.arrayBuffer());
+          if (this.assets.has(from + r)) { URL.revokeObjectURL(this.assets.get(from + r)); this.assets.delete(from + r); }
+          else if (!ATTACH_RE.test(name)) { URL.revokeObjectURL(this.assets.get(to + r)); this.assets.delete(to + r); }
+        }
+      };
+      await copy(src, '');
+      const { dir, name } = await this.dirFor(from, false);
+      await dir.removeEntry(name, { recursive: true });
+    }
+    // 빈 폴더만 지운다 (그림 같은 다른 파일이 남아 있으면 그대로 둔다)
     async removeFolder(folder) {
       try {
         const { dir, name } = await this.dirFor(folder, false);
-        await dir.removeEntry(name, { recursive: true });
+        const target = await dir.getDirectoryHandle(name);
+        const onlyDirs = async (d) => { for await (const [, h] of d.entries()) if (h.kind !== 'directory' || !(await onlyDirs(h))) return false; return true; };
+        if (await onlyDirs(target)) await dir.removeEntry(name, { recursive: true });
       } catch (e) { /* 이미 없으면 무시 */ }
     }
   }
@@ -528,10 +551,16 @@
   const resolve = (name) => nameIndex.get(normName(name)) || null;
   const linkResolve = (name) => resolve(name);
 
+  // 대소문자만 다른 경로가 이미 있는지 (except 는 빼고)
+  function hasPathCI(p, except) {
+    const low = p.toLowerCase();
+    for (const k of files.keys()) if (k !== except && k.toLowerCase() === low) return true;
+    return false;
+  }
   function uniquePath(folder, name) {
     const prefix = folder ? folder + '/' : '';
     let p = prefix + name + '.md';
-    for (let n = 1; files.has(p); n++) p = prefix + name + ' ' + n + '.md';
+    for (let n = 1; files.has(p) || hasPathCI(p); n++) p = prefix + name + ' ' + n + '.md';
     return p;
   }
   // 파일 이름으로 쓸 수 없는 글자를 고친다 (Windows 의 CON·PRN 같은 예약 이름, 끝의 마침표 포함)
@@ -544,7 +573,7 @@
 
   /* 첨부 파일 저장 – 붙여넣은 그림, 끌어다 놓은 파일 */
   const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif', 'application/pdf': 'pdf' };
-  const ATTACH_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|mp4|webm)$/i;
+  const ATTACH_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
   // 붙여 넣은 큰 그림(화면 캡처·사진)은 긴 변을 설정한 크기로 줄인다. 줄여도 작아지지 않으면 원본 그대로
   async function shrinkImage(f) {
     const limit = +(settings.pasteMaxSize == null ? 1920 : settings.pasteMaxSize);
@@ -653,11 +682,11 @@
   }
   const flushAll = () => Promise.all(Array.from(pending.keys()).map(flush));
 
-  async function createFile(path, content = '') {
+  async function createFile(path, content = '', { batch = false } = {}) {
     files.set(path, { content, mtime: Date.now() });
-    rebuildIndex();
+    if (!batch) rebuildIndex();          // 한꺼번에 많이 만들 때(가져오기)는 끝에 한 번만
     await vault.write(path, content).catch((e) => notice('만들지 못했습니다: ' + e.message));
-    renderTree();
+    if (!batch) renderTree();
     return path;
   }
 
@@ -672,9 +701,10 @@
     scheduleSave(path, 50);
   }
 
-  async function renamePath(from, to, { updateLinks = true, skipDisk = false } = {}) {
+  async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null } = {}) {
     if (from === to) return to;
-    if (files.has(to)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
+    // Windows · macOS 는 대소문자만 다른 이름을 같은 파일로 본다 (Note.md 가 있으면 note.md 로 바꿀 수 없다)
+    if (files.has(to) || hasPathCI(to, from)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
     const f = files.get(from);
     clearTimeout(pending.get(from)); pending.delete(from);
     files.delete(from);
@@ -699,17 +729,28 @@
       const oldFull = normName(from);
       const newName = baseName(to);
       const nameChanged = baseName(from) !== baseName(to);
+      const toNoExt = to.replace(/\.md$/i, '');
       for (const [p, file] of files) {
-        let next = rewriteMdLinks(file.content, p === to ? folderOf(from) : folderOf(p), p === to ? folderOf(to) : folderOf(p), from, to, () => count++);
-        if (!nameChanged) { if (next !== file.content) setContent(p, next); continue; }
-        next = next.replace(/(!?)\[\[([^\[\]\n]+?)\]\]/g, (m, bang, inner) => {
-          const bar = inner.indexOf('|');
-          const target = bar < 0 ? inner : inner.slice(0, bar);
-          const hash = target.indexOf('#');
-          const note = hash < 0 ? target : target.slice(0, hash);
-          if (!note || (normName(note) !== oldN && normName(note) !== oldFull)) return m;
-          count++;
-          return bang + '[[' + newName + (hash < 0 ? '' : target.slice(hash)) + (bar < 0 ? '' : inner.slice(bar)) + ']]';
+        // 코드 블록 · `코드` 안의 링크는 글자 그대로 둔다
+        const next = outsideCode(file.content, (part) => {
+          let t = rewriteMdLinks(part, p === to ? folderOf(from) : folderOf(p), p === to ? folderOf(to) : folderOf(p), from, to, () => count++, folderMap);
+          return t.replace(/(!?)\[\[([^\[\]\n]+?)\]\]/g, (m, bang, inner) => {
+            const bar = inner.indexOf('|');
+            const target = bar < 0 ? inner : inner.slice(0, bar);
+            const hash = target.indexOf('#');
+            const note = hash < 0 ? target : target.slice(0, hash);
+            if (!note) return m;
+            let nu;
+            if (note.includes('/')) {                     // [[폴더/노트]] – 폴더를 적은 링크는 새 경로로 (옮겨도 고친다)
+              if (normName(note) !== oldFull) return m;
+              nu = toNoExt + (/\.md$/i.test(note.trim()) ? '.md' : '');
+            } else {
+              if (!nameChanged || normName(note) !== oldN) return m;
+              nu = newName;
+            }
+            count++;
+            return bang + '[[' + nu + (hash < 0 ? '' : target.slice(hash)) + (bar < 0 ? '' : inner.slice(bar)) + ']]';
+          });
         });
         if (next !== file.content) setContent(p, next);
       }
@@ -723,6 +764,38 @@
     if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
     saveTabs();
     return to;
+  }
+
+  // 글을 코드(``` 블록 · ~~~ 블록 · `코드`)와 나머지로 나눠, 나머지에만 fn 을 적용한다
+  function outsideCode(text, fn) {
+    const lines = text.split('\n');
+    const out = [];
+    let buf = [], fence = null;
+    const flush = () => { if (buf.length) { out.push(inlineOutside(buf.join('\n'), fn)); buf = []; } };
+    for (const line of lines) {
+      const f = /^\s{0,3}(?:>\s*)*(`{3,}|~{3,})/.exec(line);
+      if (fence) { out.push(line); if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !line.slice(f.index + f[0].length).trim()) fence = null; continue; }
+      if (f) { flush(); fence = f[1]; out.push(line); continue; }
+      buf.push(line);
+    }
+    flush();
+    return out.join('\n');
+  }
+  function inlineOutside(text, fn) {
+    let res = '', i = 0, plain = '';
+    while (i < text.length) {
+      if (text[i] === '\\') { plain += text.slice(i, i + 2); i += 2; continue; }
+      if (text[i] === '`') {
+        let n = 1; while (text[i + n] === '`') n++;
+        const tick = '`'.repeat(n);
+        let j = text.indexOf(tick, i + n);
+        while (j >= 0 && text[j + n] === '`') { let e = j; while (text[e] === '`') e++; j = text.indexOf(tick, e); }
+        if (j >= 0) { res += fn(plain) + text.slice(i, j + n); plain = ''; i = j + n; continue; }
+        plain += tick; i += n; continue;
+      }
+      plain += text[i++];
+    }
+    return res + fn(plain);
   }
 
   /* [글](경로.md) 링크 – 상대 경로를 계산해 고친다 */
@@ -741,9 +814,11 @@
     return '../'.repeat(a.length) + b.join('/');
   }
   // text 안의 마크다운 링크 중 oldPath 를 가리키는 것을 newPath 로. oldDir/newDir: 링크를 가진 노트의 옛/새 폴더
-  function rewriteMdLinks(text, oldDir, newDir, oldPath, newPath, onHit) {
+  //  folderMap { from, to }: 폴더째 옮길 때 – 그 폴더 안을 가리키는 링크는 함께 옮겨진 자리로
+  function rewriteMdLinks(text, oldDir, newDir, oldPath, newPath, onHit, folderMap) {
     if (!/\]\(/.test(text)) return text;
-    return text.replace(/(\]\()(<?)([^)\s>]+?)(>?)((?:\s+"[^"]*")?\))/g, (m, open, lt, url, gt, tail) => {
+    return text.replace(/(\]\()(?:(<)([^<>\n]+?)(>)|()([^)\s>]+?)())((?:\s+"[^"]*")?\))/g, (m, open, lt1, url1, gt1, lt2, url2, gt2, tail) => {
+      const lt = lt1 || lt2 || '', url = url1 || url2, gt = gt1 || gt2 || '';
       if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('#')) return m;
       const hashAt = url.indexOf('#');
       const pathPart = hashAt < 0 ? url : url.slice(0, hashAt);
@@ -752,8 +827,10 @@
       try { dec = decodeURI(pathPart); } catch (e) { return m; }
       const target = resolveRel(oldDir, dec);
       let dest = null;
+      const moved = folderMap && target.startsWith(folderMap.from + '/') ? folderMap.to + target.slice(folderMap.from.length) : target;
       if (target === oldPath) dest = newPath;
-      else if (oldDir !== newDir && !dec.startsWith('/')) dest = target;      // 노트 자신이 옮겨졌으면 상대 경로를 다시 계산
+      else if (oldDir !== newDir && !dec.startsWith('/')) dest = moved;       // 노트 자신이 옮겨졌으면 상대 경로를 다시 계산
+      else if (moved !== target) dest = moved;
       if (dest == null) return m;
       let nu = dec.startsWith('/') ? '/' + dest : relPath(newDir, dest);
       if (nu === dec) return m;
@@ -1643,6 +1720,9 @@
       return '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(target) + '"' +
         (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
     }
+    // 소리 · 영상 첨부 – 재생기로
+    const media = /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(target.split('#')[0]) ? 'audio' : /\.(mp4|webm|mov|ogv|m4v)$/i.test(target.split('#')[0]) ? 'video' : '';
+    if (media) return '<' + media + ' class="media-embed" controls preload="metadata" src="' + escAttr(resolveAsset(target.split('#')[0])) + '" title="' + escAttr(alias || target) + '"></' + media + '>';
     if (PDF_RE.test(target.split('#')[0])) {
       return '<div class="markdown-embed pdf-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + flIcon('pdf', 15) + ' ' + esc(alias || target.split('#')[0].split('/').pop()) +
         (/#page=\d+/i.test(target) ? ' · ' + esc(target.split('#page=')[1]) + '쪽' : '') + ' <span class="pdf-embed-open">열기</span></div></div>';
@@ -1790,14 +1870,19 @@
   }
   function codeFree(text) {
     // 코드 블록 안의 # 줄은 제목이 아니다
-    return text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, (m) => m.replace(/[^\n]/g, ' '));
+    //  %% 주석 %% 과 $$ 수식 $$ 안도 (줄 수는 그대로 둔다)
+    const blank = (m) => m.replace(/[^\n]/g, ' ');
+    return text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, blank)
+      .replace(/^ {0,3}%%[\s\S]*?%%/gm, blank)
+      .replace(/^ {0,3}\$\$[ \t]*\n[\s\S]*?\$\$/gm, blank);
   }
   function headingsOf(path) {
     if (!path || !files.has(path)) return [];
     const out = [];
-    codeFree(files.get(path).content).split('\n').forEach((l) => {
+    // 속성(YAML 머리말)의 # 주석 줄은 제목이 아니다
+    codeFree(files.get(path).content.replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*$/m, (m, off) => (off === 0 ? m.replace(/[^\n]/g, ' ') : m))).split('\n').forEach((l, line) => {
       const m = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-      if (m && m[2]) out.push({ level: m[1].length, text: m[2] });
+      if (m && m[2]) out.push({ level: m[1].length, text: m[2], line });
     });
     return out;
   }
@@ -1811,6 +1896,9 @@
     return out;
   }
   function openExternal(url) {
+    if (url && typeof url === 'object') url = url.baseVal || '';     // SVG 안의 <a> 는 href 가 문자열이 아니다
+    url = String(url || '').trim();
+    if (!url || /^(javascript|vbscript|data):/i.test(url.replace(/[\s\u0000-\u001f]/g, ''))) return;
     if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
     window.open(url, '_blank', 'noopener');
   }
@@ -1822,7 +1910,8 @@
   function sanitize(html) {
     const t = document.createElement('template');
     t.innerHTML = html;
-    t.content.querySelectorAll('script,iframe,object,embed,style,link,meta,base,form').forEach((n) => n.remove());
+    // SVG 의 animate · set 은 href 를 javascript: 로 바꿀 수 있어 뺀다
+    t.content.querySelectorAll('script,iframe,object,embed,style,link,meta,base,form,animate,set,animateMotion,animateTransform,discard').forEach((n) => n.remove());
     t.content.querySelectorAll('*').forEach((n) => {
       for (const a of Array.from(n.attributes)) {
         const name = a.name.toLowerCase();
@@ -2203,11 +2292,12 @@
     const hits = [];
     const recent = new Map(recentPaths().map((p, i) => [p, i]));
     const order = Array.from(files.keys()).filter((p) => !isExcluded(p)).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9));
+    const tagged = pq.tags.map((t) => new Set(notesWithTag(t)));     // 태그마다 한 번만 센다
     for (const p of order) {
       const text = files.get(p).content;
       const low = (baseName(p) + '\n' + text).toLowerCase();
       if (pq.paths.some((x) => !p.toLowerCase().includes(x))) continue;
-      if (pq.tags.length && pq.tags.some((t) => !notesWithTag(t).includes(p))) continue;
+      if (tagged.some((set) => !set.has(p))) continue;
       if (pq.terms.some((t) => !low.includes(t))) continue;
       if (pq.re && !pq.re.test(text) && !pq.re.test(baseName(p))) continue;
       // 맞는 줄 (없으면 이름만 맞은 것)
@@ -2436,10 +2526,19 @@
   window.addEventListener('keydown', (e) => { if (graph && e.key === 'Escape' && !modal.cfg) { e.preventDefault(); closeGraph(); } }, true);
 
   /* 태그 – 같은 태그가 있는 노트 목록 */
+  // 노트의 태그 (본문 #태그 + 속성 tags). 코드 안은 빼고, 대소문자만 다른 것은 하나로. 값은 처음 나온 표기
+  function noteTags(content) {
+    const found = new Map();
+    const add = (t) => { t = t.replace(/^#/, '').replace(/\/+$/, ''); if (t && !/^\d+$/.test(t) && !found.has(t.toLowerCase())) found.set(t.toLowerCase(), t); };
+    const body = content.startsWith('---') ? content.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '') : content;
+    outsideCode(body.replace(/%%[\s\S]*?%%/g, ''), (part) => { const re = /(^|\s)#([\p{L}\p{N}_\/-]+)/gu; let m; while ((m = re.exec(part))) add(m[2]); return part; });
+    propTagsOf(content).forEach(add);
+    return found;
+  }
+  // tag 가 있는 노트 – #과목 을 고르면 #과목/수학 같은 하위 태그가 있는 노트도 (Obsidian 과 같게)
   function notesWithTag(tag) {
-    const re = new RegExp('(^|\\s)#' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_/-])', 'iu');
-    const low = tag.toLowerCase();
-    return Array.from(files.keys()).filter((p) => re.test(files.get(p).content.replace(/```[\s\S]*?```/g, '')) || propTagsOf(files.get(p).content).some((t) => t.toLowerCase() === low));
+    const low = tag.replace(/^#/, '').toLowerCase();
+    return Array.from(files.keys()).filter((p) => { if (isExcluded(p)) return false; for (const k of noteTags(files.get(p).content).keys()) if (k === low || k.startsWith(low + '/')) return true; return false; });
   }
   function showTag(tag) {
     const list = notesWithTag(tag);
@@ -2454,16 +2553,11 @@
       }))
     });
   }
+  // 모든 태그와 그 태그가 있는 노트 수
   function allTags() {
-    const counts = new Map();
-    const re = /(^|\s)#([\p{L}\p{N}_\/-]+)/gu;
-    for (const f of files.values()) {
-      const text = f.content.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
-      let m;
-      while ((m = re.exec(text))) if (!/^\d+$/.test(m[2])) counts.set(m[2], (counts.get(m[2]) || 0) + 1);
-      for (const t of propTagsOf(f.content)) counts.set(t, (counts.get(t) || 0) + 1);
-    }
-    return Array.from(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+    const counts = new Map(), shown = new Map();
+    for (const [p, f] of files) if (!isExcluded(p)) for (const [k, t] of noteTags(f.content)) { counts.set(k, (counts.get(k) || 0) + 1); if (!shown.has(k)) shown.set(k, t); }
+    return Array.from(counts).map(([k, n]) => [shown.get(k), n]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
   }
   function openTags() {
     const tagsList = allTags();
@@ -3226,13 +3320,19 @@
             const mp = mb ? null : fuzzy(q, label);
             if (mb) list.push({ p, idx: mb.idx, score: mb.score + 5 });
             else if (mp) list.push({ p, idx: null, pathIdx: mp.idx, score: mp.score });
+            else {
+              // 별칭(aliases)으로도 찾는다 (Obsidian 과 같게)
+              let best = null;
+              for (const al of aliasesOf(files.get(p).content)) { const ma = fuzzy(q, al); if (ma && (!best || ma.score > best.m.score)) best = { al, m: ma }; }
+              if (best) list.push({ p, idx: null, alias: best.al, aliasIdx: best.m.idx, score: best.m.score });
+            }
           }
           list.sort((a, b) => b.score - a.score);
         }
-        const items = list.slice(0, 60).map(({ p, idx, pathIdx }) => {
+        const items = list.slice(0, 60).map(({ p, idx, pathIdx, alias, aliasIdx }) => {
           const folder = folderOf(p);
           return {
-            html: idx ? markHits(baseName(p), idx) : esc(baseName(p)),
+            html: alias ? markHits(alias, aliasIdx) + ' <span class="s-group">↳ ' + esc(baseName(p)) + '</span>' : idx ? markHits(baseName(p), idx) : esc(baseName(p)),
             note: folder ? (pathIdx ? markHits(p.replace(/\.(md|markdown)$/i, ''), pathIdx) : esc(folder) + ' /') : '',
             icon: 'file',
             run: () => open(p)
@@ -3605,8 +3705,10 @@
     });
   }
   function dailyNote() {
-    const name = cleanName(formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD')) || formatDate(new Date(), 'YYYY-MM-DD');
-    const folder = (settings.dailyFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
+    // 형식에 / 가 있으면 폴더로 나눈다 (YYYY/MM/YYYY-MM-DD → 2026/12/2026-12-06, Obsidian 과 같게)
+    const parts = formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD').split('/').map(cleanName).filter(Boolean);
+    const name = parts.pop() || formatDate(new Date(), 'YYYY-MM-DD');
+    const folder = (settings.dailyFolder || '').split('/').concat(parts).map(cleanName).filter(Boolean).join('/');
     const full = (folder ? folder + '/' : '') + name + '.md';
     if (files.has(full)) { open(full); return; }
     if (!folder && resolve(name)) { open(resolve(name)); return; }
@@ -3832,6 +3934,11 @@
     }
     return out;
   }
+  // 글 파일 읽기: UTF-8(BOM 포함)이 아니면 한국어 Windows 메모장의 옛 인코딩(CP949)으로
+  function decodeText(bytes) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
+    catch (e) { try { return new TextDecoder('euc-kr').decode(bytes); } catch (e2) { return new TextDecoder().decode(bytes); } }
+  }
   function importVault() {
     const input = document.createElement('input');
     input.type = 'file';
@@ -3842,7 +3949,7 @@
       let notes = 0, assets = 0, skipped = 0, last = null;
       const addNote = async (path, text) => {
         if (files.has(path)) { const f = files.get(path); if (f.content === text) { skipped++; return; } path = uniquePath(folderOf(path), baseName(path) + ' (가져옴)'); }
-        last = await createFile(path, text); notes++;
+        last = await createFile(path, text, { batch: true }); notes++;
       };
       for (const f of list) {
         try {
@@ -3854,14 +3961,15 @@
             for (const e of ents) {
               const rel = e.name.slice(strip).split('/').filter((x) => x && x !== '..' && !x.startsWith('.') && x !== '__MACOSX').join('/');
               if (!rel || rel.split('/').length !== e.name.slice(strip).split('/').filter(Boolean).length) continue;
-              if (/\.(md|markdown)$/i.test(rel)) await addNote(rel, new TextDecoder().decode(e.data));
+              if (/\.(md|markdown)$/i.test(rel)) await addNote(rel, decodeText(e.data));
               else if (ATTACH_RE.test(rel) && vault.writeBinary) { await vault.writeBinary(rel, e.data); assets++; }
             }
           } else {
-            await addNote(uniquePath('', cleanName(f.name.replace(/\.(md|markdown|txt)$/i, '')) || '가져온 노트'), await f.text());
+            await addNote(uniquePath('', cleanName(f.name.replace(/\.(md|markdown|txt)$/i, '')) || '가져온 노트'), decodeText(new Uint8Array(await f.arrayBuffer())));
           }
         } catch (e) { notice('“' + f.name + '”을(를) 가져오지 못했습니다: ' + e.message, 6000); }
       }
+      rebuildIndex();
       renderAll();
       notice('노트 ' + notes + '개' + (assets ? '·첨부 ' + assets + '개' : '') + '를 가져왔습니다.' + (skipped ? ' (내용이 같은 노트 ' + skipped + '개는 건너뜀)' : ''), 6000);
       if (last) open(last);
@@ -4028,6 +4136,17 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
+  let katexCssLoad = null;
+  function loadKatexCss() {
+    if (window.FL_KATEX_CSS) return Promise.resolve(window.FL_KATEX_CSS);
+    if (!katexCssLoad) katexCssLoad = new Promise((res) => {
+      const sc = document.createElement('script');
+      sc.src = 'js/vendor/katex/katex-css.js';
+      sc.onload = () => res(window.FL_KATEX_CSS || ''); sc.onerror = () => { katexCssLoad = null; res(''); };
+      document.head.appendChild(sc);
+    });
+    return katexCssLoad;
+  }
   async function htmlDocument(opts = {}) {
     const name = baseName(current);
     const text = files.get(current).content;
@@ -4036,8 +4155,15 @@
     body = await exportDiagrams(body, !!opts.forWord);
     if (opts.forWord) body = wordFriendly(body, opts.math);
     // PDF 는 앱 안의 KaTeX 글꼴을 쓰고(오프라인), HTML 파일은 CDN 을 쓴다
-    const katexHref = opts.localKatex ? new URL('js/vendor/katex/katex.min.css', location.href).href : 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css';
-    const katexCss = /class="katex/.test(body) ? '<link rel="stylesheet" href="' + katexHref + '">\n' : '';
+    let katexCss = '';
+    if (/class="katex/.test(body)) {
+      if (opts.localKatex) katexCss = '<link rel="stylesheet" href="' + new URL('js/vendor/katex/katex.min.css', location.href).href + '">\n';
+      else {
+        // HTML 파일: KaTeX 스타일을 파일 안에 넣는다 (글꼴만 CDN). 못 읽으면 예전처럼 CDN 링크
+        const css = await loadKatexCss();
+        katexCss = css ? '<style>' + css + '</style>\n' : '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css">\n';
+      }
+    }
     return '<!doctype html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
       '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n' + katexCss + '<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
       '<h1 class="fl-title">' + esc(name) + '</h1>\n<article class="markdown-preview">\n' + body + '</article>\n</main>\n</body>\n</html>\n';
@@ -5154,7 +5280,7 @@
     const where = folder ? '“' + folder + '” 폴더' : '맨 위';
     if (drag.path != null) {
       const to = (folder ? folder + '/' : '') + drag.path.split('/').pop();
-      if (files.has(to)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
+      if (files.has(to) || hasPathCI(to, drag.path)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
       await flush(drag.path);
       if (await renamePath(drag.path, to)) { renderAll(); notice('“' + baseName(to) + '” 노트를 ' + where + '(으)로 옮겼습니다.'); }
       return;
@@ -5166,11 +5292,12 @@
       // 데스크톱·휴대폰: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
       await flushAll();
       try { await vault.renameFolder(from, to); } catch (e) { notice('폴더를 옮기지 못했습니다: ' + e.message, 6000); return; }
-      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true });
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to } });
     } else {
-      for (const p of moving) await renamePath(p, to + p.slice(from.length));
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to } });
       if (vault.removeFolder) await vault.removeFolder(from);
     }
+    fixFolderAssetLinks(from, to);
     // 접어 둔 폴더 상태도 새 경로로
     settings.collapsed = settings.collapsed.map((c) => (c === from || c.startsWith(from + '/') ? to + c.slice(from.length) : c));
     saveSettings();
@@ -5253,18 +5380,31 @@
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
         try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
-        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true });
+        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to } });
+        fixFolderAssetLinks(folder, to);
         renderAll();
         return;
       }
-      for (const p of moving) await renamePath(p, to + p.slice(folder.length));
+      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to } });
+      fixFolderAssetLinks(folder, to);
       if (vault.removeFolder) await vault.removeFolder(folder);
       renderAll();
     });
   }
+  // 폴더를 옮긴 뒤: 그 폴더 안의 그림·PDF 를 경로로 가리키던 링크 (![](폴더/그림.png), ![[폴더/그림.png]])
+  function fixFolderAssetLinks(from, to) {
+    const map = { from, to };
+    for (const [p, f] of files) {
+      const next = outsideCode(f.content, (part) => rewriteMdLinks(part, folderOf(p), folderOf(p), null, null, () => {}, map)
+        .replace(/(!?\[\[)([^\[\]|#\n]+\/[^\[\]|#\n]+)(?=[\]|#])/g, (m, open, target) => (!/\.(md|markdown)$/i.test(target) && target.startsWith(from + '/') ? open + to + target.slice(from.length) : m)));
+      if (next !== f.content) setContent(p, next);
+    }
+  }
   function deleteFolder(folder) {
     const inside = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
-    confirmAsk('“' + folder + '” 폴더와 노트 ' + inside.length + '개를 삭제할까요?', '모두 삭제', async () => {
+    // 그림·PDF 같은 첨부는 휴지통에 들어가지 않으므로 개수를 알린다
+    const assets = vault.assets && vault.kind !== 'native' && vault.kind !== 'fs' ? [...vault.assets.keys()].filter((k) => k.startsWith(folder + '/')).length : 0;
+    confirmAsk('“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 첨부 파일 ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? ' (첨부 파일은 되살릴 수 없습니다)' : ''), '모두 삭제', async () => {
       for (const p of inside) await deletePath(p, { quiet: true });
       if (inside.length) notice('노트 ' + inside.length + '개를 휴지통으로 옮겼습니다.', 6000, { label: '휴지통 열기', run: openTrash });
       if (vault.removeFolder) await vault.removeFolder(folder);

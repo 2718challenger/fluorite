@@ -191,6 +191,35 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.deepStrictEqual(await p3.evaluate(() => [...fluorite.files().keys()]), ['예전 노트.md'], '예전 브라우저 보관함을 그대로 가져옴');
   ok('예전 브라우저 보관함(localStorage)을 IndexedDB 로 옮김');
 
+  // 브라우저에서 연 폴더 보관함: 폴더 이름을 바꿔도 그림·PDF 가 지워지지 않고 함께 옮겨진다 (OPFS 로 흉내)
+  const p4 = await (await b.newContext()).newPage();
+  p4.on('pageerror', (e) => errs.push(e.message));
+  p4.on('dialog', (d) => d.accept());
+  await p4.goto(base); await p4.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+  await p4.evaluate(async (png) => {
+    const root = await navigator.storage.getDirectory();
+    const v = await root.getDirectoryHandle('vault-test', { create: true });
+    const put = async (dir, name, data) => { const fh = await dir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(data); await w.close(); };
+    const sub = await v.getDirectoryHandle('옛폴더', { create: true });
+    await put(sub, '안.md', '![](그림.png)');
+    await put(sub, '그림.png', Uint8Array.from(atob(png), (c) => c.charCodeAt(0)));
+    await put(sub, '자료.pdf', '%PDF-1.4');
+    await put(v, '밖.md', '![](옛폴더/그림.png)');
+    window.showDirectoryPicker = async () => v;
+  }, PNG);
+  await p4.evaluate(() => fluorite.runCommand('vault:open-folder')); await p4.waitForTimeout(800);
+  await p4.click('[data-folder="옛폴더"]', { button: 'right' }); await p4.waitForTimeout(150);
+  await p4.click('text=폴더 이름 바꾸기'); await p4.waitForTimeout(150);
+  await p4.keyboard.press('Control+a'); await p4.keyboard.type('새폴더'); await p4.keyboard.press('Enter'); await p4.waitForTimeout(1200);
+  const disk = await p4.evaluate(async () => {
+    const v = await (await navigator.storage.getDirectory()).getDirectoryHandle('vault-test');
+    const out = []; const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') await walk(h, pre + n + '/'); else out.push(pre + n); } };
+    await walk(v, ''); return out.sort();
+  });
+  assert.deepStrictEqual(disk, ['밖.md', '새폴더/그림.png', '새폴더/안.md', '새폴더/자료.pdf'], '그림·PDF 도 새 폴더로');
+  assert.deepStrictEqual(await p4.evaluate(() => [fluorite.files().get('새폴더/안.md').content, fluorite.files().get('밖.md').content]), ['![](그림.png)', '![](새폴더/그림.png)'], '상대 링크는 그대로, 바깥 링크는 새 폴더로');
+  ok('브라우저 폴더 보관함: 폴더 이름을 바꿔도 첨부(그림·PDF)가 함께 옮겨지고 링크가 맞음');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
   fs.rmSync(out, { recursive: true, force: true });

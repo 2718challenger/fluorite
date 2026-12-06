@@ -380,19 +380,19 @@
    *    > [!tip]- 접힌 콜아웃 / > [!tip]+ 펼쳐진 접이식 콜아웃
    * ------------------------------------------------------------------ */
   var CALLOUTS = {
-    note: { color: '2, 122, 255', icon: 'notebook' },
-    abstract: { color: '83, 223, 221', icon: 'layers', alias: ['summary', 'tldr'] },
-    info: { color: '2, 122, 255', icon: 'speech-i' },
-    todo: { color: '2, 122, 255', icon: 'box-check' },
-    tip: { color: '83, 223, 221', icon: 'bulb', alias: ['hint', 'important'] },
-    success: { color: '68, 207, 110', icon: 'shield-check', alias: ['check', 'done'] },
-    question: { color: '236, 117, 0', icon: 'hex-question', alias: ['help', 'faq'] },
-    warning: { color: '236, 117, 0', icon: 'diamond-alert', alias: ['caution', 'attention'] },
-    failure: { color: '233, 49, 71', icon: 'octagon-x', alias: ['fail', 'missing'] },
-    danger: { color: '233, 49, 71', icon: 'skull', alias: ['error'] },
-    bug: { color: '233, 49, 71', icon: 'beetle' },
-    example: { color: '120, 82, 238', icon: 'flask' },
-    quote: { color: '158, 158, 158', icon: 'quote-marks', alias: ['cite'] }
+    note: { color: '2, 122, 255', icon: 'notebook', alias: ['메모', '노트', '참고'] },
+    abstract: { color: '83, 223, 221', icon: 'layers', alias: ['summary', 'tldr', '요약', '정리'] },
+    info: { color: '2, 122, 255', icon: 'speech-i', alias: ['정보', '알림'] },
+    todo: { color: '2, 122, 255', icon: 'box-check', alias: ['할일', '할-일'] },
+    tip: { color: '83, 223, 221', icon: 'bulb', alias: ['hint', 'important', '팁', '힌트', '중요', '핵심'] },
+    success: { color: '68, 207, 110', icon: 'shield-check', alias: ['check', 'done', '성공', '완료', '정답'] },
+    question: { color: '236, 117, 0', icon: 'hex-question', alias: ['help', 'faq', '질문', '물음', '문제'] },
+    warning: { color: '236, 117, 0', icon: 'diamond-alert', alias: ['caution', 'attention', '주의', '경고'] },
+    failure: { color: '233, 49, 71', icon: 'octagon-x', alias: ['fail', 'missing', '실패', '오답'] },
+    danger: { color: '233, 49, 71', icon: 'skull', alias: ['error', '위험', '오류'] },
+    bug: { color: '233, 49, 71', icon: 'beetle', alias: ['버그'] },
+    example: { color: '120, 82, 238', icon: 'flask', alias: ['예시', '예제', '보기'] },
+    quote: { color: '158, 158, 158', icon: 'quote-marks', alias: ['cite', '인용'] }
   };
   // 아이콘은 Fluorite 가 직접 그린 것 (24×24 선 아이콘)
   var CALLOUT_ICONS = {
@@ -422,7 +422,7 @@
     return '<svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" ' +
       'stroke-linecap="round" stroke-linejoin="round">' + CALLOUT_ICONS[calloutInfo(type).icon] + '</svg>';
   }
-  var CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*/;
+  var CALLOUT_RE = /^\[!([\p{L}][\p{L}\p{N}_-]*)\]([+-]?)[ \t]*/u;   // [!중요] 처럼 한글 종류도
 
   function callouts(md) {
     md.core.ruler.after('inline', 'fl_callout', function (state) {
@@ -657,6 +657,8 @@
         return '<img src="' + esc(encodeURI(m.target)) + '" alt="' + esc(size ? m.target : (m.alias || m.target)) + '"' +
           (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
       }
+      if (/\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(m.target)) return '<audio controls src="' + esc(encodeURI(m.target)) + '"></audio>';
+      if (/\.(mp4|webm|mov|ogv|m4v)$/i.test(m.target)) return '<video controls src="' + esc(encodeURI(m.target)) + '"></video>';
       return '<span class="embed is-unresolved" data-href="' + esc(m.target) + '">' + esc(m.target) + '</span>';
     };
   }
@@ -895,12 +897,20 @@
     return s;
   }
   function parseYamlLite(lines) {
-    var out = [], cur = null;
+    var out = [], cur = null, block = null;   // block: 여러 줄 글 (key: | 또는 key: >)
     lines.forEach(function (l) {
+      if (block && (/^\s/.test(l) || !l.trim())) {
+        var t = l.replace(/^\s+/, '');
+        cur[1] = cur[1] == null ? t : cur[1] + (block === '|' ? '\n' : ' ') + t;
+        return;
+      }
+      block = null;
       if (!l.trim() || /^\s*#/.test(l)) return;
       var m = /^\s/.test(l) ? null : FM_KEY.exec(l);
       if (m) {
         var v = m[2] == null ? '' : m[2];
+        var bm = /^([|>])[+-]?\s*$/.exec(v);
+        if (bm) { block = bm[1]; cur = [m[1].trim(), null]; out.push(cur); return; }
         if (/^\[.*\]$/.test(v)) v = v.slice(1, -1).split(',').map(yamlScalar).filter(function (x) { return x !== ''; });
         else v = v === '' ? null : yamlScalar(v);
         cur = [m[1].trim(), v];
@@ -915,6 +925,7 @@
       }
       if (cur && typeof cur[1] === 'string') cur[1] += ' ' + l.trim();
     });
+    out.forEach(function (e) { if (typeof e[1] === 'string') e[1] = e[1].replace(/\s+$/, ''); });
     return out;
   }
   /** 글 맨 앞의 속성 → { endLine(닫는 --- 줄 번호), source, entries: [[키, 값]], get(키) } 또는 null */
@@ -993,6 +1004,23 @@
     };
   }
 
+  // ![설명|200](그림.png) · ![설명|200x100](…) – 설명 끝의 |크기 는 그림 크기 (Obsidian 과 같게)
+  function imageSize(md) {
+    md.core.ruler.push('fl_image_size', function (state) {
+      state.tokens.forEach(function (tok) {
+        if (tok.type !== 'inline' || !tok.children) return;
+        tok.children.forEach(function (c) {
+          if (c.type !== 'image') return;
+          var alt = c.children ? c.children.map(function (x) { return x.content; }).join('') : c.content;
+          var m = /^(.*?)\|\s*(\d+)(?:\s*x\s*(\d+))?\s*$/.exec(alt);
+          if (!m) return;
+          var t = new state.Token('text', '', 0); t.content = m[1].trim();
+          c.children = [t]; c.content = t.content;
+          c.attrSet('width', m[2]); if (m[3]) c.attrSet('height', m[3]);
+        });
+      });
+    });
+  }
   function createParser(options) {
     var o = Object.assign({}, DEFAULTS, options || {});
     var md = markdownit('commonmark');
@@ -1010,6 +1038,7 @@
     if (o.tags) tags(md);
     if (o.scripts) scripts(md);
     if (o.embeds) embeds(md);
+    if (o.embeds) imageSize(md);
     if (o.math) math(md, o.katex);
     if (o.frontmatter) frontmatter(md);
     if (o.codeLabels) codeLabels(md, o.codeLabel);

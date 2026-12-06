@@ -46,7 +46,7 @@ function rememberVault(root) {
   writeConfig({ lastVault: root, recentVaults: recent });
 }
 
-const ASSET_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|mp4|webm)$/i;
+const ASSET_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
 async function loadVault(root, assets) {
   const out = [];
   async function walk(dir, prefix) {

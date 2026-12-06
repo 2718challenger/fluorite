@@ -618,7 +618,7 @@
   var BASE = { size: 1000 };
   var HEADINGS = { H1: [1800, 1400, 600], H2: [1500, 1200, 500], H3: [1300, 1000, 400], H4: [1150, 800, 300], H5: [1050, 600, 200], H6: [1000, 600, 200] };
   var BLOCK_TAGS = set('P DIV H1 H2 H3 H4 H5 H6 UL OL LI BLOCKQUOTE PRE TABLE HR SECTION ARTICLE HEADER FOOTER ASIDE NAV FIGURE FIGCAPTION DETAILS SUMMARY DL DT DD MAIN THEAD TBODY TFOOT TR TD TH');
-  var SKIP = set('SCRIPT STYLE SVG BUTTON TEMPLATE IFRAME VIDEO AUDIO');
+  var SKIP = set('SCRIPT STYLE SVG BUTTON TEMPLATE IFRAME');
 
   function Builder(doc) { this.doc = doc; this.paras = []; this.buf = []; }
   Builder.prototype = {
@@ -646,6 +646,7 @@
         return;
       }
       if (tag === 'BR') { this.buf.push({ t: 'br' }); return; }
+      if (tag === 'AUDIO' || tag === 'VIDEO') { var mt = (el.getAttribute('title') || '').split('/').pop(); this.buf.push({ t: 'text', s: '[' + (tag === 'AUDIO' ? '소리' : '영상') + (mt ? ': ' + mt : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
       if (tag === 'IMG') { this.buf.push({ t: 'text', s: '[그림' + (el.getAttribute('alt') ? ': ' + el.getAttribute('alt') : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
       if (tag === 'INPUT' && el.type === 'checkbox') { this.buf.push({ t: 'text', s: el.checked ? '☑ ' : '☐ ', f: f }); return; }
       var g = f;

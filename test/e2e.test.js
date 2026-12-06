@@ -1381,6 +1381,45 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => fluorite.files().has('기록/판.md') && fluorite.files().get('기록/판.md').content), '첫 판\n', '알림의 되살리기');
   ok('노트 기록(고치기 전 판, 바뀐 곳, 되돌리기), 지운 노트를 휴지통에서 되살리기');
 
+  // 1.18.2: 이름 바꾸기 링크 · 태그 · 제목 북마크 · 번호 목록 들여쓰기 · 인쇄 · 한글 콜아웃 · 소리 첨부 · 그림 크기
+  const ren = await p.evaluate(async () => {
+    await fluorite.createFile('옮김/원본.md', '# 원본');
+    await fluorite.createFile('옮김 참조.md', '[[옮김/원본]] [가](<옮김/원본.md>) [[원본]]\n```\n[[원본]]\n```');
+    await fluorite.rename('옮김/원본.md', '옮김2/원본.md');
+    const a = fluorite.files().get('옮김 참조.md').content;
+    await fluorite.createFile('태그1.md', '---\ntags: [과목/수학]\n---\n`#코드태그`');
+    await fluorite.createFile('태그2.md', '#과목 #Tag');
+    const uniq = (q) => [...new Set(fluorite.searchVault(q).map((h) => h.path))].sort().join(',');
+    return { a, sub: uniq('tag:과목'), code: uniq('tag:코드태그') };
+  });
+  assert.strictEqual(ren.a, '[[옮김2/원본]] [가](<옮김2/원본.md>) [[원본]]\n```\n[[원본]]\n```', '폴더를 적은 링크·꺾쇠 링크는 새 경로로, 코드 안은 그대로');
+  assert.strictEqual(ren.sub, '태그1.md,태그2.md', '#과목 은 #과목/수학 도 포함');
+  assert.strictEqual(ren.code, '', '코드 안의 #태그 는 태그가 아님');
+  assert.deepStrictEqual(await p.evaluate(async () => { await fluorite.createFile('Case.md', 'a'); await fluorite.createFile('케이스.md', 'b'); return [await fluorite.rename('케이스.md', 'case.md'), await fluorite.rename('Case.md', 'CASE.md')]; }), [null, 'CASE.md'], '대소문자만 다른 이름은 겹침으로 (대소문자만 바꾸기는 됨)');
+  await p.evaluate(() => { fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
+  await setDoc('# 첫\n글\n## 둘째\n여기'); await p.evaluate(() => fluorite.runCommand('bookmark:heading'));
+  assert.ok((await p.evaluate(() => fluorite.files().size)) && (await p.evaluate(() => { fluorite.runCommand('view:bookmarks'); return [...document.querySelectorAll('.bookmark-item')].map((e) => e.textContent).join('|'); })).includes('둘째'), '커서가 있는 제목 북마크');
+  await p.evaluate(() => { fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
+  await setDoc('1. 가\n2. 나\n3. 다'); await p.keyboard.press('Tab');
+  assert.strictEqual(await docNow(), '1. 가\n2. 나\n\t1. 다', '번호 목록 들여쓰기 → 1.');
+  await p.keyboard.press('Shift+Tab');
+  assert.strictEqual(await docNow(), '1. 가\n2. 나\n3. 다', '내어쓰기 → 3.');
+  const pr = await p.evaluate(async () => {
+    await fluorite.createFile('한글 콜아웃.md', '> [!중요] 제목\n> 내용\n\n![[소리.mp3]]\n\n![설명|40](그림.png)');
+    fluorite.open('한글 콜아웃.md'); fluorite.runCommand('view:read'); await new Promise((r) => setTimeout(r, 300));
+    const pv = document.querySelector('#preview');
+    return { callout: (pv.querySelector('.callout') || {}).dataset?.callout, img: +(pv.querySelector('img[alt="설명"]') || { getAttribute: () => 0 }).getAttribute('width') };
+  });
+  assert.deepStrictEqual(pr, { callout: 'tip', img: 40 }, '[!중요] → tip 콜아웃, ![설명|40] 크기');
+  await p.evaluate(async () => { await fluorite.createFile('별칭 노트.md', '---\naliases: [calculus]\n---\n본문'); });
+  await p.keyboard.press('Escape'); await p.keyboard.press('Control+o'); await p.waitForTimeout(150); await p.keyboard.type('calcul', { delay: 15 }); await p.waitForTimeout(200);
+  assert.ok((await p.evaluate(() => [...document.querySelectorAll('[role=option], .modal-item, .suggestion-item, .prompt-item')].map((e) => e.textContent).join('|'))).includes('calculus ↳ 별칭 노트'), '빠른 전환기에서 별칭으로 찾기');
+  await p.keyboard.press('Escape');
+  await p.emulateMedia({ media: 'print' });
+  assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
+  await p.emulateMedia({ media: 'screen' });
+  ok('이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
