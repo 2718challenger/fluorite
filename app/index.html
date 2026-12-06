@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#1e1e1e">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Fluorite">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob: file:; media-src * data: blob:; font-src 'self' data:; connect-src 'self'">
+  <title>Fluorite</title>
+  <meta name="description" content="Fluorite — 형광펜이 태어난 광물 형석의 이름을 딴 마크다운 노트 앱">
+  <link rel="icon" href="build/icon.svg">
+  <link rel="stylesheet" href="js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="css/fluorite.css">
+</head>
+<body>
+  <!-- 데스크톱 앱에서만 보이는 제목 표시줄 (창 버튼은 운영체제가 오른쪽에 그린다) -->
+  <div class="titlebar" id="titlebar">
+    <div class="titlebar-inner">
+      <img class="titlebar-icon" src="build/icon.svg" alt="">
+      <span class="titlebar-text" id="titlebar-text">Fluorite</span>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <!-- 왼쪽 리본 -->
+    <nav class="ribbon" aria-label="리본">
+      <button class="ribbon-btn" data-cmd="app:toggle-left-sidebar" data-icon="panel-left" title="왼쪽 사이드바"></button>
+      <button class="ribbon-btn" data-cmd="switcher:open" data-icon="file" title="빠른 전환기"></button>
+      <button class="ribbon-btn" data-cmd="search:vault" data-icon="search" title="보관함 전체 검색"></button>
+      <button class="ribbon-btn" data-cmd="graph:open" data-icon="graph" title="그래프 보기"></button>
+      <button class="ribbon-btn" data-cmd="palette:open" data-icon="command" title="명령 팔레트"></button>
+      <button class="ribbon-btn" data-cmd="note:daily" data-icon="calendar" title="오늘의 노트"></button>
+      <button class="ribbon-btn" data-cmd="note:new" data-icon="file-plus" title="새 노트"></button>
+      <div class="ribbon-spacer"></div>
+      <button class="ribbon-btn" data-cmd="vault:menu" data-icon="vault" title="보관함 관리"></button>
+      <button class="ribbon-btn" data-cmd="help:syntax" data-icon="help" title="Fluorite 문법 안내"></button>
+      <button class="ribbon-btn" data-cmd="app:toggle-theme" data-icon="theme" title="테마 전환"></button>
+      <button class="ribbon-btn" data-cmd="app:settings" data-icon="settings" title="설정"></button>
+    </nav>
+
+    <!-- 왼쪽 사이드바: 파일 탐색기 -->
+    <aside class="sidebar sidebar-left" id="left">
+      <div class="nav-header">
+        <div class="nav-buttons">
+          <button class="icon-btn" data-cmd="note:new" data-icon="file-plus" title="새 노트"></button>
+          <button class="icon-btn" data-cmd="folder:new" data-icon="folder-plus" title="새 폴더"></button>
+          <button class="icon-btn" data-cmd="explorer:collapse" data-icon="collapse" title="모두 접기"></button>
+        </div>
+      </div>
+      <div class="file-tree" id="tree" role="tree" tabindex="-1"></div>
+      <button class="vault-switch" id="vault-name" data-cmd="vault:menu" title="보관함 전환"></button>
+      <div class="drop-hint">.md 파일을 끌어다 놓으면 보관함으로 가져옵니다</div>
+    </aside>
+
+    <!-- 본문 -->
+    <main class="workspace">
+      <div class="tab-bar" id="tabs" role="tablist" aria-label="탭"></div>
+      <header class="view-header">
+        <button class="icon-btn mobile-only" data-cmd="app:toggle-left-sidebar" data-icon="menu" title="메뉴"></button>
+        <div class="nav-btns">
+          <button class="icon-btn" data-cmd="nav:back" data-icon="arrow-left" title="뒤로"></button>
+          <button class="icon-btn" data-cmd="nav:forward" data-icon="arrow-right" title="앞으로"></button>
+        </div>
+        <div class="breadcrumb" id="crumb"></div>
+        <div class="view-actions" role="tablist" aria-label="보기 방식">
+          <button class="icon-btn" data-mode="edit" data-icon="pencil" title="편집 보기"></button>
+          <button class="icon-btn" data-mode="split" data-icon="columns" title="분할 보기"></button>
+          <button class="icon-btn" data-mode="read" data-icon="book" title="읽기 보기"></button>
+          <button class="icon-btn" data-cmd="app:toggle-right-sidebar" data-icon="panel-right" title="오른쪽 사이드바"></button>
+          <button class="icon-btn mobile-only" data-cmd="palette:open" data-icon="command" title="명령 팔레트"></button>
+        </div>
+      </header>
+
+      <div class="view-content" id="view" data-mode="split">
+        <section class="pane pane-editor" id="editor-pane">
+          <div class="sizer">
+            <textarea class="inline-title" id="title" rows="1" spellcheck="false" aria-label="노트 제목"></textarea>
+            <div class="editor-host" id="editor"></div>
+          </div>
+        </section>
+        <section class="pane pane-preview" id="preview-pane">
+          <div class="sizer">
+            <h1 class="inline-title is-static" id="title-read"></h1>
+            <article class="markdown-preview" id="preview"></article>
+          </div>
+        </section>
+        <div class="empty-state" id="empty">
+          <p class="empty-title">열린 파일이 없습니다</p>
+          <button class="link-btn" data-cmd="note:new">새 노트 만들기 <span class="hk" data-hk="note:new"></span></button>
+          <button class="link-btn" data-cmd="switcher:open">파일로 이동 <span class="hk" data-hk="switcher:open"></span></button>
+          <button class="link-btn" data-cmd="palette:open">명령 팔레트 <span class="hk" data-hk="palette:open"></span></button>
+        </div>
+      </div>
+
+      <!-- 휴대폰: 키보드 위 편집 도구 (편집기에 커서가 있을 때만) -->
+      <div class="mobile-toolbar" id="mobile-toolbar" role="toolbar" aria-label="편집 도구">
+        <button data-cmd="editor:undo" data-icon="undo" title="실행 취소"></button>
+        <button data-cmd="editor:redo" data-icon="redo" title="다시 실행"></button>
+        <button data-cmd="editor:outdent" data-icon="outdent" title="내어쓰기"></button>
+        <button data-cmd="editor:indent" data-icon="indent" title="들여쓰기"></button>
+        <button data-cmd="fmt:task" data-icon="check-square" title="할 일"></button>
+        <button data-cmd="fmt:bold" data-icon="bold" title="굵게"></button>
+        <button data-cmd="fmt:highlight" data-icon="highlighter" title="형광펜"></button>
+        <button data-cmd="fmt:wikilink" data-icon="brackets" title="노트 링크 [[ ]]"></button>
+        <button data-cmd="fmt:math" data-icon="sigma" title="수식 $ $"></button>
+        <button data-cmd="latex:expand" data-icon="wand" title="수식 스니펫 펼치기 (sum, @a …)"></button>
+        <button data-cmd="latex:symbols" data-icon="hash" title="수식 기호 넣기"></button>
+        <button data-cmd="fmt:code" data-icon="code" title="인라인 코드"></button>
+        <button data-cmd="fmt:callout" data-icon="callout" title="콜아웃"></button>
+        <button data-cmd="palette:open" data-icon="command" title="명령 팔레트"></button>
+        <button data-cmd="editor:hide-keyboard" data-icon="keyboard" title="키보드 닫기"></button>
+      </div>
+      <footer class="status-bar" id="status"></footer>
+    </main>
+
+    <!-- 오른쪽 사이드바: 개요 / 백링크 -->
+    <aside class="sidebar sidebar-right" id="right">
+      <div class="nav-header">
+        <div class="nav-buttons sidebar-tabs" role="tablist">
+          <button class="icon-btn" data-rtab="outline" data-icon="list" title="개요"></button>
+          <button class="icon-btn" data-rtab="backlinks" data-icon="link" title="백링크"></button>
+          <button class="icon-btn" data-rtab="outgoing" data-icon="link-out" title="나가는 링크"></button>
+          <button class="icon-btn" data-rtab="bookmarks" data-icon="bookmark" title="북마크"></button>
+        </div>
+      </div>
+      <div class="sidebar-pane" id="rpane"></div>
+    </aside>
+  </div>
+
+  <!-- 모달 / 메뉴 / 알림 -->
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="prompt" role="dialog" aria-modal="true">
+      <div class="prompt-input-wrap">
+        <input class="prompt-input" id="modal-input" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="prompt-results" id="modal-list" role="listbox"></div>
+      <div class="prompt-instructions" id="modal-help"></div>
+    </div>
+  </div>
+  <div class="modal-backdrop settings-backdrop" id="settings" hidden>
+    <div class="settings-modal" role="dialog" aria-modal="true" aria-label="설정">
+      <nav class="settings-nav" id="settings-nav"></nav>
+      <div class="settings-body" id="settings-body"></div>
+      <button class="icon-btn settings-close" title="닫기 (Esc)" aria-label="닫기">
+        <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="menu" id="menu" hidden></div>
+  <div class="notices" id="notices" aria-live="polite"></div>
+
+  <script src="js/vendor/markdown-it.min.js"></script>
+  <script src="js/vendor/markdown-it-footnote.min.js"></script>
+  <script src="js/vendor/katex/katex.min.js"></script>
+  <script src="js/vendor/katex/mhchem.min.js"></script>
+  <script src="js/vendor/editor.bundle.js"></script>
+  <script src="js/graph.js"></script>
+  <script src="js/syntax.js"></script>
+  <script src="js/vendor/hwpx-skeleton.js"></script>
+  <script src="js/hwp.js"></script>
+  <script src="js/omml.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/doc-style.js"></script>
+  <script src="js/welcome.js"></script>
+  <script src="js/manual.js"></script>
+  <script src="js/web.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

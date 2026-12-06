@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Obsidian 문법 – Fluorite 안내서</title>
+  <meta name="description" content="색 이름: red 빨강 · orange 주황 · yellow 노랑 · green 초록 · cyan 청록 · blue 파랑 · purple 보라 · pink 분홍 · gray 회색, 또는 #색상코드 . Ctrl+Shift+H 는 기본색, Ctrl+Alt+H 는 색 고르기">
+  <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../assets/icon.svg">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../app/js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body class="is-guide">
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="../" aria-label="Fluorite 처음으로">
+        <img src="../assets/icon.svg" alt="" width="28" height="28">
+        <span>Fluorite</span>
+      </a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-menu"><span class="menu-icon" aria-hidden="true"></span><span class="menu-label">메뉴</span></button>
+    </div>
+  </header>
+  <div class="drawer-scrim" aria-hidden="true"></div>
+  <nav class="drawer" id="site-menu" aria-label="사이트 메뉴">
+    <div class="drawer-head">
+      <span class="drawer-title">메뉴</span>
+      <button class="drawer-close" type="button"><span class="sr">메뉴 닫기</span><span aria-hidden="true">×</span></button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h2 class="drawer-h">둘러보기</h2>
+        <ul>
+          <li><a href="../">처음 화면</a></li>
+          <li><a href="../#features">기능</a></li>
+          <li><a href="../#download">다운로드</a></li>
+          <li><a href="../#start">처음 시작하기</a></li>
+          <li><a href="../#faq">자주 묻는 질문</a></li>
+        </ul>
+      </section>
+      <section class="drawer-sec drawer-guide">
+        <h2 class="drawer-h"><a href="../guide/">안내서</a></h2>
+        <p class="drawer-note">사용 설명서와 문법 사전</p>
+          <p class="drawer-sub">시작하기</p>
+          <ul><li><a href="../guide/about.html">Fluorite 는 무엇인가요</a></li><li><a href="../guide/screen.html">화면 둘러보기</a></li><li><a href="../guide/notes.html">노트와 폴더 다루기</a></li><li><a href="../guide/views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul>
+          <p class="drawer-sub">쓰기</p>
+          <ul><li><a href="../guide/markdown.html">마크다운 첫걸음</a></li><li><a href="../guide/math.html">수식(LaTeX) 처음 쓰기</a></li></ul>
+          <p class="drawer-sub">정리와 내보내기</p>
+          <ul><li><a href="../guide/links.html">노트를 찾고 서로 잇기</a></li><li><a href="../guide/export.html">저장과 내보내기 (PDF · Word · 한글)</a></li><li><a href="../guide/settings.html">설정 바꾸기</a></li></ul>
+          <p class="drawer-sub">도움말</p>
+          <ul><li><a href="../guide/faq.html">자주 묻는 질문</a></li><li><a href="../guide/shortcuts.html">단축키 한눈에 보기</a></li></ul>
+          <p class="drawer-sub">문법 사전</p>
+          <ul><li><a href="../guide/syntax-basic.html">기본 문법</a></li><li><a href="../guide/syntax-code.html">코드</a></li><li><a href="../guide/syntax-math.html">수식 (LaTeX)</a></li><li><a href="../guide/syntax-tables.html">표 · 각주</a></li><li><a href="../guide/syntax-obsidian.html" aria-current="page">Obsidian 문법</a></li><li><a href="../guide/syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="../guide/syntax-html.html">HTML · 특수 문자</a></li></ul>
+      </section>
+      <section class="drawer-sec">
+        <ul class="drawer-out">
+          <li><a href="../app/">웹 앱 열기</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite">GitHub</a></li>
+        </ul>
+      </section>
+    </div>
+  </nav>
+  <div class="wrap guide">
+    <aside class="g-side" aria-label="안내서 차례">
+      <div class="g-search" role="search">
+        <label class="sr" for="g-q">안내서에서 찾기</label>
+        <input id="g-q" type="search" placeholder="안내서에서 찾기" autocomplete="off" spellcheck="false" aria-controls="g-results">
+        <kbd class="g-search-key" aria-hidden="true">/</kbd>
+        <div class="g-results" id="g-results" hidden></div>
+      </div>
+      <details class="g-toggle" open>
+        <summary>차례</summary>
+        <nav class="g-nav"><a class="g-home" href="./">안내서 처음</a><div class="g-group"><p class="g-group-name">시작하기</p><ul><li><a href="about.html">Fluorite 는 무엇인가요</a></li><li><a href="screen.html">화면 둘러보기</a></li><li><a href="notes.html">노트와 폴더 다루기</a></li><li><a href="views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul></div><div class="g-group"><p class="g-group-name">쓰기</p><ul><li><a href="markdown.html">마크다운 첫걸음</a></li><li><a href="math.html">수식(LaTeX) 처음 쓰기</a></li></ul></div><div class="g-group"><p class="g-group-name">정리와 내보내기</p><ul><li><a href="links.html">노트를 찾고 서로 잇기</a></li><li><a href="export.html">저장과 내보내기 (PDF · Word · 한글)</a></li><li><a href="settings.html">설정 바꾸기</a></li></ul></div><div class="g-group"><p class="g-group-name">도움말</p><ul><li><a href="faq.html">자주 묻는 질문</a></li><li><a href="shortcuts.html">단축키 한눈에 보기</a></li></ul></div><div class="g-group"><p class="g-group-name">문법 사전</p><ul><li><a href="syntax-basic.html">기본 문법</a></li><li><a href="syntax-code.html">코드</a></li><li><a href="syntax-math.html">수식 (LaTeX)</a></li><li><a href="syntax-tables.html">표 · 각주</a></li><li><a href="syntax-obsidian.html" aria-current="page">Obsidian 문법</a></li><li><a href="syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="syntax-html.html">HTML · 특수 문자</a></li></ul></div></nav>
+      </details>
+    </aside>
+    <main id="main" class="g-main">
+      <article class="doc">
+        <p class="g-crumb"><a href="./">안내서</a> <span aria-hidden="true">/</span> 문법 사전</p>
+        <h1>Obsidian 문법</h1>
+<h3 id="형광펜">형광펜<a class="h-link" href="#형광펜" aria-label="이 제목 링크">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>쓰는 법</th>
+<th>결과</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>==형광펜==</code></td>
+<td><mark>형광펜</mark></td>
+</tr>
+<tr>
+<td><code>=={red}빨강==</code></td>
+<td><mark class="hl-red">빨강</mark></td>
+</tr>
+<tr>
+<td><code>=={파랑}파랑==</code></td>
+<td><mark class="hl-blue">파랑</mark></td>
+</tr>
+<tr>
+<td><code>=={#ff8800}주황==</code></td>
+<td><mark class="hl-custom" style="--hl-rgb: 255, 136, 0">주황</mark></td>
+</tr>
+</tbody>
+</table>
+<p>색 이름: red 빨강 · orange 주황 · yellow 노랑 · green 초록 · cyan 청록 · blue 파랑 · purple 보라 · pink 분홍 · gray 회색, 또는 <code>#색상코드</code>.
+<code>Ctrl+Shift+H</code> 는 기본색, <code>Ctrl+Alt+H</code> 는 색 고르기입니다.</p>
+<h3 id="노트-링크">노트 링크<a class="h-link" href="#노트-링크" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">[[노트 이름]]
+[[노트 이름|보일 글자]]
+[[노트 이름#제목]]
+[[노트 이름#^블록ID]]
+</code></pre>
+<ul>
+<li>없는 노트는 흐린 색으로 보이고, 누르면 새로 만들어집니다.</li>
+<li><code>[[</code> 를 치면 노트 이름 자동완성이 뜹니다. 한글 초성(<code>[[ㅁㅂ</code>)으로도 찾습니다.</li>
+<li>노트 이름을 바꾸면 다른 노트의 링크도 함께 고쳐집니다.</li>
+</ul>
+<h3 id="임베드-다른-노트-그림-넣기">임베드 (다른 노트 · 그림 넣기)<a class="h-link" href="#임베드-다른-노트-그림-넣기" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">![[노트 이름]]
+![[노트 이름#제목]]
+![[그림.png]]
+![[그림.png|300]]
+![[책.pdf]]
+</code></pre>
+<p><code>[[책.pdf#page=3]]</code> 처럼 쪽을 붙이면 PDF 보기가 그 쪽에서 열립니다.</p>
+<p>그림을 붙여 넣거나(<code>Ctrl+V</code>) 끌어다 놓으면 <code>첨부</code> 폴더에 저장되고 <code>![[그림.png]]</code> 가 들어갑니다.</p>
+<h3 id="콜아웃">콜아웃<a class="h-link" href="#콜아웃" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">&gt; [!note] 제목
+&gt; 내용
+
+&gt; [!tip]- 접힌 상태로 시작
+&gt; 눌러야 보입니다.
+
+&gt; [!example] 바깥
+&gt; &gt; [!bug] 안쪽 콜아웃
+&gt; &gt; 겹쳐 쓸 수 있습니다.
+</code></pre>
+<div class="callout" data-callout="note" style="--callout-color: 2, 122, 255"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3.5"/></svg></span><span class="callout-title-inner">제목</span></div><div class="callout-content">
+<p>내용</p>
+</div></div>
+<details class="callout is-collapsible" data-callout="tip" style="--callout-color: 83, 223, 221"><summary class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/></svg></span><span class="callout-title-inner">접힌 상태로 시작</span></summary><div class="callout-content">
+<p>눌러야 보입니다.</p>
+</div></details>
+<div class="callout" data-callout="example" style="--callout-color: 120, 82, 238"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.2L5 18.6A1.8 1.8 0 0 0 6.6 21h10.8a1.8 1.8 0 0 0 1.6-2.4L14 9.2V3"/><path d="M7.6 15h8.8"/></svg></span><span class="callout-title-inner">바깥</span></div><div class="callout-content">
+<div class="callout" data-callout="bug" style="--callout-color: 233, 49, 71"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="14" rx="5" ry="6.5"/><path d="M12 7.5V20.5M7.2 12H3M16.8 12H21M7.8 17.5 4.5 19.5M16.2 17.5l3.3 2M9.2 7.8 7.2 4.5M14.8 7.8l2-3.3"/></svg></span><span class="callout-title-inner">안쪽 콜아웃</span></div><div class="callout-content">
+<p>겹쳐 쓸 수 있습니다.</p>
+</div></div>
+</div></div>
+<p>종류: note · info · tip · success · question · warning · danger · bug · example · quote · abstract · todo · failure
+(<code>-</code> 는 접혀서, <code>+</code> 는 펼쳐져서 시작)</p>
+<h3 id="태그">태그<a class="h-link" href="#태그" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">#과제 #수학/미적분
+</code></pre>
+<p><a href="#" class="tag" data-tag="과제">#과제</a> <a href="#" class="tag" data-tag="수학/미적분">#수학/미적분</a></p>
+<p>누르면 같은 태그가 붙은 노트 목록이 나옵니다.</p>
+<h3 id="주석-보이지-않는-글">주석 (보이지 않는 글)<a class="h-link" href="#주석-보이지-않는-글" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">보이는 글 %%보이지 않는 글%% 보이는 글
+
+%%
+여러 줄 주석도
+됩니다.
+%%
+</code></pre>
+<p>보이는 글  보이는 글</p>
+<p>읽기 보기, PDF, 내보내기에서는 주석이 빠집니다. <code>Ctrl+/</code> 로 넣습니다.</p>
+<h3 id="블록-id">블록 ID<a class="h-link" href="#블록-id" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">이 문단을 다른 곳에서 가리키고 싶습니다. ^key-point
+
+[[#^key-point|위 문단으로 가기]]
+</code></pre>
+<p>이 문단을 다른 곳에서 가리키고 싶습니다. <span class="block-id" id="^key-point" data-block-id="key-point"></span></p>
+<p><span class="wikilink">위 문단으로 가기</span></p>
+<h3 id="속성-yaml-머리말">속성 (YAML 머리말)<a class="h-link" href="#속성-yaml-머리말" aria-label="이 제목 링크">#</a></h3>
+<p>노트 <strong>맨 앞</strong>에 <code>---</code> 두 줄 사이로 <code>키: 값</code> 을 적으면 속성이 됩니다 (Obsidian 의 Properties). 읽기 보기와 편집기(커서가 밖에 있을 때)에서 표로 보이고, 커서를 넣으면 원문을 고칩니다.</p>
+<pre><code class="language-md">---
+tags: [수학, 과제]
+aliases:
+  - 미적분 노트
+완료: false
+참고: &quot;[[다른 노트]]&quot;
+---
+</code></pre>
+<ul>
+<li><code>tags</code> (또는 <code>태그</code>): 태그 목록·<code>tag:</code> 검색에 들어갑니다.</li>
+<li><code>aliases</code> (또는 <code>별칭</code>): <code>[[미적분 노트]]</code> 처럼 별칭으로도 이 노트를 링크할 수 있습니다.</li>
+<li><code>true</code>/<code>false</code> 는 체크박스, <code>[[링크]]</code> 와 <code>https://…</code> 는 누를 수 있는 링크로 보입니다.</li>
+<li>명령 팔레트의 <strong>속성 추가</strong>로 만들고, 설정 → 편집기 → 속성 보기에서 숨기거나 원문으로 둘 수 있습니다.</li>
+<li>안이 <code>키: 값</code> 모양이 아니면(예: <code>---</code> 사이에 그냥 문장) 속성이 아니라 CommonMark 그대로 가로줄·제목이 됩니다.</li>
+</ul>
+<h3 id="템플릿">템플릿<a class="h-link" href="#템플릿" aria-label="이 제목 링크">#</a></h3>
+<p>설정 → 파일과 링크 → 템플릿에서 정한 폴더(기본 <code>템플릿</code>)의 노트를 <strong>템플릿 넣기</strong> 명령(또는 <code>/템플릿</code>)으로 커서 자리에 넣습니다.</p>
+<table>
+<thead>
+<tr>
+<th>쓰는 글</th>
+<th>바뀌는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{{title}}</code></td>
+<td>지금 노트 이름</td>
+</tr>
+<tr>
+<td><code>{{date}}</code> · <code>{{time}}</code></td>
+<td>오늘 날짜 · 지금 시각 (설정의 형식)</td>
+</tr>
+<tr>
+<td><code>{{date:YYYY년 M월 D일 (ddd)}}</code> · <code>{{time:HH:mm:ss}}</code></td>
+<td>직접 정한 형식</td>
+</tr>
+</tbody>
+</table>
+<p>템플릿에 속성이 있으면 노트에 없는 키만 합칩니다. 오늘의 노트 템플릿에서도 같은 변수를 씁니다.</p>
+<h3 id="명령">/ 명령<a class="h-link" href="#명령" aria-label="이 제목 링크">#</a></h3>
+<p>줄 처음이나 띄어쓰기 뒤에서 <code>/</code> 를 치면 명령 목록이 뜹니다. <code>/표</code> → 표 넣기, <code>/콜아웃</code>, <code>/제목 2</code>, <code>/템플릿</code>, <code>/수식 기호</code> … (한글 초성도 됩니다: <code>/ㅍ</code>). 주소(<code>https://…</code>) 안의 <code>/</code> 에서는 뜨지 않습니다.</p>
+
+      </article>
+        <nav class="g-pager" aria-label="앞뒤 장">
+          <a class="g-prev" href="syntax-tables.html"><span>이전</span>표 · 각주</a>
+          <a class="g-next" href="syntax-fluorite.html"><span>다음</span>Fluorite 만의 문법</a>
+        </nav>
+      <p class="g-edit"><a href="https://github.com/2718challenger/fluorite/blob/main/Fluorite%20%EB%AC%B8%EB%B2%95%20%EC%A0%95%EB%A6%AC.md">이 내용의 원문 보기</a> · 앱에서는 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”로 같은 글을 엽니다.</p>
+    </main>
+    <aside class="g-toc" aria-label="이 페이지에서">
+      <p class="g-toc-title">이 페이지에서</p>
+      <ul><li><a href="#형광펜">형광펜</a></li><li><a href="#노트-링크">노트 링크</a></li><li><a href="#임베드-다른-노트-그림-넣기">임베드 (다른 노트 · 그림 넣기)</a></li><li><a href="#콜아웃">콜아웃</a></li><li><a href="#태그">태그</a></li><li><a href="#주석-보이지-않는-글">주석 (보이지 않는 글)</a></li><li><a href="#블록-id">블록 ID</a></li><li><a href="#속성-yaml-머리말">속성 (YAML 머리말)</a></li><li><a href="#템플릿">템플릿</a></li><li><a href="#명령">/ 명령</a></li></ul>
+    </aside>
+  </div>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src="../assets/icon.svg" alt="" width="22" height="22">
+        <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
+      </div>
+      <nav class="foot-nav" aria-label="바닥글">
+        <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
+        <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
+        <a href="../app/">웹 앱</a>
+      </nav>
+      <p class="foot-legal">KaTeX, markdown-it, CodeMirror(MIT), python-hwpx 의 문서 틀(Apache-2.0)을 씁니다.</p>
+    </div>
+  </footer>
+  <script src="../nav.js"></script>
+  <script src="guide.js"></script>
+</body>
+</html>
