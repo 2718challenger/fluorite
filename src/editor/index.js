@@ -599,6 +599,11 @@ function buildLivePreview(state, opts, range) {
     const marks = n.getChildren('CodeMark');
     const closed = marks.length >= 2 && last.number > first.number;
     const isActive = active(first.from, last.to) || !closed;
+    // ```graph · ```mermaid 는 커서가 없으면 그림으로 (읽기 보기와 같은 결과)
+    if (!isActive && /^(graph|그래프|plot|mermaid)$/i.test(lang) && (!n.parent || n.parent.name === 'Document')) {
+      add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-diagram markdown-preview', 'div') }), true);
+      return;
+    }
     const label = lang ? languageLabel(lang) : '';
     const innerFirst = first.number + 1, innerLast = closed ? last.number - 1 : last.number;
     const showFences = isActive || innerLast < innerFirst;

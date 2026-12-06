@@ -1,7 +1,7 @@
 {
   "name": "fluorite",
   "productName": "Fluorite",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Fluorite — Obsidian 감성의 마크다운 노트 앱",
   "author": "Fluorite",
   "license": "MIT",
@@ -46,7 +46,9 @@
     "electron-builder": "26.18.1",
     "esbuild": "0.28.2",
     "katex": "0.19.1",
-    "markdown-it": "14.3.3"
+    "markdown-it": "14.3.3",
+    "mermaid": "^12.4.1",
+    "pdfjs-dist": "^5.7.284"
   },
   "build": {
     "appId": "app.fluorite.notes",

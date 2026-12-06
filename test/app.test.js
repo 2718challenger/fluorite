@@ -79,7 +79,7 @@ const path = require('path');
   ok('그림 붙여넣기 → 첨부/' + pasted[0] + ', 같은 이름은 “결정 1.png”, 노트에 ![[...]] 삽입');
 
   // PDF · Word 내보내기
-  await win.evaluate(() => { const v = window.fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n# 제목\n\n| 가 | 나 |\n|---|---|\n| ==형광== | $x^2$ |\n\n각주[^1]\n\n[^1]: 각주 내용\n\n> [!tip] 팁\n> 콜아웃\n' } }); });
+  await win.evaluate(() => { const v = window.fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n# 제목\n\n| 가 | 나 |\n|---|---|\n| ==형광== | $x^2$ |\n\n각주[^1]\n\n[^1]: 각주 내용\n\n> [!tip] 팁\n> 콜아웃\n\n$$\n\\frac{a}{b}\n$$\n' } }); });
   await win.waitForTimeout(900);
   await win.evaluate(() => window.fluorite.runCommand('export:pdf'));
   await win.waitForFunction(() => /PDF 로 저장했습니다/.test(document.body.textContent), null, { timeout: 30000 });
@@ -92,7 +92,19 @@ const path = require('path');
   assert.strictEqual(docx.slice(0, 2).toString(), 'PK');
   const docXml = require('child_process').execFileSync('unzip', ['-p', path.join(saveDir, '앱 테스트2.docx'), 'word/document.xml']).toString();
   assert.ok(docXml.includes('제목') && docXml.includes('형광') && docXml.includes('<w:tbl>') && docXml.includes('콜아웃'), docXml.slice(0, 300));
-  ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃 포함');
+  assert.ok(docXml.includes('xmlns:m=') && (docXml.match(/<m:oMath>/g) || []).length >= 2 && docXml.includes('<m:oMathPara>') && docXml.includes('<m:f>') && !docXml.includes('⟦M'), 'Word 수식(OMML)');
+  ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃, 수식은 Word 수식(OMML)');
+
+  // PDF 보기: 보관함 폴더의 PDF 를 열어 글자 층까지
+  await win.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    await window.fluorite.attachFiles([new File([bytes], '교재.pdf', { type: 'application/pdf' })], null, false);
+    await window.fluorite.openPdf('교재.pdf', 2);
+  }, fs.readFileSync(path.join(__dirname, 'fixtures/sample.pdf')).toString('base64'));
+  await win.waitForSelector('.pdf-pg[data-page="2"] .textLayer span', { timeout: 30000 });
+  assert.ok(await win.evaluate(() => document.querySelector('.pdf-pg[data-page="2"] .textLayer').textContent.includes('mitochondria')));
+  await win.evaluate(() => window.fluorite.closePdf());
+  ok('PDF 보기: 보관함 폴더의 PDF 를 열고 쪽 글자 읽기');
   await win.evaluate(() => window.fluorite.runCommand('export:hwpx'));
   await win.waitForFunction(() => /한글 문서로 저장했습니다/.test(document.body.textContent), null, { timeout: 30000 });
   const hwpxPath = path.join(saveDir, '앱 테스트2.hwpx');

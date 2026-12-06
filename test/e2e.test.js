@@ -1305,6 +1305,42 @@ const url = require('url');
   assert.ok((await fileList()).includes('옮길 노트.md'), '빈 곳에 놓으면 맨 위로');
   ok('사용 설명서(처음 쓰는 분께) 열기, 파일 목록에서 노트·폴더를 끌어서 옮기기');
 
+  // 화학식 · 함수 그래프 · Mermaid (읽기 보기와 편집기)
+  await p.evaluate(async () => { await fluorite.createFile('과학/그림 노트.md', '# 그림\n\n$\\ce{2H2 + O2 -> 2H2O}$\n\n```graph\ny = x^2\n```\n\n```mermaid\nflowchart LR\n  A[빛] --> B[광합성]\n```\n\n끝\n'); fluorite.open('과학/그림 노트.md'); fluorite.runCommand('view:read'); });
+  await p.waitForSelector('#preview .fl-mermaid svg', { timeout: 20000 });
+  assert.ok(await p.evaluate(() => !!document.querySelector('#preview .katex .mord') && !document.querySelector('#preview .katex-error')), '화학식');
+  assert.ok(await p.evaluate(() => !!document.querySelector('#preview .fl-graph svg path')), '함수 그래프');
+  assert.ok(await p.evaluate(() => document.querySelector('#preview .fl-mermaid svg').textContent.includes('광합성')), 'Mermaid');
+  await p.evaluate(() => fluorite.runCommand('view:edit'));
+  await p.waitForTimeout(400);
+  assert.ok(await p.evaluate(() => document.querySelectorAll('.cm-fl-diagram').length >= 2), '편집기 안에서도 그래프·다이어그램');
+  ok('화학식(\\ce), 함수 그래프(```graph), Mermaid 다이어그램 – 읽기 보기와 편집기');
+
+  // 노트 기록: 고치기 전 내용이 남고 되돌릴 수 있다 · 휴지통: 지운 노트 되살리기
+  await p.evaluate(async () => {
+    await fluorite.createFile('기록/판.md', '첫 판\n');
+    fluorite.open('기록/판.md');
+    fluorite.editor.view.dispatch({ changes: { from: fluorite.editor.view.state.doc.length, insert: '둘째 줄\n' } });
+    await fluorite.flushAll();
+  });
+  await p.waitForTimeout(300);
+  assert.deepStrictEqual(await p.evaluate(async () => (await fluorite.noteHistory.list('기록/판.md')).map((r) => r.content)).then((l) => l.includes('첫 판\n')), true, '고치기 전 판');
+  await p.evaluate(() => fluorite.openHistory('기록/판.md'));
+  await p.waitForSelector('.history-backdrop:not([hidden]) .history-item');
+  assert.ok(await p.evaluate(() => document.querySelector('.history-body .d-line.is-add') !== null), '바뀐 곳 표시');
+  await p.click('.history-restore');
+  await p.waitForTimeout(300);
+  assert.strictEqual(await p.evaluate(() => fluorite.files().get('기록/판.md').content), '첫 판\n', '되돌리기');
+  await p.evaluate(() => fluorite.deletePath('기록/판.md'));
+  await p.waitForTimeout(300);
+  assert.ok(await p.evaluate(() => !fluorite.files().has('기록/판.md')), '지움');
+  const tr = await p.evaluate(async () => (await fluorite.trash.list()).filter((r) => r.path === '기록/판.md').length);
+  assert.ok(tr >= 1, '휴지통에 있음');
+  await p.click('.notice .notice-action');
+  await p.waitForTimeout(400);
+  assert.strictEqual(await p.evaluate(() => fluorite.files().has('기록/판.md') && fluorite.files().get('기록/판.md').content), '첫 판\n', '알림의 되살리기');
+  ok('노트 기록(고치기 전 판, 바뀐 곳, 되돌리기), 지운 노트를 휴지통에서 되살리기');
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

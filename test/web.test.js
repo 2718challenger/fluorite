@@ -69,6 +69,51 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.deepStrictEqual(img, { src: 'blob:', w: 2 }, '그림이 보관함에서 보임');
   ok('그림 넣기 → 첨부 폴더에 저장, 새로고침 뒤에도 표시');
 
+  // PDF: 넣기 → [[x.pdf#page=2]] 로 그 쪽 열기 → 글 고르고 형광펜·메모 → 메모 노트, 다시 열면 형광펜 → 노트에 인용
+  await p.evaluate(async (b64) => {
+    await fluorite.createFile('아이폰/공부.md', '# 공부\n');
+    fluorite.open('아이폰/공부.md');
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    await fluorite.attachFiles([new File([bin], '광합성.pdf', { type: 'application/pdf' })], null, false);
+  }, fs.readFileSync(path.join(__dirname, 'fixtures/sample.pdf')).toString('base64'));
+  await p.waitForTimeout(500);
+  await p.evaluate(() => fluorite.navigate('광합성.pdf#page=2'));
+  await p.waitForSelector('.pdf-pg[data-page="2"] .textLayer span', { timeout: 20000 });
+  assert.strictEqual(await p.inputValue('.pdf-page input'), '2', '#page=2 로 둘째 쪽');
+  const pick = (word) => p.evaluate((w) => {
+    const s = [...document.querySelectorAll('.pdf-pg .textLayer span')].find((x) => x.textContent.includes(w));
+    const t = s.firstChild, i = t.nodeValue.indexOf(w);
+    const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + w.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    s.closest('.pdf-pages').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }, word).then(() => p.waitForSelector('.pdf-pop:not([hidden])', { timeout: 3000 }));
+  await pick('mitochondria');
+  await p.click('.pdf-pop [data-pa="hl"]');
+  await pick('ATP synthesis');
+  await p.click('.pdf-pop [data-pa="memo"]');
+  await p.fill('.pdf-memo-box textarea', '에너지 화폐');
+  await p.click('.pdf-memo-box [data-pa="memo-save"]');
+  await p.waitForTimeout(300);
+  const memoNote = await p.evaluate(() => fluorite.files().get('광합성 메모.md') && fluorite.files().get('광합성 메모.md').content);
+  assert.ok(memoNote && memoNote.includes('> [!quote] [[광합성.pdf#page=2|2쪽]]\n> mitochondria') && memoNote.includes('> ATP synthesis\n\n에너지 화폐'), '메모 노트: ' + memoNote);
+  assert.deepStrictEqual(await p.evaluate(() => fluorite.pdfNotes(fluorite.files().get('광합성 메모.md').content, '광합성.pdf').map((x) => [x.page, x.text, x.memo])),
+    [[2, 'mitochondria', ''], [2, 'ATP synthesis', '에너지 화폐']]);
+  await pick('Second page');
+  await p.click('.pdf-pop [data-pa="quote"]');
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(300);
+  assert.ok(await p.evaluate(() => fluorite.files().get('아이폰/공부.md').content.includes('> Second page\n> — [[광합성.pdf#page=2|2쪽]]')), '노트에 인용');
+  await p.evaluate(() => fluorite.openPdf('광합성.pdf', 2));
+  await p.waitForSelector('.pdf-pg[data-page="2"] .pdf-hl', { timeout: 20000 });
+  assert.ok(await p.$$eval('.pdf-pg[data-page="2"] .pdf-hl', (a) => a.length) >= 2, '다시 열면 형광펜');
+  await p.evaluate(() => fluorite.closePdf());
+  await p.evaluate(() => { fluorite.open('아이폰/공부.md'); fluorite.runCommand('view:read'); });
+  await p.waitForTimeout(300);
+  await p.click('#preview .pdf-embed .markdown-embed-title');
+  await p.waitForSelector('.pdf-backdrop:not([hidden]) .pdf-pg', { timeout: 20000 });
+  await p.evaluate(() => fluorite.closePdf());
+  ok('PDF: 쪽 링크로 열기, 형광펜·메모 → 메모 노트, 다시 열면 형광펜, 노트에 인용, ![[x.pdf]] 카드로 열기');
+
   // 폴더 옮기기 → 노트·그림이 IndexedDB 에서도 옮겨짐 (폴더 이름 바꾸기와 같은 경로)
   await p.evaluate(async () => { await fluorite.createFile('첨부/설명.md', '![[결정.png]]'); });
   await p.setViewportSize({ width: 1100, height: 800 });

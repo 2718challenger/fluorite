@@ -58,7 +58,9 @@ walk(out);
 const hash = crypto.createHash('sha256');
 for (const f of list) hash.update(f).update(fs.readFileSync(path.join(out, f)));
 const cacheName = 'fluorite-' + version + '-' + hash.digest('hex').slice(0, 10);
-const assets = ['./'].concat(list.filter((f) => f !== 'index.html'), ['index.html']);
+// 크고 가끔 쓰는 것(Mermaid·pdf.js)은 미리 받지 않고, 처음 쓸 때 받아 캐시에 넣는다
+const LAZY = /^js\/vendor\/(mermaid\.min\.js|pdfjs\/)/;
+const assets = ['./'].concat(list.filter((f) => f !== 'index.html' && !LAZY.test(f)), ['index.html']);
 fs.writeFileSync(path.join(out, 'sw.js'), `/* Fluorite 웹 앱 서비스 워커 – tools/build-web.js 가 만듦 */
 const CACHE = ${JSON.stringify(cacheName)};
 const ASSETS = ${JSON.stringify(assets)};
@@ -72,8 +74,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).catch(() =>
-    req.mode === 'navigate' ? caches.match('index.html') : Response.error())));
+  const lazy = /\/js\/vendor\/(mermaid\.min\.js|pdfjs\/)/.test(new URL(req.url).pathname);
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
+    if (lazy && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  }).catch(() => req.mode === 'navigate' ? caches.match('index.html') : Response.error())));
 });
 `);
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
