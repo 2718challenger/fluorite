@@ -11,12 +11,14 @@ const vendor = path.join(root, 'js/vendor');
 // syntax.js 는 require('markdown-it') 를 쓴다 – node_modules 없이도 되도록 앱에 든 판으로 돌린다
 const ALIAS = {
   'markdown-it': path.join(vendor, 'markdown-it.min.js'),
-  'markdown-it-footnote': path.join(vendor, 'markdown-it-footnote.min.js')
+  'markdown-it-footnote': path.join(vendor, 'markdown-it-footnote.min.js'),
+  katex: path.join(vendor, 'katex/katex.min.js')
 };
 const resolve0 = Module._resolveFilename;
 Module._resolveFilename = function (req, ...rest) { return ALIAS[req] || resolve0.call(this, req, ...rest); };
 const FluoriteSyntax = require(path.join(root, 'js/syntax.js'));
 const katex = require(path.join(vendor, 'katex/katex.min.js'));
+require(path.join(vendor, 'katex/mhchem.min.js'));   // 화학식 \ce{…} – 같은 katex 에 붙는다
 Module._resolveFilename = resolve0;
 
 const REPO = 'https://github.com/2718challenger/fluorite';

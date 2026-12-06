@@ -628,6 +628,8 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-fl-footnote sup { font-size: .75em; cursor: text; }
 .cm-fl-footnote-label { color: var(--text-faint); }
 .cm-line.cm-fl-footnote-def { color: var(--text-muted); }
+.cm-fl-diagram { padding: 4px 0; white-space: normal; cursor: text; }
+.cm-fl-diagram > * { margin: 0 !important; }
 .cm-fl-table { padding: 4px 0; overflow-x: auto; white-space: normal; cursor: text; }
 .cm-fl-table table { margin: 0; }
 .cm-line.cm-fl-table-src { font-family: var(--font-mono); font-size: .9em; }
@@ -942,6 +944,60 @@ textarea.inline-title { resize: none; overflow: hidden; }
   pointer-events: auto;
 }
 .notice.is-leaving { opacity: 0; transition: opacity .2s; }
+.notice { display: flex; align-items: center; gap: 12px; }
+.notice > span { flex: 1; min-width: 0; }
+.notice-action {
+  flex: none; border: 0; background: none; padding: 2px 0; cursor: pointer;
+  color: var(--text-accent); font: inherit; font-weight: var(--bold-weight);
+}
+.notice-action:hover { text-decoration: underline; }
+
+/* ---------- 노트 기록 ---------- */
+.history-backdrop { align-items: center; padding: 24px; }
+.history-modal {
+  width: min(1040px, 100%); height: min(720px, calc(100vh - 48px));
+  display: flex; flex-direction: column;
+  background: var(--bg-primary); border: 1px solid var(--border-focus); border-radius: var(--radius-l); box-shadow: var(--shadow-l); overflow: hidden;
+}
+.history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--border); }
+.history-title { font-weight: 700; font-size: var(--font-ui-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-main { flex: 1; min-height: 0; display: flex; }
+.history-list { flex: 0 0 240px; overflow-y: auto; border-right: 1px solid var(--border); background: var(--bg-secondary); padding: 8px; }
+.history-item {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 8px 10px; border-radius: var(--radius-s); color: var(--text-normal); cursor: pointer; font: inherit;
+}
+.history-item:hover { background: var(--bg-hover); }
+.history-item.is-selected { background: var(--bg-active); }
+.history-item:focus { outline: none; }
+.history-item:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.history-item-when { font-size: var(--font-ui-small); font-weight: var(--bold-weight); }
+.history-item-meta { font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.d-add { color: var(--color-green, #3fb37f); }
+.d-del { color: var(--color-red, #e5534b); }
+.history-empty { padding: 16px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; }
+.history-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.history-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.history-when { font-weight: var(--bold-weight); }
+.history-stat { color: var(--text-muted); font-size: var(--font-ui-small); flex: 1; min-width: 0; }
+.history-seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; }
+.history-seg button { border: 0; background: transparent; color: var(--text-muted); padding: 4px 10px; font: inherit; font-size: var(--font-ui-small); cursor: pointer; }
+.history-seg button[aria-pressed="true"] { background: var(--bg-active); color: var(--text-normal); }
+.history-body { flex: 1; overflow: auto; padding: 12px 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
+.history-body:focus { outline: none; }
+.history-text { margin: 0; padding: 0 16px; white-space: pre-wrap; word-break: break-word; font: inherit; }
+.d-line { padding: 0 16px 0 36px; position: relative; white-space: pre-wrap; word-break: break-word; }
+.d-line.is-add { background: rgba(63, 179, 127, .14); }
+.d-line.is-del { background: rgba(229, 83, 75, .13); color: var(--text-muted); text-decoration: line-through; text-decoration-color: rgba(229, 83, 75, .5); }
+.d-mark { position: absolute; left: 14px; color: var(--text-faint); text-decoration: none; }
+.d-gap { padding: 2px 36px; color: var(--text-faint); }
+.history-foot { padding: 8px 16px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: var(--font-ui-smaller); }
+@media (max-width: 700px) {
+  .history-backdrop { padding: 0; }
+  .history-modal { height: 100%; border-radius: 0; border: 0; }
+  .history-main { flex-direction: column; }
+  .history-list { flex: 0 0 auto; max-height: 32%; border-right: 0; border-bottom: 1px solid var(--border); }
+}
 
 /* ---------- 좁은 화면 ---------- */
 @media (max-width: 900px) {
@@ -1264,4 +1320,45 @@ body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: env(safe-area
 @media (max-width: 640px) {
   /* 아이폰 Safari 는 16px 보다 작은 입력칸을 누르면 화면을 확대한다 */
   body.is-web input, body.is-web textarea, body.is-web select { font-size: max(16px, 1em); }
+}
+
+/* ---------- PDF 보기 (형광펜·메모) ---------- */
+.pdf-backdrop { align-items: center; padding: 16px; }
+.pdf-modal {
+  position: relative; width: min(1100px, 100%); height: calc(100vh - 32px);
+  display: flex; flex-direction: column;
+  background: var(--bg-primary); border: 1px solid var(--border-focus); border-radius: var(--radius-l); box-shadow: var(--shadow-l); overflow: hidden;
+}
+.pdf-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.pdf-title { font-weight: 700; flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pdf-tools .icon-btn { font-size: 18px; line-height: 1; }
+.pdf-page { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--font-ui-small); font-variant-numeric: tabular-nums; }
+.pdf-page input { width: 52px; text-align: right; }
+.pdf-zoom { min-width: 44px; text-align: center; color: var(--text-muted); font-size: var(--font-ui-small); font-variant-numeric: tabular-nums; }
+.pdf-hint { padding: 4px 18px; color: var(--text-faint); font-size: var(--font-ui-smaller); border-bottom: 1px solid var(--border); }
+.pdf-pages { flex: 1; overflow: auto; background: var(--bg-secondary); padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.pdf-pages:focus { outline: none; }
+.pdf-pg { position: relative; flex: none; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.pdf-pg canvas { display: block; }
+.pdf-hl-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.pdf-hl { position: absolute; background: rgba(255, 214, 0, .42); mix-blend-mode: multiply; border-radius: 2px; }
+.pdf-hl.has-memo { box-shadow: inset 0 -2px 0 rgba(230, 140, 0, .9); }
+.pdf-text { z-index: 2; }
+.pdf-pop, .pdf-memo-box {
+  position: absolute; z-index: 5; display: flex; gap: 2px; padding: 4px;
+  background: var(--bg-primary); border: 1px solid var(--border-focus); border-radius: var(--radius-m); box-shadow: var(--shadow-l);
+}
+.pdf-pop[hidden], .pdf-memo-box[hidden] { display: none; }
+.pdf-pop button { border: 0; background: transparent; color: var(--text-normal); padding: 6px 10px; border-radius: var(--radius-s); font: inherit; font-size: var(--font-ui-small); cursor: pointer; }
+.pdf-pop button:hover, .pdf-pop button:focus-visible { background: var(--bg-hover); }
+.pdf-memo-box { flex-direction: column; width: min(360px, calc(100% - 16px)); gap: 6px; padding: 8px; }
+.pdf-memo-box textarea { width: 100%; resize: vertical; font: inherit; }
+.pdf-memo-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.pdf-embed .markdown-embed-title { cursor: pointer; display: flex; align-items: center; gap: 6px; }
+.pdf-embed-open { margin-left: auto; color: var(--text-accent); font-weight: normal; font-size: var(--font-ui-small); }
+@media (max-width: 700px) {
+  .pdf-backdrop { padding: 0; }
+  .pdf-modal { height: 100%; border-radius: 0; border: 0; }
+  .pdf-hint { display: none; }
 }

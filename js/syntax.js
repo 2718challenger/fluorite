@@ -21,11 +21,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('markdown-it'), require('markdown-it-footnote'));
+    module.exports = factory(require('markdown-it'), require('markdown-it-footnote'), require('./graph.js'));
   } else {
-    root.FluoriteSyntax = factory(root.markdownit, root.markdownitFootnote);
+    root.FluoriteSyntax = factory(root.markdownit, root.markdownitFootnote, root.FluoriteGraph);
   }
-})(typeof self !== 'undefined' ? self : this, function (markdownit, footnote) {
+})(typeof self !== 'undefined' ? self : this, function (markdownit, footnote, graph) {
   'use strict';
 
   /* ------------------------------------------------------------------
@@ -764,6 +764,31 @@
     };
   }
 
+
+  /* ------------------------------------------------------------------
+   * 14. 그림이 되는 코드 블록 (Fluorite 고유)
+   *   ```graph   → 함수 그래프 (js/graph.js 가 SVG 로)
+   *   ```mermaid → 다이어그램 자리. 그리기는 화면 쪽(앱)이 mermaid 로 나중에 한다
+   * ------------------------------------------------------------------ */
+  var GRAPH_LANGS = { graph: 1, '그래프': 1, plot: 1 };
+  function diagrams(md) {
+    var prev = md.renderer.rules.fence;
+    md.renderer.rules.fence = function (tokens, idx, options, env, self) {
+      var t = tokens[idx];
+      var lang = (t.info ? md.utils.unescapeAll(t.info).trim() : '').split(/\s+/)[0].toLowerCase();
+      var line = t.attrGet('data-line'), at = line != null ? ' data-line="' + line + '"' : '';
+      if (GRAPH_LANGS[lang] && graph) {
+        var svg;
+        try { svg = graph.render(t.content); } catch (e) { svg = '<div class="fl-graph fl-graph-error">' + md.utils.escapeHtml(e.message) + '</div>'; }
+        return svg.replace('<div class="fl-graph', '<div' + at + ' class="fl-graph') + '\n';
+      }
+      if (lang === 'mermaid') {
+        return '<div class="fl-mermaid"' + at + '><pre class="fl-mermaid-src">' + md.utils.escapeHtml(t.content) + '</pre></div>\n';
+      }
+      return prev ? prev(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
+    };
+  }
+
   /* ------------------------------------------------------------------
    * 파서 만들기
    * ------------------------------------------------------------------ */
@@ -785,6 +810,7 @@
     frontmatter: true, // 맨 앞 ---\n키: 값\n--- 속성 (Obsidian Properties)
     tables: true,      // 표 | a | b | (GFM, 설정에서 끌 수 있음)
     sourceMap: false,
+    diagrams: true,    // ```graph 함수 그래프, ```mermaid 다이어그램 (Fluorite 고유)
     codeLabels: false, // 코드 블록에 언어 이름 붙이기 (앱 화면용)
     codeLabel: null,   // 언어 이름 → 보일 이름
     katex: null        // KaTeX 객체 (브라우저에서는 window.katex)
@@ -927,6 +953,7 @@
     if (o.math) math(md, o.katex);
     if (o.frontmatter) frontmatter(md);
     if (o.codeLabels) codeLabels(md, o.codeLabel);
+    if (o.diagrams) diagrams(md);
     if (o.sourceMap) sourceMap(md);
     return md;
   }

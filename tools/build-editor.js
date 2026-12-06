@@ -22,7 +22,25 @@ require('esbuild').build({
   fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
   fs.copyFileSync(path.join(kd, 'katex.min.js'), path.join(out, 'katex.min.js'));
   fs.copyFileSync(path.join(kd, 'katex.min.css'), path.join(out, 'katex.min.css'));
+  fs.copyFileSync(path.join(kd, 'contrib/mhchem.min.js'), path.join(out, 'mhchem.min.js'));   // 화학식 \ce{…}
   for (const f of fs.readdirSync(path.join(kd, 'fonts'))) if (f.endsWith('.woff2')) fs.copyFileSync(path.join(kd, 'fonts', f), path.join(out, 'fonts', f));
   fs.copyFileSync(path.join(root, 'node_modules/katex/LICENSE'), path.join(out, 'LICENSE'));
   console.log('복사: js/vendor/katex');
+  // Mermaid (다이어그램) – 처음 쓸 때만 읽는다
+  fs.copyFileSync(path.join(root, 'node_modules/mermaid/dist/mermaid.min.js'), path.join(root, 'js/vendor/mermaid.min.js'));
+  fs.copyFileSync(path.join(root, 'node_modules/mermaid/LICENSE'), path.join(root, 'js/vendor/mermaid.LICENSE'));
+  console.log('복사: js/vendor/mermaid.min.js');
+  // pdf.js (PDF 보기) – ES 모듈을 file:// 에서도 읽히는 일반 스크립트로 묶는다
+  const pd = path.join(root, 'node_modules/pdfjs-dist');
+  const po = path.join(root, 'js/vendor/pdfjs');
+  fs.mkdirSync(po, { recursive: true });
+  const es = require('esbuild');
+  const common = { bundle: true, format: 'iife', minify: true, legalComments: 'none', target: ['chrome120'], logLevel: 'warning' };
+  return Promise.all([
+    es.build(Object.assign({ stdin: { contents: "export * from './pdf.mjs';", resolveDir: path.join(pd, 'build') }, globalName: 'pdfjsLib', outfile: path.join(po, 'pdf.min.js') }, common)),
+    es.build(Object.assign({ entryPoints: [path.join(pd, 'build/pdf.worker.mjs')], outfile: path.join(po, 'pdf.worker.min.js') }, common))
+  ]).then(() => {
+    fs.copyFileSync(path.join(pd, 'LICENSE'), path.join(po, 'LICENSE'));
+    console.log('만듦: js/vendor/pdfjs (text-layer.css 는 저장소에 둔다)');
+  });
 }).catch((e) => { console.error(e); process.exit(1); });

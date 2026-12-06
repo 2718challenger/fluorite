@@ -41,7 +41,8 @@ const LATEX = [
   ['\\lim_{${x \\to 0}}', '\\lim', '극한'], ['\\vec{${}}', '\\vec', '벡터'], ['\\overline{${}}', '\\overline', '윗줄'],
   ['\\hat{${}}', '\\hat', '모자'], ['\\mathrm{${}}', '\\mathrm', '로만체'], ['\\text{${}}', '\\text', '글자'],
   ['\\left( ${} \\right)', '\\left(', '큰 괄호'], ['\\begin{pmatrix}\n${} \\\\\n\\end{pmatrix}', '\\pmatrix', '행렬'],
-  ['\\begin{cases}\n${} \\\\\n\\end{cases}', '\\cases', '경우'], ['\\begin{aligned}\n${} \\\\\n\\end{aligned}', '\\aligned', '정렬']
+  ['\\begin{cases}\n${} \\\\\n\\end{cases}', '\\cases', '경우'], ['\\begin{aligned}\n${} \\\\\n\\end{aligned}', '\\aligned', '정렬'],
+  ['\\ce{${}}', '\\ce', '화학식'], ['\\pu{${}}', '\\pu', '단위']
 ];
 const LATEX_SYMBOLS = ('alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi psi omega ' +
   'Gamma Delta Theta Lambda Pi Sigma Phi Psi Omega infty partial nabla pm mp times div cdot leq geq neq approx equiv sim propto ' +

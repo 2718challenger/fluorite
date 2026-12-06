@@ -148,6 +148,11 @@ function registerIpc() {
   });
 
   // 그림 등 첨부 파일 (붙여넣기·끌어다 놓기)
+  // 첨부 파일 읽기 (PDF 보기)
+  ipcMain.handle('vault:readBinary', async (e, root, rel) => {
+    if (!ASSET_RE.test(rel)) throw new Error('첨부 파일만 읽을 수 있습니다.');
+    return fsp.readFile(resolveInVault(root, rel));
+  });
   ipcMain.handle('vault:writeBinary', async (e, root, rel, data) => {
     if (!ASSET_RE.test(rel)) throw new Error('그림·PDF·소리·영상 파일만 넣을 수 있습니다.');
     const full = resolveInVault(root, rel);
@@ -253,16 +258,26 @@ function registerIpc() {
   });
 
   // Word(.docx) 로 저장
-  ipcMain.handle('export-docx', async (e, html, name) => {
+  ipcMain.handle('export-docx', async (e, html, name, math) => {
     const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
     if (!target) return null;
     // 보관함 그림(file://)은 문서 안에 넣을 수 있게 data URI 로
     const inlined = await inlineFileImages(html);
     const htmlToDocx = require('html-to-docx');
-    const buf = await htmlToDocx(inlined, null, {
+    const make = (h) => htmlToDocx(h, null, {
       title: path.basename(name, '.docx'), creator: 'Fluorite', lang: 'ko-KR',
       font: 'Malgun Gothic', fontSize: 22, table: { row: { cantSplit: true } }, footer: false, pageNumber: false
     });
+    let buf = await make(inlined);
+    // 수식: 자리표시 ⟦M번호⟧ 를 Word 수식(OMML)으로. 실패하면 LaTeX 글자로 다시 만든다
+    if (Array.isArray(math) && math.length) {
+      try {
+        buf = require('./docx-math').injectMath(buf, math.map((m) => m.omml));
+      } catch (err) {
+        const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        buf = await make(inlined.replace(/⟦M(\d+)⟧/g, (m0, n) => (math[+n] ? '<code>' + esc(math[+n].tex) + '</code>' : m0)));
+      }
+    }
     await fsp.writeFile(target, buf);
     return target;
   });

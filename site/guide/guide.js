@@ -123,6 +123,26 @@
     pre.appendChild(b);
   });
 
+  /* Mermaid 다이어그램 – 있을 때만 웹 앱의 mermaid 를 읽어 그린다 */
+  var mm = document.querySelectorAll('.doc .fl-mermaid');
+  if (mm.length) {
+    var src = (document.currentScript && document.currentScript.src) || location.href;
+    var mmScript = document.createElement('script');
+    mmScript.src = new URL('../app/js/vendor/mermaid.min.js', src).href;
+    mmScript.onload = function () {
+      var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', flowchart: { htmlLabels: false } });
+      Array.prototype.forEach.call(mm, function (box, i) {
+        var pre = box.querySelector('.fl-mermaid-src');
+        if (!pre) return;
+        window.mermaid.render('fl-guide-mm-' + i, pre.textContent).then(function (r) {
+          box.innerHTML = r.svg; box.setAttribute('data-done', '1');
+        }).catch(function () { box.setAttribute('data-done', 'error'); });
+      });
+    };
+    document.head.appendChild(mmScript);
+  }
+
   /* 결과 쪽 체크 상자는 눌러도 아무 일이 없으므로 막아 둔다 */
   document.querySelectorAll('.doc input[type=checkbox]').forEach(function (c) { c.disabled = true; });
 })();

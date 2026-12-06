@@ -501,3 +501,10 @@ h1, .hero-title {
 .notfound h1 { font-size: clamp(30px, 4vw, 44px); }
 .notfound p { color: var(--muted); max-width: 32em; }
 .notfound .cta { margin-top: 28px; }
+
+/* 안내서 – 함수 그래프 · Mermaid 다이어그램 */
+.doc .fl-graph, .doc .fl-mermaid { margin: 1.1em 0; text-align: center; --text-normal: var(--ink); --text-muted: var(--muted); --bg-primary: var(--surface); }
+.doc .fl-graph svg, .doc .fl-mermaid svg { max-width: 100%; height: auto; color: var(--ink); }
+.doc .fl-graph-note, .doc .fl-graph-error, .doc .fl-mermaid-error { font-size: 14px; color: var(--muted); text-align: left; }
+.doc .fl-mermaid .fl-mermaid-src { text-align: left; }
+.doc .fl-mermaid:not([data-done]) .fl-mermaid-src { opacity: .5; }

@@ -98,4 +98,17 @@ assert.ok(fn.includes('class="footnote-ref"') && fn.includes('각주 내용'), f
 const tb = md2.render('| 가 | 나 |\n|---|:-:|\n| 1 | ==2== |');
 assert.ok(tb.includes('<table>') && tb.includes('<th>가</th>') && tb.includes('<mark>2</mark>'), tb); n++;
 assert.ok(!createParser({ tables: false }).render('| 가 | 나 |\n|---|---|').includes('<table>')); n++;
+// 함수 그래프 · Mermaid
+const gr = md2.render('```graph\ny = sin(x)\nx = 1\nx: -pi ~ pi\n점 (0, 0) 원점\n```');
+assert.ok(gr.startsWith('<div class="fl-graph"') && gr.includes('<svg') && (gr.match(/<path[^>]*fl-g-curve|<polyline|<path/g) || []).length > 0 && gr.includes('원점'), gr.slice(0, 200)); n++;
+assert.ok(md2.render('```그래프\nx^2\n```').includes('<svg')); n++;
+assert.ok(md2.render('```graph\ny = (\n```').includes('fl-graph-error')); n++;
+assert.ok(!md2.render('```graph\ny = x; alert(1)\n```').includes('alert(1)<'), '식은 실행하지 않는다'); n++;
+const mm = md2.render('```mermaid\nflowchart LR\n  A --> B<script>\n```');
+assert.ok(/^<div class="fl-mermaid"[^>]*><pre class="fl-mermaid-src">/.test(mm) && mm.includes('A --&gt; B&lt;script&gt;'), mm); n++;
+const G = require('../js/graph.js');
+assert.ok(Math.abs(G.compile('2sin(x)^2 + |x|')({ x: 1 }) - (2 * Math.sin(1) ** 2 + 1)) < 1e-12); n++;
+assert.ok(Math.abs(G.compile('sin^2 x + cos^2 x')({ x: 0.7 }) - 1) < 1e-12); n++;
+assert.strictEqual(G.compile('x^(1/3)')({ x: -8 }), -2); n++;
+assert.throws(() => G.compile('constructor')); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

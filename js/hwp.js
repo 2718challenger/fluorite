@@ -29,7 +29,7 @@
     Sigma: 'SIGMA', Upsilon: 'UPSILON', Phi: 'PHI', Psi: 'PSI', Omega: 'OMEGA',
     exists: 'exist', iint: 'dint', iiint: 'tint', ni: 'owns', varnothing: 'emptyset', perp: 'bot', neg: 'lnot', lnot: 'lnot',
     land: 'wedge', lor: 'vee', ll: '<<', gg: '>>', dots: 'ldots', mid: '|', overrightarrow: 'vec', vec: 'vec',
-    lvert: '|', rvert: '|', vert: '|', cdotp: 'cdot', colon: ':', setminus: '-', hbar: 'hbar'
+    lvert: '|', rvert: '|', vert: '|', cdotp: 'cdot', rightleftharpoons: 'LRARROW', leftrightarrows: 'LRARROW', colon: ':', setminus: '-', hbar: 'hbar'
   };
   var SIMPLE = ' alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega ' +
     'GAMMA DELTA THETA LAMBDA XI PI SIGMA UPSILON PHI PSI OMEGA vartheta varpi varsigma varphi varepsilon varrho inf times cdot div ' +
@@ -46,8 +46,76 @@
   };
   var BB = { R: '\u211D', N: '\u2115', Z: '\u2124', Q: '\u211A', C: '\u2102', P: '\u2119', H: '\u210D' };
 
+  /* 화학식 \ce{…} · 단위 \pu{…} (mhchem) → 보통 LaTeX
+     한글 수식과 Word 수식은 mhchem 을 모르므로, 원소는 바른 글자·숫자는 아래 첨자·전하는 위 첨자로 풀어 쓴다 */
+  var CE_ARROWS = [['<=>>', '\\rightleftharpoons'], ['<<=>', '\\rightleftharpoons'], ['<=>', '\\rightleftharpoons'], ['<->', '\\leftrightarrow'],
+    ['->', '\\rightarrow'], ['<-', '\\leftarrow'], ['=', '='], ['+', '+']];
+  function ceSpecies(t) {
+    var out = '', k = 0, m;
+    // 맨 앞의 계수 (2, 1/2)
+    m = /^(\d+(?:\/\d+)?|\d*\.\d+)\s*/.exec(t);
+    if (m && m[0].length < t.length) { out += m[1].replace(/^(\d+)\/(\d+)$/, '\\frac{$1}{$2}') + ' '; k = m[0].length; }
+    while (k < t.length) {
+      var rest = t.slice(k);
+      if ((m = /^\((s|l|g|aq)\)/.exec(rest))) { out += '\\mathrm{(' + m[1] + ')}'; k += m[0].length; continue; }
+      if ((m = /^\^\{?([0-9]*[+-]|[0-9]+)\}?/.exec(rest))) { out += '^{' + m[1] + '}'; k += m[0].length; continue; }
+      if ((m = /^_\{?([0-9a-z]+)\}?/.exec(rest))) { out += '_{' + m[1] + '}'; k += m[0].length; continue; }
+      if ((m = /^[A-Z][a-z]?/.exec(rest))) { out += '\\mathrm{' + m[0] + '}'; k += m[0].length; continue; }
+      if ((m = /^\d+/.exec(rest))) { out += '_{' + m[0] + '}'; k += m[0].length; continue; }
+      // 끝에 붙은 전하: Na+, SO4^2-, Cl-
+      if ((m = /^([0-9]*[+-])$/.exec(rest))) { out += '^{' + m[1] + '}'; k += m[0].length; continue; }
+      var c = rest.charAt(0);
+      if (c === '.' || c === '*') {   // 결정수: CuSO4.5H2O – 점 뒤 숫자는 계수
+        out += '\\cdot ';
+        m = /^\d+/.exec(t.slice(k + 1));
+        if (m) { out += m[0]; k += m[0].length; }
+      }
+      else if (c === '(' || c === ')' || c === '[' || c === ']') out += c;
+      else if (/[a-z]/.test(c)) out += '\\mathrm{' + c + '}';
+      else out += c;
+      k++;
+    }
+    return out;
+  }
+  function ceToLatex(src) {
+    var parts = String(src).trim().split(/\s+/), out = [];
+    for (var p = 0; p < parts.length; p++) {
+      var w = parts[p];
+      if (!w) continue;
+      var arrow = null;
+      for (var a = 0; a < CE_ARROWS.length; a++) if (w.indexOf(CE_ARROWS[a][0]) === 0) { arrow = CE_ARROWS[a]; break; }
+      if (arrow && (w === arrow[0] || w.charAt(arrow[0].length) === '[')) { out.push(arrow[1]); continue; }   // 화살표 위 글자([…])는 뺀다
+      if (w === 'v') { out.push('\\downarrow'); continue; }
+      if (w === '^') { out.push('\\uparrow'); continue; }
+      out.push(ceSpecies(w));
+    }
+    return out.join(' ');
+  }
+  function puToLatex(src) {
+    var m = /^\s*([-+]?[\d.,]+(?:\s*[eE][-+]?\d+)?)\s*(.*)$/.exec(String(src));
+    if (!m) return '\\text{' + src + '}';
+    var unit = m[2].trim();
+    return m[1].replace(/\s+/g, '') + (unit ? '\\,\\mathrm{' + unit.replace(/\^\{?(-?\d+)\}?/g, '^{$1}').replace(/\s+/g, '\\,') + '}' : '');
+  }
+  // 수식 안의 \ce{…}, \pu{…} 를 풀어 쓴다 (중괄호 짝을 맞춰 읽는다)
+  function expandChem(tex) {
+    var s = String(tex), out = '', i = 0, m;
+    while (i < s.length) {
+      var re = /\\(ce|pu)\s*\{/g; re.lastIndex = i;
+      m = re.exec(s);
+      if (!m) { out += s.slice(i); break; }
+      out += s.slice(i, m.index);
+      var j = m.index + m[0].length, d = 1, k = j;
+      while (k < s.length && d) { if (s.charAt(k) === '{') d++; else if (s.charAt(k) === '}') d--; k++; }
+      var inner = s.slice(j, d ? s.length : k - 1);
+      out += '{' + (m[1] === 'ce' ? ceToLatex(inner) : puToLatex(inner)) + '}';
+      i = k;
+    }
+    return out;
+  }
+
   function latexToHwp(src) {
-    var s = String(src).replace(/\r\n|\r|\n/g, ' ');
+    var s = String(/\\(ce|pu)\b/.test(src) ? expandChem(src) : src).replace(/\r\n|\r|\n/g, ' ');
     var i = 0, depth = 0;
     function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
     function ws() { while (i < s.length && /\s/.test(s.charAt(i))) i++; }
@@ -830,5 +898,5 @@
     return { bytes: bytes, equations: doc.stats.equations, failed: doc.stats.failed };
   }
 
-  root.FluoriteHwp = { latexToHwp: latexToHwp, measure: measure, build: build, zip: zip, NS: NS };
+  root.FluoriteHwp = { latexToHwp: latexToHwp, expandChem: expandChem, measure: measure, build: build, zip: zip, NS: NS };
 })(typeof window !== 'undefined' ? window : this);
