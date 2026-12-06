@@ -2538,7 +2538,7 @@
   // tag 가 있는 노트 – #과목 을 고르면 #과목/수학 같은 하위 태그가 있는 노트도 (Obsidian 과 같게)
   function notesWithTag(tag) {
     const low = tag.replace(/^#/, '').toLowerCase();
-    return Array.from(files.keys()).filter((p) => { for (const k of noteTags(files.get(p).content).keys()) if (k === low || k.startsWith(low + '/')) return true; return false; });
+    return Array.from(files.keys()).filter((p) => { if (isExcluded(p)) return false; for (const k of noteTags(files.get(p).content).keys()) if (k === low || k.startsWith(low + '/')) return true; return false; });
   }
   function showTag(tag) {
     const list = notesWithTag(tag);
@@ -2556,7 +2556,7 @@
   // 모든 태그와 그 태그가 있는 노트 수
   function allTags() {
     const counts = new Map(), shown = new Map();
-    for (const f of files.values()) for (const [k, t] of noteTags(f.content)) { counts.set(k, (counts.get(k) || 0) + 1); if (!shown.has(k)) shown.set(k, t); }
+    for (const [p, f] of files) if (!isExcluded(p)) for (const [k, t] of noteTags(f.content)) { counts.set(k, (counts.get(k) || 0) + 1); if (!shown.has(k)) shown.set(k, t); }
     return Array.from(counts).map(([k, n]) => [shown.get(k), n]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
   }
   function openTags() {
@@ -3320,13 +3320,19 @@
             const mp = mb ? null : fuzzy(q, label);
             if (mb) list.push({ p, idx: mb.idx, score: mb.score + 5 });
             else if (mp) list.push({ p, idx: null, pathIdx: mp.idx, score: mp.score });
+            else {
+              // 별칭(aliases)으로도 찾는다 (Obsidian 과 같게)
+              let best = null;
+              for (const al of aliasesOf(files.get(p).content)) { const ma = fuzzy(q, al); if (ma && (!best || ma.score > best.m.score)) best = { al, m: ma }; }
+              if (best) list.push({ p, idx: null, alias: best.al, aliasIdx: best.m.idx, score: best.m.score });
+            }
           }
           list.sort((a, b) => b.score - a.score);
         }
-        const items = list.slice(0, 60).map(({ p, idx, pathIdx }) => {
+        const items = list.slice(0, 60).map(({ p, idx, pathIdx, alias, aliasIdx }) => {
           const folder = folderOf(p);
           return {
-            html: idx ? markHits(baseName(p), idx) : esc(baseName(p)),
+            html: alias ? markHits(alias, aliasIdx) + ' <span class="s-group">↳ ' + esc(baseName(p)) + '</span>' : idx ? markHits(baseName(p), idx) : esc(baseName(p)),
             note: folder ? (pathIdx ? markHits(p.replace(/\.(md|markdown)$/i, ''), pathIdx) : esc(folder) + ' /') : '',
             icon: 'file',
             run: () => open(p)
