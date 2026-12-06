@@ -604,6 +604,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-fl-inline-widget { cursor: text; }
 .cm-fl-entity { cursor: text; }
 .cm-fl-math-block { text-align: center; padding: .4em 0; cursor: text; overflow-x: auto; }
+.cm-fl-math-tail { text-align: left; margin: .2em 0 0; }
 .cm-line.cm-fl-math-src { font-family: var(--font-mono); font-size: .875em; background: var(--code-bg); }
 /* 콜아웃 */
 .cm-line.cm-fl-callout { background: rgba(var(--callout-color), .1); padding: 0 16px 0 24px; }

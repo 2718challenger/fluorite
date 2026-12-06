@@ -111,4 +111,19 @@ assert.ok(Math.abs(G.compile('2sin(x)^2 + |x|')({ x: 1 }) - (2 * Math.sin(1) ** 
 assert.ok(Math.abs(G.compile('sin^2 x + cos^2 x')({ x: 0.7 }) - 1) < 1e-12); n++;
 assert.strictEqual(G.compile('x^(1/3)')({ x: -8 }), -2); n++;
 assert.throws(() => G.compile('constructor')); n++;
+// 수식: 표 칸 안의 $|x|$, \newcommand 다시 정의, \label · \eqref · 줄 안 \tag
+const tm = md2.render('| 식 | 값 |\n|---|---|\n| $|x|$ | `a|b` |');
+assert.ok((tm.match(/<td>/g) || []).length === 2 && tm.includes('class="katex"') && !tm.includes(''), tm); n++;
+assert.ok(!md2.render('| a | b |\n|---|---|\n| 1 | 2 |').includes('katex')); n++;
+const { renderTex } = require('../js/syntax.js');
+const K = require('katex');
+assert.ok(!renderTex('\\newcommand{\\R}{\\mathbb{R}}\\R', false, K).includes('katex-error')); n++;
+for (const t of ['x \\label{a}', '\\eqref{a}', '\\ref{b}', 'x \\tag{1}']) assert.ok(!renderTex(t, false, K).includes('katex-error'), t); n++;
+assert.ok(renderTex('\\frac{', false, K).includes('katex-error') || renderTex('\\frac{', false, K).includes('math-source')); n++;
+// $$ 블록을 “$$.” · “$$, 뒤 글” 로 닫아도 문서 끝까지 먹지 않는다
+const dd = md2.render('$$\nx=1\n$$, 여기서 $y$ 는\n\n# 다음');
+assert.ok((dd.match(/class="katex"/g) || []).length === 2 && dd.includes('<p>, 여기서') && dd.includes('<h1>다음</h1>'), dd.slice(-200)); n++;
+// 한 수식에서 \newcommand 로 만든 명령을 다른 수식에서도 쓴다
+const mc2 = md2.render('$$\n\\newcommand{\\myset}{\\mathbb{S}}\n$$\n\n뒤 $\\myset$');
+assert.ok(/mathbb/.test(mc2.split('뒤')[1]), mc2.slice(-300)); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

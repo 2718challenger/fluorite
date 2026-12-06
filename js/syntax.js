@@ -664,16 +664,70 @@
   /* ------------------------------------------------------------------
    * 12. 수식 $x^2$ · $$ … $$   (Obsidian, KaTeX)
    * ------------------------------------------------------------------ */
-  function math(md, katex) {
-    function render(tex, display) {
-      var k = katex || (typeof window !== 'undefined' && window.katex);
-      if (k) {
-        try {
-          return k.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'htmlAndMathml' });
-        } catch (e) { /* 아래로 */ }
+  /** TeX → HTML (KaTeX). 앱·편집기·안내서가 함께 쓴다. KaTeX 가 없거나 실패하면 원문을 코드로 */
+  var TEX_MACROS = {};
+  function renderTex(tex, display, katex) {
+    var k = katex || (typeof window !== 'undefined' && window.katex);
+    tex = String(tex).replace(/\uE000/g, '|');          // 표 안의 수식에서 잠시 바꿔 둔 | (tableMath 참고)
+    // KaTeX 가 모르는 \label · \ref · \eqref 는 빨간 글자 대신: \label 은 감추고, 참조는 이름을 괄호에 넣어 보인다
+    if (/\\(label|eqref|ref|tag)\b/.test(tex)) {
+      tex = tex.replace(/\\label\s*\{[^{}]*\}/g, '')
+        .replace(/\\eqref\s*\{([^{}]*)\}/g, '\\text{($1)}').replace(/\\ref\s*\{([^{}]*)\}/g, '\\text{$1}');
+      // 줄 안 수식의 \tag 는 KaTeX 가 오류를 낸다 → 오른쪽에 (번호) 로
+      if (!display) {
+        var tags = [];
+        tex = tex.replace(/\\tag(\*?)\s*\{([^{}]*)\}/g, function (_, star, t) { tags.push(star ? t : '(' + t + ')'); return ''; });
+        if (tags.length) tex += '\\qquad\\text{' + tags.join(' ') + '}';
       }
-      return '<code class="math-source">' + md.utils.escapeHtml(tex) + '</code>';
     }
+    if (k) {
+      // \newcommand · \def 로 만든 명령은 다른 수식에서도 쓸 수 있게 한 곳에 모아 둔다 (MathJax·Obsidian 과 같게)
+      var opt = { displayMode: !!display, throwOnError: false, strict: 'ignore', output: 'htmlAndMathml', macros: TEX_MACROS, globalGroup: true };
+      try {
+        var html = k.renderToString(tex, opt);
+        // \newcommand{\R} 처럼 KaTeX 에 이미 있는 이름이면 오류 대신 새로 정의한다 (MathJax·Obsidian 과 같게)
+        if (html.indexOf('attempting to redefine') >= 0 && /\\newcommand/.test(tex)) html = k.renderToString(tex.replace(/\\newcommand/g, '\\renewcommand'), opt);
+        return html;
+      } catch (e) { /* 아래로 */ }
+    }
+    return '<code class="math-source">' + String(tex).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</code>';
+  }
+  // 표 줄의 $|x|$ – 수식 안의 | 를 칸 나눔으로 읽지 않게, 표를 나누기 전에 잠시 \uE000 으로 바꿔 둔다 (renderTex 가 되돌린다)
+  function protectTableMath(src) {
+    if (src.indexOf('|') < 0 || src.indexOf('$') < 0) return src;
+    var fence = null;
+    return src.split('\n').map(function (line) {
+      var f = /^\s*(?:>\s*)*(`{3,}|~{3,})/.exec(line);
+      if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
+      if (f) { fence = f[1]; return line; }
+      if (line.indexOf('|') < 0 || line.indexOf('$') < 0) return line;
+      var out = '', i = 0, n = line.length;
+      while (i < n) {
+        var c = line[i];
+        if (c === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
+        if (c === '`') { var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length); if (close < 0) { out += line.slice(i); break; } out += line.slice(i, close + tick.length); i = close + tick.length; continue; }
+        if (c === '$') {
+          var d = line[i + 1] === '$' ? 2 : 1, start = i + d, end = -1;
+          if (d === 1 && /[\s$]/.test(line[start] || ' ')) { out += c; i++; continue; }
+          for (var j = start; j < n; j++) {
+            if (line[j] === '\\') { j++; continue; }
+            if (d === 2 ? line.slice(j, j + 2) === '$$' : line[j] === '$') {
+              if (d === 1 && (/\s/.test(line[j - 1]) || /[0-9]/.test(line[j + 1] || ''))) break;
+              end = j; break;
+            }
+          }
+          if (end < 0) { out += c; i++; continue; }
+          out += line.slice(i, start) + line.slice(start, end).replace(/\|/g, '\uE000') + line.slice(end, end + d);
+          i = end + d; continue;
+        }
+        out += c; i++;
+      }
+      return out;
+    }).join('\n');
+  }
+  function math(md, katex) {
+    function render(tex, display) { return renderTex(tex, display, katex); }
+    md.core.ruler.after('normalize', 'fl_table_math', function (state) { state.src = protectTableMath(state.src); });
     md.inline.ruler.after('escape', 'fl_math', function (state, silent) {
       var src = state.src, pos = state.pos, max = state.posMax;
       if (src.charCodeAt(pos) !== 0x24) return false;
@@ -717,7 +771,7 @@
       var pos = state.bMarks[startLine] + state.tShift[startLine], max = state.eMarks[startLine];
       if (state.src.slice(pos, pos + 2) !== '$$') return false;
       var first = state.src.slice(pos + 2, max);
-      var content, last = startLine;
+      var content, last = startLine, tail = '';
       if (/\$\$[ \t]*$/.test(first) && first.replace(/\$\$[ \t]*$/, '').trim()) {
         content = first.replace(/\$\$[ \t]*$/, '');
       } else if (first.indexOf('$$') >= 0) {
@@ -728,6 +782,7 @@
           if (state.sCount[last] < state.blkIndent && state.src.slice(state.bMarks[last], state.eMarks[last]).trim()) { last = endLine; break; }
           var text = state.src.slice(state.bMarks[last] + state.tShift[last], state.eMarks[last]);
           if (/\$\$[ \t]*$/.test(text)) { lines.push(text.replace(/\$\$[ \t]*$/, '')); break; }
+          if (text.slice(0, 2) === '$$') { tail = text.slice(2).trim(); break; }   // “$$.” · “$$ 뒤 글” 도 닫는 줄, $$ 뒤는 글
           lines.push(state.src.slice(state.bMarks[last] + Math.min(state.tShift[last], state.blkIndent), state.eMarks[last]));
         }
         if (last >= endLine) last = endLine - 1;
@@ -738,6 +793,11 @@
       t.content = content.trim();
       t.map = [startLine, last + 1];
       t.block = true;
+      if (tail) {
+        var po = state.push('paragraph_open', 'p', 1); po.map = [last, last + 1];
+        var il = state.push('inline', '', 0); il.content = tail; il.map = [last, last + 1]; il.children = [];
+        state.push('paragraph_close', 'p', -1);
+      }
       state.line = last + 1;
       return true;
     });
@@ -959,7 +1019,7 @@
   }
 
   return {
-    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode,
+    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

@@ -42,7 +42,7 @@
   var ENVS = {
     matrix: 'matrix', pmatrix: 'pmatrix', bmatrix: 'bmatrix', vmatrix: 'dmatrix', cases: 'cases',
     aligned: 'eqalign', align: 'eqalign', 'align*': 'eqalign', split: 'eqalign', alignedat: 'eqalign',
-    gathered: 'pile', gather: 'pile', 'gather*': 'pile', equation: '', 'equation*': ''
+    gathered: 'pile', gather: 'pile', 'gather*': 'pile', equation: '', 'equation*': '', array: 'matrix'
   };
   var BB = { R: '\u211D', N: '\u2115', Z: '\u2124', Q: '\u211A', C: '\u2102', P: '\u2119', H: '\u210D' };
 
@@ -159,6 +159,7 @@
     function environment() {
       var name = nameGroup(); if (!own(ENVS, name)) throw new Error('지원하지 않는 환경 ' + name);
       if (name === 'alignedat') { ws(); if (at('{')) { i++; seq('}'); } }
+      if (name === 'array') { ws(); if (at('{')) { var cl = s.indexOf('}', i); if (cl < 0) throw new Error('array 열 정의'); i = cl + 1; } }   // 열 정의 {cc|c} 는 버린다
       var rows = [], row = [], c, end, k, cols = -1, uneven = /^(cases|aligned|align\*?|split|alignedat|equation\*?)$/.test(name);
       while (true) {
         c = seq('cell').replace(/^\s+|\s+$/g, ''); row.push(c);
@@ -237,6 +238,21 @@
       if (n === 'pmod') return ' ~ ( mod ~ ' + arg() + ' ) ';
       if (n === 'bmod') return ' mod ';
       if (n === 'degree') return ' ^{circ} ';
+      // 한글 수식에 꼭 맞는 명령이 없는 것들은 뜻이 남도록 가까운 꼴로 바꾼다
+      if (n === 'lfloor') return ' \u230A '; if (n === 'rfloor') return ' \u230B ';
+      if (n === 'lceil') return ' \u2308 '; if (n === 'rceil') return ' \u2309 ';
+      if (n === 'overbrace' || n === 'underbrace' || n === 'cancel' || n === 'bcancel' || n === 'xcancel' || n === 'boxed' || n === 'phantom') return ' {' + arg() + '} ';   // 뒤의 ^ · _ 는 묶음의 첨자가 된다
+      if (n === 'stackrel' || n === 'overset' || n === 'underset') { a = arg(); b = arg(); return ' {' + b + '} ' + (n === 'underset' ? '_' : '^') + '{' + a + '} '; }
+      if (n === 'xrightarrow' || n === 'xleftarrow') {
+        ws(); var below = ''; if (at('[')) { i++; below = seq(']'); }
+        a = arg(); return ' {' + (n === 'xrightarrow' ? '->' : '<-') + '} ' + (below.trim() ? '_{' + below + '} ' : '') + (a.trim() ? '^{' + a + '} ' : '');
+      }
+      if (n === 'label' || n === 'nonumber' || n === 'notag') { if (n === 'label') textArg(); return ' '; }   // 번호 붙이기용 이름은 감춘다
+      if (n === 'tag') { ws(); var star = at('*'); if (star) i++; a = textArg(); return star ? ' ~~ ' + a : ' ~~ ( ' + a + ' ) '; }
+      if (n === 'eqref') return ' ( ' + textArg() + ' ) ';
+      if (n === 'ref') return textArg();
+      if (n === 'color') { textArg(); return ' '; }   // 색은 버리고 글자만 남긴다
+      if (n === 'textcolor' || n === 'colorbox') { textArg(); return ' {' + arg() + '} '; }
       if (SIMPLE.indexOf(' ' + n + ' ') >= 0) return ' ' + n + ' ';
       throw new Error('지원하지 않는 명령 \\' + n);
     }

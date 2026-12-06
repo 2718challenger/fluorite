@@ -72,6 +72,14 @@ export const TEXT_SNIPPETS = [
 // 앞에 \ 를 자동으로 붙이는 함수 이름 (긴 것부터)
 export const FUNCTIONS = ['arcsin', 'arccos', 'arctan', 'arcsec', 'arccsc', 'arccot', 'sinh', 'cosh', 'tanh', 'coth', 'sin', 'cos', 'tan', 'csc', 'sec', 'cot', 'log', 'ln', 'exp', 'det', 'gcd', 'max', 'min', 'sup', 'inf', 'arg'];
 
+// 그리스 문자 이름 – 치면 앞에 \ 를 붙인다 (pi → \pi, theta → \theta). Obsidian LaTeX Suite 와 같다
+export const GREEK_NAMES = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'varepsilon', 'zeta', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'lambda',
+  'mu', 'nu', 'xi', 'pi', 'varpi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon', 'phi', 'varphi', 'chi', 'psi', 'omega',
+  'Gamma', 'Delta', 'Theta', 'Lambda', 'Xi', 'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega'];
+const AUTO_NAMES = FUNCTIONS.concat(GREEK_NAMES).sort((a, b) => b.length - a.length);
+// 앞에 글자가 붙어도 펼치는 트리거 (변수 바로 뒤에 치는 첨자: xsr → x^{2})
+const SUFFIX_TRIGGERS = new Set(['sr', 'cb', 'td', 'rd', 'invs', 'conj']);
+
 // 접미 악센트 (xhat → \hat{x})
 const POSTFIX = { hat: 'hat', bar: 'overline', dot: 'dot', ddot: 'ddot', tilde: 'tilde', vec: 'vec', und: 'underline' };
 
@@ -118,8 +126,10 @@ export function mathAt(state, pos) {
         const d = name === 'InlineMath' ? 1 : 2;
         let innerTo = n.to - d;
         if (name === 'MathBlock') {                       // 닫는 $$ 가 없으면 끝까지가 수식
-          const close = /\$\$[ \t]*$/.exec(state.sliceDoc(n.from, n.to));
-          innerTo = close && close.index >= 2 ? n.from + close.index : n.to;
+          const body = state.sliceDoc(n.from, n.to);
+          const close = /\$\$[ \t]*$/.exec(body) || /\n(?:\s{0,3}>[ \t]?)*\s*\$\$[^\n]*$/.exec(body);   // “$$.” 처럼 $$ 로 시작하는 닫는 줄
+          const at = close ? close.index + close[0].indexOf('$$') : -1;
+          innerTo = at >= 2 ? n.from + at : n.to;
         }
         const inner = { from: n.from + d, to: innerTo };
         if (pos >= inner.from && pos <= inner.to) return { from: n.from, to: n.to, inner, kind: name };
@@ -137,6 +147,15 @@ function fallbackInline(state, pos) {
   const dollars = [];                                         // 짝이 되는 한 글자 $ 의 위치 (\$ 와 $$ 는 제외)
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '\\') { i++; continue; }
+    if (text[i] === '`') {                                    // `코드` 안의 $ 는 세지 않는다
+      let n = 1; while (text[i + n] === '`') n++;
+      const tick = '`'.repeat(n);
+      let j = text.indexOf(tick, i + n);
+      while (j >= 0 && text[j + n] === '`') { let e = j; while (text[e] === '`') e++; j = text.indexOf(tick, e); }
+      if (j < 0) { i += n - 1; continue; }
+      if (at > i && at < j + n) return null;
+      i = j + n - 1; continue;
+    }
     if (text[i] !== '$') continue;
     if (text[i + 1] === '$') { i++; continue; }
     dollars.push(i);
@@ -144,6 +163,9 @@ function fallbackInline(state, pos) {
   for (let k = 0; k < dollars.length; k += 2) {
     const open = dollars[k], close = dollars[k + 1];
     if (close == null) {
+      // 닫지 않은 $ 뒤가 “$5 이고”, “$1,000” 처럼 값이면 돈 표시이지 수식이 아니다
+      if (/^\d[\d,.]*(\s|$)/.test(text.slice(open + 1))) continue;
+      if (/^\s/.test(text.slice(open + 1))) continue;            // “5$ 와” 처럼 $ 바로 뒤가 빈칸이면 여는 $ 가 아니다
       if (at > open) return { from: line.from + open, to: line.to, inner: { from: line.from + open + 1, to: line.to }, kind: 'InlineMath' };
     } else if (at > open && at <= close) {
       return { from: line.from + open, to: line.from + close + 1, inner: { from: line.from + open + 1, to: line.from + close }, kind: 'InlineMath' };
@@ -185,8 +207,25 @@ export function findNumerator(text) {
             const st = j - '\\left'.length;
             return { start: st, numer: text.slice(st, i) };
           }
+          // f(x)/ · \sin(x)/ · 2(a+b)/ – 괄호 앞에 붙은 이름·수까지 분자 (괄호는 그대로)
+          let k = j;
+          while (k > 0 && /[A-Za-z0-9\\_^']/.test(text[k - 1])) k--;
+          if (k < j) return { start: k, numer: text.slice(k, i) };
           return { start: j, numer: text.slice(j + 1, i - 1) };
         }
+      }
+    }
+    return null;
+  }
+  if (text[i - 1] === ']') {                                  // [a]/2 · [x]_n/2 – 대괄호는 남긴 채 분자로
+    let depth = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      if (text[j] === ']') depth++;
+      else if (text[j] === '[' && --depth === 0) {
+        if (text.slice(0, j).endsWith('\\left')) j -= 5;
+        let k = j;
+        while (k > 0 && /[A-Za-z0-9\\_^']/.test(text[k - 1])) k--;
+        return { start: k, numer: text.slice(k, i) };
       }
     }
     return null;
@@ -199,6 +238,10 @@ export function findNumerator(text) {
       for (; k >= 0; k--) { if (text[k] === '}') depth++; else if (text[k] === '{') { depth--; if (depth === 0) break; } }
       if (k < 0) break;
       j = k;
+      if (text[j - 1] === ']') {                               // \sqrt[3]{x} 의 [3] 도 함께
+        const o = text.lastIndexOf('[', j - 1);
+        if (o > 0 && /\\[A-Za-z]+$/.test(text.slice(0, o))) j = o;
+      }
       continue;
     }
     if (/[A-Za-z0-9.\\_^|]/.test(c)) { j--; continue; }
@@ -231,7 +274,10 @@ export function applyTemplate(view, from, to, template) {
   const line = state.doc.lineAt(from);
   const q = /^(\s{0,3}>[ \t]?)+/.exec(line.text);
   const prefix = q ? q[0] : '';                                   // 콜아웃·인용문 줄이면 새 줄에도 > 를 붙인다
-  const base = /^\s*/.exec(line.text.slice(prefix.length))[0];
+  let base = /^\s*/.exec(line.text.slice(prefix.length))[0];
+  // 목록 항목 안이면 다음 줄들도 항목 글 자리에 맞춘다 (- $$ → 두 칸 들여쓰기) – 그래야 목록이 끊기지 않는다
+  const li = /^(\s*)([-*+]|\d{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?/.exec(line.text.slice(prefix.length));
+  if (li && from - line.from >= prefix.length + li[0].length) base = ' '.repeat(li[1].length + li[2].length + li[3].length);   // [ ] 은 글의 일부라 빼고 잰다
   const unit = state.facet(indentUnit);
   let out = '', cursor = -1;
   template.split('\n').forEach((ln, i) => {
@@ -275,8 +321,9 @@ export function expansionAt(state, from, text, o, only) {
       const t = sn.t;
       if (!cur.endsWith(t)) continue;
       const before = cur.slice(0, cur.length - t.length), prev = before[before.length - 1];
-      // 기본(mk, dm): 줄 처음·공백·( 뒤에서만. 사용자: 글자로 시작하는 트리거는 앞이 글자가 아닐 때만
-      if (sn.builtin ? !(cur.length === t.length || /[\s(]/.test(prev) || /^[>\s]*$/.test(before)) : (prev && LETTER.test(t[0]) && LETTER.test(prev))) continue;
+      // 기본(mk, dm): 앞이 영어 낱말·숫자·$ 가 아닐 때 (admin 은 그대로, “식:dm” · “다음과 같다dm” 은 펼친다)
+      //  사용자: 글자로 시작하는 트리거는 앞이 글자가 아닐 때만
+      if (sn.builtin ? (prev && /[A-Za-z0-9_\\$`]/.test(prev)) : (prev && LETTER.test(t[0]) && LETTER.test(prev))) continue;
       return { from: from - (t.length - text.length), to: from, template: sn.builtin ? sn.r : fillVars(sn.r) };
     }
     return null;
@@ -293,7 +340,10 @@ export function expansionAt(state, from, text, o, only) {
     if (!cur.endsWith(t)) continue;
     const prev = cur[cur.length - t.length - 1];
     // 글자로 된 트리거(text, sum …)는 앞이 글자·백슬래시가 아닐 때만. 기호(@a, //, <= …)는 아무 데서나
-    if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) continue;
+    //  sr · cb 같은 첨자는 변수 바로 뒤(xsr)에서도. 다만 \명령 이름 안(\usr)은 아니다
+    if (/^[A-Za-z]/.test(t) && prev && /[A-Za-z\\]/.test(prev)) {
+      if (!(sn.builtin && SUFFIX_TRIGGERS.has(t) && prev !== '\\' && !/\\[A-Za-z]*$/.test(cur.slice(0, cur.length - t.length)))) continue;
+    }
     let r = sn.builtin ? sn.r : fillVars(sn.r);
     if (needsSpace(r) && !/^\s/.test(after)) r += ' ';        // \infty 뒤에 글자가 붙지 않게
     return { from: from - (t.length - text.length), to: from, template: r };
@@ -307,13 +357,13 @@ export function expansionAt(state, from, text, o, only) {
       return { from: from - (t - text.length), to: from, template: '\\' + POSTFIX[pm[3]] + '{' + pm[2] + '}' };
     }
   }
-  // 함수 이름 앞에 \
+  // 함수·그리스 문자 이름 앞에 \
   if (o.functions !== false && (text === '' || /[A-Za-z]/.test(text))) {
-    for (const fn of FUNCTIONS) {
+    for (const fn of AUTO_NAMES) {
       if (!cur.endsWith(fn)) continue;
       const prev = cur[cur.length - fn.length - 1];
       if (prev && /[A-Za-z\\]/.test(prev)) continue;
-      return { from: from - (fn.length - text.length), to: from, template: '\\' + fn + ' ' };
+      return { from: from - (fn.length - text.length), to: from, template: '\\' + fn + ' ', auto: fn };
     }
   }
   return null;
@@ -426,7 +476,7 @@ export function snippetProblems(list, o) {
     // 트리거를 한 글자씩 칠 때, 중간에 다른 트리거가 먼저 바뀌는지
     const others = all.filter((b) => b.i !== a.i && b.t && b.r && b.auto && meets(a.scope, b.scope)).map((b) => ({ t: b.t, label: '내 스니펫 “' + b.t + '”' }))
       .concat(builtins.filter((b) => meets(a.scope, b.scope)).map((b) => ({ t: b.t, label: '기본 스니펫 “' + b.t + '”', builtin: true })));
-    if (a.scope !== 'text' && o.functions !== false) for (const fn of FUNCTIONS) others.push({ t: fn, label: '함수 이름 “' + fn + '”' });
+    if (a.scope !== 'text' && o.functions !== false) for (const fn of AUTO_NAMES) others.push({ t: fn, label: (FUNCTIONS.includes(fn) ? '함수' : '그리스 문자') + ' 이름 “' + fn + '”' });
     let hit = null;
     for (let k = 1; k < a.t.length && !hit; k++) {
       const typed = a.t.slice(0, k);
@@ -542,6 +592,7 @@ export function latexSuite(getOpts, getRender) {
   const opt = () => Object.assign({ suite: true, autoFraction: true, subscript: true, functions: true, postfix: true, tabout: true, matrix: true, tip: true, tipDelay: 400, custom: [], disabled: [] }, getOpts() || {});
 
   const apply = applyTemplate;
+  let lastAuto = null;   // 마지막으로 이름 앞에 \ 를 붙인 자리 (sin → sinh 이어 치기)
 
   const inputHandler = EditorView.inputHandler.of((view, from, to, text) => {
     const o = opt();
@@ -569,6 +620,16 @@ export function latexSuite(getOpts, getRender) {
     const mBefore = state.sliceDoc(Math.max(math.inner.from, line.from), from);   // 수식 안 커서 앞
     if (inTextCmd(mBefore) || NAME_ARG.test(mBefore)) return false;
 
+    // 방금 \sin␣ 으로 펼친 바로 뒤에 h 를 치면 \sinh␣ (빈칸을 친 뒤라면 \sin h 그대로)
+    const pend = lastAuto; lastAuto = null;
+    if (pend && pend.view === view && pend.doc === state.doc && pend.head === from && /[A-Za-z]/.test(text) && AUTO_NAMES.includes(pend.name + text)) {
+      const start = from - pend.name.length - 2;
+      if (state.sliceDoc(start, from) === '\\' + pend.name + ' ') {
+        const ins = '\\' + pend.name + text + ' ';
+        view.dispatch({ changes: { from: start, to: from, insert: ins }, selection: { anchor: start + ins.length }, userEvent: 'input.type' });
+        return true;
+      }
+    }
     // 자동으로 붙인 명령 뒤 공백(\alpha␣) 뒤에 또 공백을 치면 하나로
     if (text === ' ' && /\\[A-Za-z]+ $/.test(mBefore)) return true;
 
@@ -590,7 +651,11 @@ export function latexSuite(getOpts, getRender) {
     }
     // 스니펫, 함수 이름 앞의 \
     const ex = expansionAt(state, from, text, o);
-    if (ex) return expandTyped(view, from, text, ex);
+    if (ex) {
+      const r = expandTyped(view, from, text, ex);
+      if (ex.auto) lastAuto = { view, doc: view.state.doc, head: view.state.selection.main.head, name: ex.auto };
+      return r;
+    }
     return false;
   });
 
@@ -677,9 +742,27 @@ export function latexSuite(getOpts, getRender) {
     }, Math.max(100, +o.tipDelay || 400));
   });
 
+  // 휴대폰 키보드·IME 처럼 글자를 조합해 넣으면 inputHandler 를 거치지 않는다.
+  //  조합이 끝났을 때 커서 바로 앞이 트리거(dm, mk, sum, @a …)면 그때 펼친다
+  const composeEnd = EditorView.domEventHandlers({
+    compositionend(e, view) {
+      const o = opt();
+      if (!o.suite) return false;
+      setTimeout(() => {
+        if (view.composing || !view.dom.isConnected || view.state.readOnly) return;
+        const sel = view.state.selection;
+        if (sel.ranges.length > 1 || !sel.main.empty) return;
+        const ex = expansionAt(view.state, sel.main.head, '', o);
+        if (ex) expandTyped(view, sel.main.head, '', ex);
+      }, 30);
+      return false;
+    }
+  });
+
   return [
     mathTipField,
     inputHandler,
+    composeEnd,
     tipPlugin,
     Prec.highest(keymap.of([
       { key: 'Tab', run: tab(1) },

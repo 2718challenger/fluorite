@@ -380,6 +380,18 @@ function buildLivePreview(state, opts, range) {
           add(from, to, Decoration.replace({ widget: new HtmlWidget('<sup class="footnote-ref" title="' + escHtml(defs.get(label)) + '">' + escHtml(label) + '</sup>', 'cm-fl-inline-widget cm-fl-footnote') }), true);
           return false;
         }
+        case 'LinkReference': {
+          // [^1]: $x^2$ 처럼 각주 내용이 한 덩어리면 마크다운 파서는 링크 정의로 읽는다 – 각주로 다룬다 (읽기 보기와 같게)
+          const lab = n.getChild('LinkLabel');
+          if (!lab || text(lab.from, lab.from + 2) !== '[^') return false;
+          addLine(doc.lineAt(from).from, lineCls('cm-fl-footnote-def'));
+          add(lab.from, Math.min(to, lab.to + 1), markCls('cm-fl-footnote-label'));
+          const body = n.getChild('URL');
+          if (body && !active(body.from, body.to)) {
+            add(body.from, body.to, Decoration.replace({ widget: new HtmlWidget(opts.renderInline(text(body.from, body.to)), 'cm-fl-inline-widget') }), true);
+          }
+          return false;
+        }
         case 'FootnoteLabel':
           addLine(doc.lineAt(from).from, lineCls('cm-fl-footnote-def'));
           add(from, to + 1, markCls('cm-fl-footnote-label'));
@@ -423,19 +435,23 @@ function buildLivePreview(state, opts, range) {
           const first = doc.lineAt(from), last = doc.lineAt(to);
           let tex = text(from, to).split('\n').map((l, i) => (i ? l.replace(/^(\s{0,3}>[ \t]?)+/, '') : l)).join('\n')
             .replace(/^\s*\$\$/, '').replace(/\$\$\s*$/, '');
+          // 닫는 줄이 “$$. 뒤 글” 이면 $$ 뒤는 글로 (읽기 보기와 같게)
+          let tail = '';
+          const tm = first.number < last.number && !/\$\$\s*$/.test(last.text) && /^((?:\s{0,3}>[ \t]?)*\s*)\$\$(.*)$/.exec(last.text);
+          if (tm) { tail = tm[2].trim(); tex = tex.slice(0, tex.lastIndexOf('$$')); }
           if (active(first.from, last.to)) {
             for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-math-src'));
             // 여는 $$ 와 닫는 $$
             add(from, from + 2, markCls('cm-fl-tex-delim'));
             const body = text(from, to);
-            const close = /\$\$[ \t]*$/.exec(body);
+            const close = tm ? { index: last.from - from + tm[1].length } : /\$\$[ \t]*$/.exec(body);
             const closeAt = close && (close.index > 1) ? from + close.index : -1;
             if (closeAt >= 0) add(closeAt, closeAt + 2, markCls('cm-fl-tex-delim'));
             texMarks(from + 2, closeAt >= 0 ? closeAt : to);
             mathPreview(last.to, tex);
             return false;
           }
-          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block', 'div') }), true);
+          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true) + (tail && opts.renderInline ? '<p class="cm-fl-math-tail">' + opts.renderInline(tail) + '</p>' : ''), 'cm-fl-math-block', 'div') }), true);
           return false;
         }
         case 'Escape':
@@ -737,6 +753,25 @@ const TABLE_ROW = /^(\s{0,3}(?:>[ \t]?)*)(\|.*\|)[ \t]*$/;
 const TABLE_DELIM = /^\s{0,3}(?:>[ \t]?)*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const tableCells = (row) => row.slice(1, -1).split(/(?<!\\)\|/);
 // 표 안의 줄이면 [접두(인용 기호), 칸 경계 위치들] – 아니면 null
+/** \( x \) → $x$, \[ … \] → 제 줄의 $$ … $$ (코드 블록·인라인 코드 안은 그대로) */
+export function convertLatexDelims(text) {
+  if (!/\\[([]/.test(text)) return text;
+  const parts = text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}(?:`{3,}|~{3,})[ \t]*$|`+[^`\n]*`+)/m);
+  return parts.map((part, i) => {
+    if (i % 2) return part;                                   // 코드
+    return part
+      .replace(/([ \t]*)\\\[([\s\S]+?)\\\]/g, (m, ind, body, off, all) => {
+        const before = all.slice(0, off), after = all.slice(off + m.length);
+        const atStart = !before || /\n$/.test(before);
+        const pre = atStart ? '' : '\n';
+        if (!atStart) ind = '';                                // 줄 가운데의 \[ 는 제 줄로 옮기고 들여쓰지 않는다
+        const post = !after || /^[ \t]*\n/.test(after) ? '' : '\n';
+        return pre + ind + '$$\n' + body.trim().split('\n').map((l) => ind + l.trim()).join('\n') + '\n' + ind + '$$' + post;
+      })
+      .replace(/\\\(([^\n]+?)\\\)/g, (m, body) => '$' + body.trim() + '$');
+  }).join('');
+}
+
 function tableRowAt(state, line) {
   const m = TABLE_ROW.exec(line.text);
   if (!m) return null;
@@ -745,11 +780,15 @@ function tableRowAt(state, line) {
   if (!node) return null;
   const pipes = [];
   const t = line.text;
-  let code = false;
+  let code = false, math = false;
   for (let i = m[1].length; i < t.length; i++) {
     if (t[i] === '\\') { i++; continue; }
-    if (t[i] === '`') code = !code;
-    else if (t[i] === '|' && !code) pipes.push(line.from + i);
+    if (t[i] === '`' && !math) code = !code;
+    else if (t[i] === '$' && !code) {
+      // 수식 안의 | ($|x|$) 는 칸 나눔이 아니다. 여는 $ 뒤가 공백이거나 닫는 $ 앞이 공백이면 수식이 아니다
+      if (!math && t[i + 1] && !/[\s$]/.test(t[i + 1]) && t.indexOf('$', i + 1) > 0) math = true;
+      else if (math && !/\s/.test(t[i - 1])) math = false;
+    } else if (t[i] === '|' && !code && !math) pipes.push(line.from + i);
   }
   return pipes.length >= 2 ? { prefix: m[1], pipes } : null;
 }
@@ -1175,6 +1214,17 @@ export function create(opts) {
             e.preventDefault();
             const ins = '[' + picked + '](' + (/[()\s]/.test(url) ? '<' + url + '>' : url) + ')';
             view.dispatch({ changes: { from: sel.from, to: sel.to, insert: ins }, selection: { anchor: sel.from + ins.length }, userEvent: 'input.paste', scrollIntoView: true });
+            return true;
+          }
+        }
+        // ChatGPT · 논문 · LaTeX 에서 복사한 \( … \) · \[ … \] 수식 → $ … $ · $$ … $$
+        if (!list.length && e.clipboardData && o.pasteMath !== false && view.state.selection.ranges.length === 1 && !inCodeAt(view.state, view.state.selection.main.from)) {
+          const raw = e.clipboardData.getData('text/plain') || '';
+          const conv = convertLatexDelims(raw);
+          if (conv !== raw) {
+            e.preventDefault();
+            const sel = view.state.selection.main;
+            view.dispatch({ changes: { from: sel.from, to: sel.to, insert: conv }, selection: { anchor: sel.from + conv.length }, userEvent: 'input.paste', scrollIntoView: true });
             return true;
           }
         }
