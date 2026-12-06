@@ -98,21 +98,23 @@ export function fluoriteCompletions(o) {
 
   // > [!콜아웃 종류]
   function callouts(ctx) {
-    const m = ctx.matchBefore(/^\s{0,3}(?:>\s?)+\[![\w-]*$/);
+    const m = ctx.matchBefore(/^\s{0,3}(?:>\s?)+\[![\p{L}\w-]*$/u);
     if (!m) return null;
     const at = m.from + m.text.lastIndexOf('[!') + 2;
     const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 1) === ']';
+    const typed = m.text.slice(m.text.lastIndexOf('[!') + 2);
+    const korean = /[^\x00-\x7f]/.test(typed);       // 한글로 치면 한글 이름으로 고른다 ([!주 → warning)
     return {
       from: at,
       options: CALLOUT_TYPES.map(([type, ko]) => ({
-        label: type, detail: ko, type: 'enum',
+        label: korean ? ko : type, detail: korean ? type : ko, type: 'enum',
         // 이미 닫힌 ] 가 있으면 덮어쓰고 커서를 제목 자리로
         apply: (view, c, from, to) => {
           const end = closed ? to + 1 : to;
           view.dispatch({ changes: { from, to: end, insert: type + '] ' }, selection: { anchor: from + type.length + 2 } });
         }
       })),
-      validFor: /^[\w-]*$/
+      validFor: korean ? /^[\p{L}\s-]*$/u : /^[\w-]*$/
     };
   }
 

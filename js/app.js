@@ -1889,6 +1889,9 @@
     return out;
   }
   function openExternal(url) {
+    if (url && typeof url === 'object') url = url.baseVal || '';     // SVG 안의 <a> 는 href 가 문자열이 아니다
+    url = String(url || '').trim();
+    if (!url || /^(javascript|vbscript|data):/i.test(url.replace(/[\s\u0000-\u001f]/g, ''))) return;
     if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
     window.open(url, '_blank', 'noopener');
   }
@@ -1900,7 +1903,8 @@
   function sanitize(html) {
     const t = document.createElement('template');
     t.innerHTML = html;
-    t.content.querySelectorAll('script,iframe,object,embed,style,link,meta,base,form').forEach((n) => n.remove());
+    // SVG 의 animate · set 은 href 를 javascript: 로 바꿀 수 있어 뺀다
+    t.content.querySelectorAll('script,iframe,object,embed,style,link,meta,base,form,animate,set,animateMotion,animateTransform,discard').forEach((n) => n.remove());
     t.content.querySelectorAll('*').forEach((n) => {
       for (const a of Array.from(n.attributes)) {
         const name = a.name.toLowerCase();

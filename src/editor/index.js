@@ -152,7 +152,7 @@ const hiddenLine = Decoration.replace({ block: true });
 const markCls = (cls, attributes) => Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
 const lineCls = (cls, attributes) => Decoration.line(attributes ? { class: cls, attributes } : { class: cls });
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;   // 닫는 태그가 없는 HTML 태그
-const CALLOUT_LINE = /^\s{0,3}>\s?\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*(.*)$/;
+const CALLOUT_LINE = /^\s{0,3}>\s?\[!([\p{L}][\p{L}\p{N}_-]*)\]([+-]?)[ \t]*(.*)$/u;
 
 // 참조 링크 정의 [label]: url  (문서가 바뀔 때만 다시 찾는다)
 const refCache = new WeakMap();
@@ -582,7 +582,7 @@ function buildLivePreview(state, opts, range) {
     let depth = 0;
     for (let p = n.parent; p; p = p.parent) if (p.name === 'Blockquote') depth++;
     const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
-    const re = new RegExp('^(?:\\s{0,3}>[ \\t]?){' + (depth + 1) + '}\\[!([A-Za-z][\\w-]*)\\]([+-]?)[ \\t]*(.*)$');
+    const re = new RegExp('^(?:\\s{0,3}>[ \\t]?){' + (depth + 1) + '}\\[!([\\p{L}][\\p{L}\\p{N}_-]*)\\]([+-]?)[ \\t]*(.*)$', 'u');
     const m = re.exec(first.text);
     if (m) {
       const info = opts.calloutInfo(m[1]);

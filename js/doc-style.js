@@ -119,6 +119,7 @@
     '.markdown-preview .fl-prop-grid{display:grid;grid-template-columns:minmax(72px,max-content) 1fr;gap:4px 16px;align-items:center}',
     '.markdown-preview .fl-prop-key{color:var(--text-muted);overflow-wrap:anywhere}',
     '.markdown-preview .fl-prop-val{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0;overflow-wrap:anywhere}',
+    '.markdown-preview .fl-prop-text{white-space:pre-line}',
     '.markdown-preview .fl-prop-chip{display:inline-block;padding:0 8px;border-radius:999px;background:var(--code-bg);border:1px solid var(--border);text-decoration:none}',
     '.markdown-preview .fl-prop-empty{color:var(--text-faint)}',
     '.markdown-preview .fl-frontmatter-src{color:var(--text-muted)}'

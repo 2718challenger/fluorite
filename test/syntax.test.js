@@ -129,4 +129,10 @@ assert.ok(/mathbb/.test(mc2.split('뒤')[1]), mc2.slice(-300)); n++;
 // ![설명|200](그림) 크기
 assert.strictEqual(md2.renderInline('![설명|200x100](a.png)'), '<img src="a.png" alt="설명" width="200" height="100" />'); n++;
 assert.strictEqual(md2.renderInline('![a|b](a.png)'), '<img src="a.png" alt="a|b" />'); n++;
+// 속성의 여러 줄 값, 한글 콜아웃 종류, 소리 임베드
+const { scanFrontmatter } = require('../js/syntax.js');
+assert.deepStrictEqual(scanFrontmatter('---\nmulti: |\n  가\n  나\nnext: 1\n---').entries, [['multi', '가\n나'], ['next', '1']]); n++;
+assert.ok(md2.render('> [!중요] 제목\n> 내용').includes('data-callout="tip"')); n++;
+assert.ok(md2.render('> [!아무거나] 제목').includes('data-callout="note"')); n++;
+assert.strictEqual(md2.renderInline('![[소리.mp3]]'), '<audio controls src="%EC%86%8C%EB%A6%AC.mp3"></audio>'); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);
