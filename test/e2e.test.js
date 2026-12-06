@@ -1395,6 +1395,7 @@ const url = require('url');
   assert.strictEqual(ren.a, '[[옮김2/원본]] [가](<옮김2/원본.md>) [[원본]]\n```\n[[원본]]\n```', '폴더를 적은 링크·꺾쇠 링크는 새 경로로, 코드 안은 그대로');
   assert.strictEqual(ren.sub, '태그1.md,태그2.md', '#과목 은 #과목/수학 도 포함');
   assert.strictEqual(ren.code, '', '코드 안의 #태그 는 태그가 아님');
+  assert.deepStrictEqual(await p.evaluate(async () => { await fluorite.createFile('Case.md', 'a'); await fluorite.createFile('케이스.md', 'b'); return [await fluorite.rename('케이스.md', 'case.md'), await fluorite.rename('Case.md', 'CASE.md')]; }), [null, 'CASE.md'], '대소문자만 다른 이름은 겹침으로 (대소문자만 바꾸기는 됨)');
   await p.evaluate(() => { fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
   await setDoc('# 첫\n글\n## 둘째\n여기'); await p.evaluate(() => fluorite.runCommand('bookmark:heading'));
   assert.ok((await p.evaluate(() => fluorite.files().size)) && (await p.evaluate(() => { fluorite.runCommand('view:bookmarks'); return [...document.querySelectorAll('.bookmark-item')].map((e) => e.textContent).join('|'); })).includes('둘째'), '커서가 있는 제목 북마크');

@@ -551,10 +551,16 @@
   const resolve = (name) => nameIndex.get(normName(name)) || null;
   const linkResolve = (name) => resolve(name);
 
+  // 대소문자만 다른 경로가 이미 있는지 (except 는 빼고)
+  function hasPathCI(p, except) {
+    const low = p.toLowerCase();
+    for (const k of files.keys()) if (k !== except && k.toLowerCase() === low) return true;
+    return false;
+  }
   function uniquePath(folder, name) {
     const prefix = folder ? folder + '/' : '';
     let p = prefix + name + '.md';
-    for (let n = 1; files.has(p); n++) p = prefix + name + ' ' + n + '.md';
+    for (let n = 1; files.has(p) || hasPathCI(p); n++) p = prefix + name + ' ' + n + '.md';
     return p;
   }
   // 파일 이름으로 쓸 수 없는 글자를 고친다 (Windows 의 CON·PRN 같은 예약 이름, 끝의 마침표 포함)
@@ -697,7 +703,8 @@
 
   async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null } = {}) {
     if (from === to) return to;
-    if (files.has(to)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
+    // Windows · macOS 는 대소문자만 다른 이름을 같은 파일로 본다 (Note.md 가 있으면 note.md 로 바꿀 수 없다)
+    if (files.has(to) || hasPathCI(to, from)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
     const f = files.get(from);
     clearTimeout(pending.get(from)); pending.delete(from);
     files.delete(from);
@@ -5267,7 +5274,7 @@
     const where = folder ? '“' + folder + '” 폴더' : '맨 위';
     if (drag.path != null) {
       const to = (folder ? folder + '/' : '') + drag.path.split('/').pop();
-      if (files.has(to)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
+      if (files.has(to) || hasPathCI(to, drag.path)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
       await flush(drag.path);
       if (await renamePath(drag.path, to)) { renderAll(); notice('“' + baseName(to) + '” 노트를 ' + where + '(으)로 옮겼습니다.'); }
       return;
