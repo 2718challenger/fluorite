@@ -1061,7 +1061,7 @@ body.is-mobile.is-editing .mobile-toolbar { display: flex; }
   body { overflow: visible; background: #fff; display: block; }
   .app { display: block; height: auto; }
   .titlebar, .ribbon, .sidebar, .view-header, .status-bar, .pane-editor, .notices { display: none !important; }
-  .view-content, .pane { display: block !important; overflow: visible; }
+  .view-content, .pane:not(.pane-editor) { display: block !important; overflow: visible; }
   .pane .sizer { max-width: none; padding: 0; }
   .markdown-preview pre { white-space: pre-wrap; }
   .tab-bar, .fl-code-copy { display: none !important; }
@@ -1358,6 +1358,8 @@ body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: env(safe-area
 .pdf-memo-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .pdf-embed .markdown-embed-title { cursor: pointer; display: flex; align-items: center; gap: 6px; }
 .pdf-embed-open { margin-left: auto; color: var(--text-accent); font-weight: normal; font-size: var(--font-ui-small); }
+.media-embed { display: block; max-width: 100%; margin: .4em 0; }
+audio.media-embed { width: min(100%, 480px); }
 @media (max-width: 700px) {
   .pdf-backdrop { padding: 0; }
   .pdf-modal { height: 100%; border-radius: 0; border: 0; }

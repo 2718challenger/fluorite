@@ -313,9 +313,13 @@ function buildLivePreview(state, opts, range) {
           const url = n.getChild('URL');
           if (!url || active(from, to)) return;
           const marks = n.getChildren('LinkMark');
-          const alt = marks.length >= 2 ? text(marks[0].to, marks[1].from) : '';
+          let alt = marks.length >= 2 ? text(marks[0].to, marks[1].from) : '';
           const src = opts.resolveImage(text(url.from, url.to));
-          add(from, to, Decoration.replace({ widget: new HtmlWidget('<img src="' + escHtml(src) + '" alt="' + escHtml(alt) + '">', 'cm-fl-image') }), true);
+          // ![설명|200](…) · ![설명|200x100](…) – 그림 크기
+          const sz = /^(.*?)\|\s*(\d+)(?:\s*x\s*(\d+))?\s*$/.exec(alt);
+          let size = '';
+          if (sz) { alt = sz[1].trim(); size = ' width="' + sz[2] + '"' + (sz[3] ? ' height="' + sz[3] + '"' : ''); }
+          add(from, to, Decoration.replace({ widget: new HtmlWidget('<img src="' + escHtml(src) + '" alt="' + escHtml(alt) + '"' + size + '>', 'cm-fl-image') }), true);
           return false;
         }
         case 'WikiLink': {
@@ -1169,6 +1173,39 @@ export function create(opts) {
     keymap.of(closeBracketsKeymap)
   ] : []);
 
+  // 번호 목록 항목을 들여쓰기·내어쓰기하면 그 자리에 맞게 번호를 다시 매긴다 (3. → 하위 목록 1.)
+  const ORDERED = /^(\s*(?:>\s?)*)(\d{1,9})([.)])([ \t]+)/;
+  function orderedNumber(doc, lineNo, indent, delim) {
+    for (let k = lineNo - 1; k >= 1; k--) {
+      const t = doc.line(k).text;
+      if (!t.trim()) continue;
+      const ind = /^(\s*(?:>\s?)*)/.exec(t)[1];
+      if (ind.length < indent.length) break;                 // 윗 항목(부모)에 닿음
+      if (ind !== indent) continue;                          // 더 깊은 하위 항목은 건너뜀
+      const mm = ORDERED.exec(t);
+      return mm && mm[3] === delim ? +mm[2] + 1 : 1;
+    }
+    return 1;
+  }
+  const orderedIndent = (dir) => (view) => {
+    const st = view.state;
+    const lines = new Set();
+    for (const r of st.selection.ranges) for (let l = st.doc.lineAt(r.from).number; l <= st.doc.lineAt(r.to).number; l++) lines.add(l);
+    if (![...lines].some((l) => ORDERED.test(st.doc.line(l).text))) return false;
+    if (!(dir > 0 ? indentMore : indentLess)(view)) return false;
+    const doc = view.state.doc, changes = [];
+    for (const l of [...lines].sort((a, b) => a - b)) {
+      const m = ORDERED.exec(doc.line(l).text);
+      if (!m) continue;
+      // 앞에서 바꾼 번호를 반영하려고 바꿀 때마다 새 문서로 계산한다
+      const cur = changes.length ? view.state.update({ changes }).state.doc : doc;
+      const n = String(orderedNumber(cur, l, m[1], m[3]));
+      if (n !== m[2]) changes.push({ from: doc.line(l).from + m[1].length, to: doc.line(l).from + m[1].length + m[2].length, insert: n });
+    }
+    if (changes.length) view.dispatch({ changes, userEvent: 'input.indent' });
+    return true;
+  };
+
   const extensions = () => [
     history(),
     drawSelection(),
@@ -1189,6 +1226,7 @@ export function create(opts) {
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
     Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
+      { key: 'Tab', run: orderedIndent(1), shift: orderedIndent(-1) },
       { key: 'Tab', run: indentMore, shift: indentLess },
       ...completionKeymap,
       ...foldKeymap,

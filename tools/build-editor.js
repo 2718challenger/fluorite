@@ -25,6 +25,10 @@ require('esbuild').build({
   fs.copyFileSync(path.join(kd, 'contrib/mhchem.min.js'), path.join(out, 'mhchem.min.js'));   // 화학식 \ce{…}
   for (const f of fs.readdirSync(path.join(kd, 'fonts'))) if (f.endsWith('.woff2')) fs.copyFileSync(path.join(kd, 'fonts', f), path.join(out, 'fonts', f));
   fs.copyFileSync(path.join(root, 'node_modules/katex/LICENSE'), path.join(out, 'LICENSE'));
+  // HTML 내보내기용: 스타일을 파일 안에 넣고, 글꼴만 CDN 에서 (인터넷이 없어도 수식 모양은 유지)
+  const kver = require(path.join(root, 'node_modules/katex/package.json')).version;
+  const kcss = fs.readFileSync(path.join(kd, 'katex.min.css'), 'utf8').replace(/url\(fonts\//g, 'url(https://cdn.jsdelivr.net/npm/katex@' + kver + '/dist/fonts/');
+  fs.writeFileSync(path.join(out, 'katex-css.js'), '/* tools/build-editor.js 가 만듦 – HTML 내보내기에 넣는 KaTeX 스타일 */\nwindow.FL_KATEX_CSS = ' + JSON.stringify(kcss) + ';\n');
   console.log('복사: js/vendor/katex');
   // Mermaid (다이어그램) – 처음 쓸 때만 읽는다
   fs.copyFileSync(path.join(root, 'node_modules/mermaid/dist/mermaid.min.js'), path.join(root, 'js/vendor/mermaid.min.js'));

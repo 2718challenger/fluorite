@@ -126,4 +126,7 @@ assert.ok((dd.match(/class="katex"/g) || []).length === 2 && dd.includes('<p>, �
 // 한 수식에서 \newcommand 로 만든 명령을 다른 수식에서도 쓴다
 const mc2 = md2.render('$$\n\\newcommand{\\myset}{\\mathbb{S}}\n$$\n\n뒤 $\\myset$');
 assert.ok(/mathbb/.test(mc2.split('뒤')[1]), mc2.slice(-300)); n++;
+// ![설명|200](그림) 크기
+assert.strictEqual(md2.renderInline('![설명|200x100](a.png)'), '<img src="a.png" alt="설명" width="200" height="100" />'); n++;
+assert.strictEqual(md2.renderInline('![a|b](a.png)'), '<img src="a.png" alt="a|b" />'); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

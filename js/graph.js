@@ -231,9 +231,21 @@
         // e^x, x^3 처럼 크게 뻗는 그래프는 가로 범위와 비슷한 높이로 (가운데 값 둘레)
         var xspan = X[1] - X[0];
         if (hi - lo > xspan * 2.5) {
-          var mid = samples[Math.floor(samples.length / 2)];
-          lo = Math.max(lo, mid - xspan / 2); hi = Math.min(hi, lo + xspan);
-          if (hi - lo < xspan) lo = hi - xspan;
+          // 점이 가장 많이 모인 높이 xspan 의 띠를 고른다 (x^2 은 꼭짓점 둘레, e^x 는 0 위쪽, x^3 은 가운데)
+          //  비슷하게 빽빽하면(100x 처럼 고르게 퍼지면) 가운데 값에 가까운 띠
+          var wins = [], best = 0, j = 0, mid = samples[Math.floor(samples.length / 2)];
+          for (var i = 0; i < samples.length; i++) {
+            if (samples[i] < lo || samples[i] > hi) continue;
+            if (j < i) j = i;
+            while (j + 1 < samples.length && samples[j + 1] <= samples[i] + xspan) j++;
+            wins.push([samples[i], j - i + 1]); if (j - i + 1 > best) best = j - i + 1;
+          }
+          var bestLo = mid - xspan / 2, dist = Infinity;
+          wins.forEach(function (w) { var d = Math.abs(w[0] + xspan / 2 - mid); if (w[1] >= best * 0.9 && d < dist) { dist = d; bestLo = w[0]; } });
+          // 가장 낮은(높은) 곳이 띠 바로 바깥이면 띠를 옮겨 꼭짓점이 보이게
+          if (bestLo > lo && bestLo - lo < xspan * 0.3) bestLo = lo;
+          else if (bestLo + xspan < hi && hi - (bestLo + xspan) < xspan * 0.3) bestLo = hi - xspan;
+          lo = bestLo; hi = bestLo + xspan;
         }
         var pad = (hi - lo) * 0.12;
         Y = [lo - pad, hi + pad];

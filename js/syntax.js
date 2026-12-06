@@ -657,6 +657,8 @@
         return '<img src="' + esc(encodeURI(m.target)) + '" alt="' + esc(size ? m.target : (m.alias || m.target)) + '"' +
           (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
       }
+      if (/\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(m.target)) return '<audio controls src="' + esc(encodeURI(m.target)) + '"></audio>';
+      if (/\.(mp4|webm|mov|ogv|m4v)$/i.test(m.target)) return '<video controls src="' + esc(encodeURI(m.target)) + '"></video>';
       return '<span class="embed is-unresolved" data-href="' + esc(m.target) + '">' + esc(m.target) + '</span>';
     };
   }
@@ -993,6 +995,23 @@
     };
   }
 
+  // ![설명|200](그림.png) · ![설명|200x100](…) – 설명 끝의 |크기 는 그림 크기 (Obsidian 과 같게)
+  function imageSize(md) {
+    md.core.ruler.push('fl_image_size', function (state) {
+      state.tokens.forEach(function (tok) {
+        if (tok.type !== 'inline' || !tok.children) return;
+        tok.children.forEach(function (c) {
+          if (c.type !== 'image') return;
+          var alt = c.children ? c.children.map(function (x) { return x.content; }).join('') : c.content;
+          var m = /^(.*?)\|\s*(\d+)(?:\s*x\s*(\d+))?\s*$/.exec(alt);
+          if (!m) return;
+          var t = new state.Token('text', '', 0); t.content = m[1].trim();
+          c.children = [t]; c.content = t.content;
+          c.attrSet('width', m[2]); if (m[3]) c.attrSet('height', m[3]);
+        });
+      });
+    });
+  }
   function createParser(options) {
     var o = Object.assign({}, DEFAULTS, options || {});
     var md = markdownit('commonmark');
@@ -1010,6 +1029,7 @@
     if (o.tags) tags(md);
     if (o.scripts) scripts(md);
     if (o.embeds) embeds(md);
+    if (o.embeds) imageSize(md);
     if (o.math) math(md, o.katex);
     if (o.frontmatter) frontmatter(md);
     if (o.codeLabels) codeLabels(md, o.codeLabel);
