@@ -324,6 +324,14 @@ export function expansionAt(state, from, text, o, only) {
       // 기본(mk, dm): 앞이 영어 낱말·숫자·$ 가 아닐 때 (admin 은 그대로, “식:dm” · “다음과 같다dm” 은 펼친다)
       //  사용자: 글자로 시작하는 트리거는 앞이 글자가 아닐 때만
       if (sn.builtin ? (prev && /[A-Za-z0-9_\\$`]/.test(prev)) : (prev && LETTER.test(t[0]) && LETTER.test(prev))) continue;
+      // dm 을 글 뒤(같은 줄)에서 펼치면 $$ 가 줄 중간에 생겨 수식 블록이 되지 않는다 → 다음 줄에서 시작
+      if (sn.builtin && t === 'dm') {
+        const body = before.replace(/^\s*(?:>\s?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/, '');
+        if (body.trim()) {
+          const sp = /[ \t]*$/.exec(before)[0].length;           // 글 뒤의 빈칸은 지운다
+          return { from: from - (t.length - text.length) - sp, to: from, template: '\n' + sn.r };
+        }
+      }
       return { from: from - (t.length - text.length), to: from, template: sn.builtin ? sn.r : fillVars(sn.r) };
     }
     return null;
