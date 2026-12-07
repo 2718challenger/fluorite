@@ -1,6 +1,6 @@
 /* Fluorite 데스크톱 앱 – Electron 메인 프로세스 */
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, screen } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -211,14 +211,16 @@ function registerIpc() {
     else await shell.openPath(full);
   });
 
-  ipcMain.handle('config:get', () => { const c = readConfig(); return Object.assign({}, c, { githubToken: c.githubToken ? '••••' : '', syncToken: c.syncToken ? '••••' : '' }); });
+  ipcMain.handle('config:get', () => { const c = readConfig(); return Object.assign({}, c, { githubToken: c.githubToken ? '••••' : '', syncToken: c.syncToken ? '••••' : '', quickRegistered }); });
   // 화면에서 바꿀 수 있는 설정만 받는다
   ipcMain.handle('config:set', (e, patch) => {
     const allowed = {};
     if ('autoUpdate' in patch) allowed.autoUpdate = !!patch.autoUpdate;
     if ('githubToken' in patch) allowed.githubToken = String(patch.githubToken || '').trim();
     if ('syncToken' in patch) allowed.syncToken = String(patch.syncToken || '').trim();
+    if ('quickGlobal' in patch) allowed.quickGlobal = !!patch.quickGlobal;
     writeConfig(allowed);
+    if ('quickGlobal' in allowed) setupQuickShortcut();
     if ('githubToken' in allowed) applyUpdateFeed();
     return true;
   });
@@ -346,6 +348,41 @@ function applyUpdateFeed() {
 
 /* ---------------- 창 ---------------- */
 let mainWindow = null;
+
+// 빠른 메모 – 앱이 뒤에 있어도 Ctrl+Alt+N 으로 작은 창을 띄워 적고, 오늘의 노트에 덧붙인다(화면 쪽 appendQuick)
+const QUICK_KEY = 'CommandOrControl+Alt+N';
+let quickWindow = null, quickRegistered = false;
+function showQuick() {
+  if (!mainWindow) return;
+  if (!quickWindow) {
+    quickWindow = new BrowserWindow({
+      width: 460, height: 230, show: false, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false,
+      title: '빠른 메모', backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
+      webPreferences: { preload: path.join(__dirname, 'quick-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    quickWindow.setMenu(null);
+    quickWindow.loadFile(path.join(__dirname, 'quick.html'));
+    quickWindow.on('blur', () => { if (quickWindow && !quickWindow.webContents.isDevToolsOpened()) quickWindow.hide(); });
+    quickWindow.on('closed', () => { quickWindow = null; });
+  }
+  // 마우스가 있는 화면의 위쪽 가운데
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  quickWindow.setPosition(Math.round(d.x + (d.width - 460) / 2), Math.round(d.y + d.height * 0.18));
+  quickWindow.show(); quickWindow.focus();
+  quickWindow.webContents.send('quick:open');
+}
+function setupQuickShortcut() {
+  try { globalShortcut.unregister(QUICK_KEY); } catch (e) { /* 없음 */ }
+  quickRegistered = false;
+  if (readConfig().quickGlobal === false) return;
+  try { quickRegistered = globalShortcut.register(QUICK_KEY, showQuick); } catch (e) { quickRegistered = false; }
+}
+ipcMain.on('quick:add', (e, text) => {
+  if (quickWindow) quickWindow.hide();
+  if (mainWindow && typeof text === 'string' && text.trim()) mainWindow.webContents.send('quick-note', text.slice(0, 20000));
+});
+ipcMain.on('quick:close', () => { if (quickWindow) quickWindow.hide(); });
+
 function createWindow() {
   const cfg = readConfig();
   const b = cfg.bounds || {};
@@ -404,7 +441,7 @@ function createWindow() {
     writeConfig(maximized ? { maximized } : { maximized, bounds: mainWindow.getBounds() });
   };
   mainWindow.on('close', saveBounds);
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => { mainWindow = null; if (quickWindow) { quickWindow.destroy(); quickWindow = null; } });   // 숨은 빠른 메모 창 때문에 앱이 안 꺼지지 않게
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -418,7 +455,9 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     createWindow();
     setupUpdater();
+    setupQuickShortcut();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch (e) { /* 그대로 */ } });
 }

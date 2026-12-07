@@ -154,6 +154,14 @@ const path = require('path');
   assert.deepStrictEqual(zf, [1.1, 1], '화면 확대 → 110%, 원래대로 → 100%');
   ok('화면 확대 · 원래대로 (Ctrl+Shift+= · Ctrl+Shift+0)');
 
+  // 빠른 메모: 앱 밖 창에서 온 글(quick:add)이 오늘의 노트에 붙는다, 단축키 등록
+  const qreg = await win.evaluate(async () => (await window.fluoriteNative.config.get()).quickRegistered);
+  await app.evaluate(({ ipcMain }) => { ipcMain.emit('quick:add', {}, '앱 밖에서 쓴 메모'); });
+  await win.waitForTimeout(800);
+  const qok = await win.evaluate(() => [...fluorite.files()].some(([k, v]) => /\d{4}-\d{2}-\d{2}\.md$/.test(k) && v.content.includes('앱 밖에서 쓴 메모')));
+  assert.ok(qok, '앱 밖 빠른 메모 → 오늘의 노트');
+  ok('빠른 메모: 앱 밖 창의 글이 오늘의 노트에 붙음' + (qreg ? ' · 전역 단축키 Ctrl+Alt+N 등록' : ' (이 환경에서는 전역 단축키 등록 안 됨)'));
+
   // 바깥 프로그램에서 고친 내용 반영
   fs.writeFileSync(path.join(root, '바깥에서 만든 노트.md'), '# 바깥\n');
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));

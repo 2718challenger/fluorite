@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>빠른 메모</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #ffffff; --fg: #222; --muted: #777; --line: #d9d9d9; --accent: #2e9e6e; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1e; --fg: #e6e6e6; --muted: #999; --line: #3a3a3a; } }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px "Segoe UI", "Malgun Gothic", "맑은 고딕", sans-serif; }
+    body { display: flex; flex-direction: column; box-sizing: border-box; padding: 12px 14px; gap: 8px; border: 1px solid var(--line); -webkit-app-region: drag; }
+    .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .head span { color: var(--accent); }
+    textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: transparent; color: var(--fg); font: inherit; outline: none; -webkit-app-region: no-drag; }
+    textarea:focus { border-color: var(--accent); }
+    .foot { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .foot .sp { flex: 1; }
+    button { -webkit-app-region: no-drag; font: inherit; border-radius: 6px; padding: 4px 12px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+    button.ok { background: var(--accent); border-color: transparent; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="head"><span>◆</span> 빠른 메모 – 오늘의 노트에 덧붙입니다</div>
+  <textarea id="t" placeholder="떠오른 것을 적으세요" aria-label="빠른 메모"></textarea>
+  <div class="foot"><span>Ctrl+Enter 넣기 · Esc 닫기</span><span class="sp"></span><button id="x">취소</button><button id="ok" class="ok">넣기</button></div>
+  <script>
+    var t = document.getElementById('t');
+    function add() { var v = t.value; t.value = ''; if (v.trim()) window.quick.add(v); else window.quick.close(); }
+    function close() { window.quick.close(); }
+    document.getElementById('ok').addEventListener('click', add);
+    document.getElementById('x').addEventListener('click', close);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); add(); }
+    });
+    window.quick.onOpen(function () { setTimeout(function () { t.focus(); }, 30); });
+    t.focus();
+  </script>
+</body>
+</html>
