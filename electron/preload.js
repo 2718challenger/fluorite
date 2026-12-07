@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
   config: { get: () => ipcRenderer.invoke('config:get'), set: (patch) => ipcRenderer.invoke('config:set', patch) },
   // 화면 전체 확대 · 축소 (Chromium 자체 확대라 편집기 위치 계산이 어긋나지 않는다)
   zoom: { get: () => webFrame.getZoomFactor(), set: (f) => webFrame.setZoomFactor(Math.max(0.5, Math.min(3, +f || 1))) },
+  onQuickNote: (cb) => ipcRenderer.on('quick-note', (e, text) => cb(text)),
   sync: { request: (method, path, body) => ipcRenderer.invoke('sync:request', method, path, body) },
   update: {
     state: () => ipcRenderer.invoke('update:state'),

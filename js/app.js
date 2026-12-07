@@ -716,7 +716,8 @@
     try { await vault.write(path, f.content); noteHistory.afterSave(path, f.content); } catch (e) { notice('저장하지 못했습니다: ' + e.message, 6000); }
     renderStatus();
   }
-  const flushAll = () => Promise.all(Array.from(pending.keys()).map(flush));
+  const sealing = new Map();      // 잠금 노트: 고친 뒤 다시 암호화하는 중 (경로 → Promise)
+  const flushAll = async () => { if (sealing.size) await Promise.all(sealing.values()); return Promise.all(Array.from(pending.keys()).map(flush)); };
 
   async function createFile(path, content = '', { batch = false } = {}) {
     files.set(path, { content, mtime: Date.now() });
@@ -733,7 +734,12 @@
     noteHistory.beforeEdit(path, f.content);
     f.content = text;
     f.mtime = Date.now();
-    editor.replaceText(path, text);
+    if (unlocked.has(path)) {
+      // 열어 둔 잠금 노트가 바깥(동기화 · 노트 기록 되돌리기 등)에서 바뀌었다 – 평문을 버리고 다시 잠근다
+      unlocked.delete(path); editor.forget(path); if (sideEditor) sideEditor.forget(path);
+      if (path === current) setTimeout(() => activateTab(activeTab), 0);
+    } else editor.replaceText(path, text);
+    if (sideEditor) sideEditor.replaceText(path, noteText(path));
     scheduleSave(path, 50);
   }
 
@@ -755,6 +761,9 @@
     if (bmList().some((x) => x.path === from)) setBookmarks(bmList().map((x) => (x.path === from ? Object.assign({}, x, { path: to }) : x)));
     if (current === from) current = to;
     editor.rename(from, to);
+    if (unlocked.has(from)) { unlocked.set(to, unlocked.get(from)); unlocked.delete(from); }
+    if (sideEditor) sideEditor.rename(from, to);
+    if (sideState && sideState.path === from) { sideState.path = to; saveSide(); }
     noteHistory.rename(from, to);
     rebuildIndex();
 
@@ -892,7 +901,8 @@
     files.delete(path);
     try { await vault.remove(path); } catch (e) { notice('삭제하지 못했습니다: ' + e.message); }
     rebuildIndex();
-    editor.forget(path);
+    editor.forget(path); unlocked.delete(path); if (sideEditor) sideEditor.forget(path);
+    if (sideState && sideState.path === path) setTimeout(closeSide, 0);
     settings.recentFiles = settings.recentFiles.filter((p) => p !== path);
     if (bmList().some((x) => x.path === path)) setBookmarks(bmList().filter((x) => x.path !== path));
     tabs.forEach((tb) => {
@@ -1014,6 +1024,13 @@
       const recs = await this.list(path);
       const extra = recs.slice(HISTORY_KEEP);
       if (extra.length) await side.tx('history', 'readwrite', (os) => { extra.forEach((r) => os.delete(r.id)); });
+    },
+    async purge(path) {
+      try {
+        const recs = await side.byIndex('history', 'note', [sideKey(), path]);
+        if (recs.length) await side.tx('history', 'readwrite', (os) => { recs.forEach((r) => os.delete(r.id)); });
+        this.last.delete(path); this.touched.delete(path);
+      } catch (e) { /* 그대로 */ }
     },
     async rename(from, to) {
       try {
@@ -1632,8 +1649,15 @@
     const path = tab().path && files.has(tab().path) ? tab().path : null;
     tab().path = path;
     current = path;
-    if (path) {
-      editor.open(path, files.get(path).content);
+    const lockedView = !!path && isLockedNote(path) && !unlocked.has(path);
+    el.view.classList.toggle('is-locked', lockedView);
+    if (lockedView) { editor.close(); showLockScreen(path); }
+    else hideLockScreen();
+    if (path && !lockedView) {
+      editor.open(path, noteText(path));
+      el.title.value = baseName(path);
+      el.titleRead.textContent = baseName(path);
+    } else if (path) {
       el.title.value = baseName(path);
       el.titleRead.textContent = baseName(path);
     } else {
@@ -1769,7 +1793,8 @@
     if (!path || embedDepth > 1) {
       return '<span class="embed is-unresolved" data-href="' + escAttr(target) + '">' + esc(target) + '</span>';
     }
-    let text = files.get(path).content;
+    if (isLockedNote(path) && !unlocked.has(path)) return '<div class="markdown-embed is-locked" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) + '</div><div class="markdown-embed-content">🔒 잠긴 노트입니다.</div></div>';
+    let text = noteText(path);
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     embedDepth++;
     let body;
@@ -1815,7 +1840,7 @@
   /* ------------------------------------------------------------------
    * 편집기 (CodeMirror 6 · 라이브 프리뷰)
    * ------------------------------------------------------------------ */
-  const editor = editorLib.create({
+  const editorOpts = {
     parent: el.editorHost,
     livePreview: settings.livePreview !== false,
     placeholder: '여기에 쓰기 시작하세요…',
@@ -1857,6 +1882,7 @@
     onChange(path, text) {
       const f = files.get(path);
       if (!f) return;
+      if (unlocked.has(path)) { lockedEdit(path, text); if (path === current) schedulePreview(); if (sideState && sideState.path === path) scheduleSide(); return; }
       if (f.content !== text) noteHistory.beforeEdit(path, f.content);
       f.content = text;
       f.mtime = Date.now();
@@ -1864,6 +1890,8 @@
       if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
       if (path === current && (!!rain) !== MATRIX_RE.test(text)) updateRain();
       if (path === current) schedulePreview();
+      if (sideEditor) sideEditor.replaceText(path, text);
+      if (sideState && sideState.path === path) scheduleSide();
     },
     onLink({ type, target, newTab: nt }) {
       if (type === 'internal') navigate(target, { newTab: nt || !!settings.linkNewTab });
@@ -1878,6 +1906,13 @@
     onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted),
     // 글자를 고르거나 풀면 상태 표시줄의 단어·글자 수를 고른 부분 기준으로 (잦은 호출은 묶는다)
     onSelection: (() => { let t = 0, was = false; return (r) => { const now = !r.empty; if (!now && !was) return; was = now; clearTimeout(t); t = setTimeout(renderStatus, 120); }; })()
+  };
+  const editor = editorLib.create(editorOpts);
+  // 두 번째 편집기(화면 나누기)에도 같은 설정이 가도록
+  ['setOptions', 'setLivePreview', 'setAutoPair', 'refresh'].forEach((m) => {
+    const orig = editor[m];
+    if (typeof orig !== 'function') return;
+    editor[m] = function () { const r = orig.apply(editor, arguments); if (sideEditor && typeof sideEditor[m] === 'function') sideEditor[m].apply(sideEditor, arguments); return r; };
   });
   const run = (name, ...args) => editor.run(name, ...args);
   // 렌더 결과 기억 (오래된 것부터 지운다)
@@ -1968,7 +2003,7 @@
   function renderPreview() {
     updateRain();
     if (!current) return;
-    const text = files.get(current).content;
+    const text = noteText(current);
     const env = { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
     const tokens = md.parse(text, env);
     outline = [];
@@ -2189,7 +2224,7 @@
   const MATRIX_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*matrix[ \t]*$/im;
   let rain = null;
   function updateRain() {
-    const want = !!current && files.has(current) && MATRIX_RE.test(files.get(current).content) && !document.hidden;
+    const want = !!current && files.has(current) && MATRIX_RE.test(noteText(current)) && !document.hidden;
     if (want && !rain) rain = startRain();
     else if (!want && rain) { rain.stop(); rain = null; }
   }
@@ -2297,7 +2332,7 @@
   function scrollToHeading(text) {
     if (text.startsWith('^') && current) {
       const id = text.slice(1).replace(/[^\w-]/g, '');
-      const idx = files.get(current).content.split('\n').findIndex((l) => new RegExp('\\s\\^' + id + '\\s*$').test(l));
+      const idx = noteText(current).split('\n').findIndex((l) => new RegExp('\\s\\^' + id + '\\s*$').test(l));
       if (idx >= 0) scrollToLine(idx);
       return;
     }
@@ -2331,6 +2366,7 @@
     const tagged = pq.tags.map((t) => new Set(notesWithTag(t)));     // 태그마다 한 번만 센다
     for (const p of order) {
       const text = files.get(p).content;
+      if (window.FluoriteLock && FluoriteLock.isLocked(text)) { if (pq.terms.length && pq.terms.every((t) => baseName(p).toLowerCase().includes(t)) && !pq.re && !pq.tags.length) hits.push({ path: p, line: null, text: '🔒 잠긴 노트' }); continue; }
       const low = (baseName(p) + '\n' + text).toLowerCase();
       if (pq.paths.some((x) => !p.toLowerCase().includes(x))) continue;
       if (tagged.some((set) => !set.has(p))) continue;
@@ -2619,6 +2655,7 @@
     renderView();
     renderPreview();
     renderStatus();
+    renderSide();
   }
 
   function renderView() {
@@ -2686,7 +2723,7 @@
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
         html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
-          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span></div>';
+          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">🔒</span>' : '') + '</div>';
       });
       return html;
     };
@@ -2873,7 +2910,7 @@
   function renderStatus() {
     if (!current) { el.status.innerHTML = ''; el.status.hidden = true; return; }
     el.status.hidden = false;
-    const text = files.get(current).content;
+    const text = noteText(current);
     const sel = editorVisible() && editor.view ? editor.view.state.selection.main : null;
     const picked = sel && !sel.empty ? editor.view.state.sliceDoc(sel.from, sel.to) : '';
     const body = picked || text;
@@ -3237,6 +3274,15 @@
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
     C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('note:quick', '노트', '빠른 메모 (오늘의 노트에 덧붙이기)', () => quickMemo(), { hotkey: 'Mod+Alt+KeyN', icon: 'pencil', keywords: 'quick note capture memo 빠른 메모 적기 오늘' }),
+    C('pane:side-open', '보기', '옆에 열기 (화면 나누기)', () => pickSide(), { hotkey: 'Mod+Backslash', icon: 'columns', keywords: 'split side by side 화면 나누기 나란히 옆 창 두 노트' }),
+    C('pane:side-current', '보기', '지금 노트를 옆 창에서 읽기', () => openSide(current, 'read'), { icon: 'columns', when: () => !!current, keywords: 'split side 화면 나누기 옆 창' }),
+    C('pane:side-swap', '보기', '옆 창과 주 창 바꾸기', () => swapSide(), { icon: 'columns', when: () => !!sideState && !!current, keywords: 'split swap 화면 나누기 바꾸기' }),
+    C('pane:side-close', '보기', '옆 창 닫기', () => closeSide(), { icon: 'x', when: () => !!sideState, keywords: 'split close 화면 나누기 닫기' }),
+    C('note:lock', '노트', '노트 잠그기 (비밀번호)', () => lockNote(), { icon: 'vault', when: () => !!current && !!window.FluoriteLock && !isLockedNote(current), keywords: 'lock encrypt password 잠금 암호 비밀번호 잠그기 일기' }),
+    C('note:unlock', '노트', '잠금 풀기 (비밀번호 없애기)', () => unlockForever(), { icon: 'vault', when: () => !!current && unlocked.has(current), keywords: 'unlock decrypt 잠금 풀기 해제' }),
+    C('note:lock-password', '노트', '잠긴 노트 비밀번호 바꾸기', () => changeLockPassword(), { icon: 'vault', when: () => !!current && unlocked.has(current), keywords: 'lock password change 비밀번호 바꾸기' }),
+    C('note:relock', '노트', '잠금 노트 모두 다시 잠그기', () => relockAll(), { icon: 'vault', when: () => unlocked.size > 0, keywords: 'lock again relock 다시 잠그기' }),
     C('sync:now', '동기화', '지금 동기화 (GitHub)', () => syncNow(), { icon: 'refresh', keywords: 'sync github 동기화 맞추기 백업 다른 기기' }),
     C('sync:settings', '동기화', '동기화 설정 열기', () => openSettings('sync'), { icon: 'settings', keywords: 'sync settings github 동기화 설정' }),
     C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
@@ -3495,7 +3541,8 @@
     const note = hash < 0 ? target : target.slice(0, hash);
     const path = note.trim() ? resolve(note) : current;
     if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
-    let text = files.get(path).content;
+    if (isLockedNote(path) && !unlocked.has(path)) return { title: baseName(path), path, html: '<div class="hover-empty">🔒 잠긴 노트입니다.</div>' };
+    let text = noteText(path);
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     if (text.length > 30000) text = text.slice(0, 30000);
     let body;
@@ -3699,7 +3746,7 @@
   function addProperty() {
     if (!current) return;
     if (!editorVisible()) setMode('edit');
-    const text = files.get(current).content;
+    const text = noteText(current);
     const fm = fmOf(text);
     const v = editor.view;
     let at = 0;
@@ -3760,18 +3807,64 @@
       newNote(folder);
     });
   }
-  function dailyNote() {
+  // 오늘의 노트 경로 (없으면 만든다) → Promise<경로>
+  async function dailyPath() {
     // 형식에 / 가 있으면 폴더로 나눈다 (YYYY/MM/YYYY-MM-DD → 2026/12/2026-12-06, Obsidian 과 같게)
     const parts = formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD').split('/').map(cleanName).filter(Boolean);
     const name = parts.pop() || formatDate(new Date(), 'YYYY-MM-DD');
     const folder = (settings.dailyFolder || '').split('/').concat(parts).map(cleanName).filter(Boolean).join('/');
     const full = (folder ? folder + '/' : '') + name + '.md';
-    if (files.has(full)) { open(full); return; }
-    if (!folder && resolve(name)) { open(resolve(name)); return; }
+    if (files.has(full)) return full;
+    if (!folder && resolve(name)) return resolve(name);
     const tpl = settings.dailyTemplate ? resolve(settings.dailyTemplate) : null;
     const body = tpl ? fillTemplate(files.get(tpl).content.replace(/\{\{date\}\}/g, name), name) : '';
-    createFile(full, body).then((p) => { open(p); editor.focus(); });
+    return createFile(full, body);
   }
+  function dailyNote() { dailyPath().then((p) => { open(p); editor.focus(); }); }
+
+  /* 빠른 메모 – 쓰던 일을 멈추지 않고 한 줄 적어 오늘의 노트 끝에 “- 시각 내용” 으로 덧붙인다
+   *   앱 안: Ctrl+Alt+N. Windows 앱은 앱이 뒤에 있어도 같은 단축키로 작은 창이 뜬다 (electron/quick.html) */
+  async function appendQuick(text) {
+    text = String(text || '').replace(/\s+$/, '');
+    if (!text.trim()) return null;
+    let path = await dailyPath();
+    if (isLockedNote(path) && !unlocked.has(path)) path = files.has('빠른 메모.md') ? '빠른 메모.md' : await createFile('빠른 메모.md', '# 빠른 메모\n');
+    const t = formatDate(new Date(), 'HH:mm');
+    const lines = text.split(/\r?\n/);
+    const entry = '- ' + t + ' ' + lines[0] + lines.slice(1).map((l) => '\n  ' + l).join('');
+    const cur = noteText(path);
+    setNoteText(path, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + entry + '\n');
+    await flushAll();
+    return path;
+  }
+  function quickMemo() {
+    const box = document.createElement('div');
+    box.className = 'lock-dialog-wrap quick-wrap';
+    box.innerHTML = '<form class="lock-dialog quick-dialog" role="dialog" aria-label="빠른 메모"><h3>' + flIcon('pencil', 18) + ' 빠른 메모</h3>' +
+      '<textarea class="text-input quick-text" rows="4" placeholder="떠오른 것을 적으세요. 오늘의 노트 끝에 시각과 함께 붙습니다."></textarea>' +
+      '<div class="lock-dialog-btns"><span class="quick-hint">Ctrl+Enter 넣기 · Esc 닫기</span><button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">넣기</button></div></form>';
+    const form = box.querySelector('form'), ta = box.querySelector('textarea');
+    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); };
+    const submit = async () => {
+      const v = ta.value; close();
+      const p = await appendQuick(v);
+      if (p) notice('“' + baseName(p) + '” 에 넣었습니다.', 2500, { label: '열기', run: () => open(p) });
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); submit(); }
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+    box.querySelector('[data-x]').addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(box);
+    setTimeout(() => ta.focus(), 0);
+  }
+  // Windows 앱: 앱 밖에서 띄운 빠른 메모 창에서 온 글
+  if (native && native.onQuickNote) native.onQuickNote(async (text) => {
+    const p = await appendQuick(text);
+    if (p) notice('빠른 메모를 “' + baseName(p) + '” 에 넣었습니다.', 3000, { label: '열기', run: () => open(p) });
+  });
   function focusTitle() {
     if (!current) return;
     if (settings.mode === 'read') setMode(settings.lastEditMode || 'split');
@@ -4234,7 +4327,7 @@
   }
   async function htmlDocument(opts = {}) {
     const name = baseName(current);
-    const text = files.get(current).content;
+    const text = noteText(current);
     await warmCode(text);
     let body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
     body = await exportDiagrams(body, !!opts.forWord);
@@ -4459,6 +4552,263 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) autoSync(); });
   window.addEventListener('online', () => autoSync());
 
+  /* ------------------------------------------------------------------
+   * 화면 나누기 – 오른쪽에 두 번째 노트 (교재 노트를 보며 정리 노트 쓰기)
+   *   옆 창도 편집할 수 있다. 같은 노트를 양쪽에서 고쳐 내용이 갈라지지 않게, 주 창과 같은 노트면 읽기만
+   * ------------------------------------------------------------------ */
+  var sideState = settings.side && settings.side.path ? Object.assign({}, settings.side) : null;   // { path, mode: 'edit' | 'read' }
+  let sideEl = null, sideTimer = 0;
+  function saveSide() { settings.side = sideState ? { path: sideState.path, mode: sideState.mode } : null; saveSettings(); }
+  function ensureSide() {
+    if (sideEl) return sideEl;
+    sideEl = document.createElement('section');
+    sideEl.className = 'pane pane-side';
+    sideEl.innerHTML = '<div class="side-head"><button class="side-name" title="다른 노트 고르기"></button>' +
+      '<div class="side-acts"><button class="icon-btn" data-side="mode"></button>' +
+      '<button class="icon-btn" data-side="swap" title="주 창과 바꾸기">' + flIcon('columns', 15) + '</button>' +
+      '<button class="icon-btn" data-side="close" title="옆 창 닫기">' + flIcon('x', 15) + '</button></div></div>' +
+      '<div class="side-body"><div class="sizer"><div class="editor-host side-editor"></div><article class="markdown-preview side-preview"></article><p class="side-note"></p></div></div>';
+    el.view.appendChild(sideEl);
+    sideEl.querySelector('.side-name').addEventListener('click', () => pickSide());
+    sideEl.querySelector('.side-acts').addEventListener('click', (e) => {
+      const b2 = e.target.closest('[data-side]'); if (!b2 || !sideState) return;
+      if (b2.dataset.side === 'close') closeSide();
+      else if (b2.dataset.side === 'swap') swapSide();
+      else { sideState.mode = sideState.mode === 'edit' ? 'read' : 'edit'; saveSide(); renderSide(); }
+    });
+    // 옆 창 읽기 보기의 링크: 옆 창에서 연다 (Ctrl 은 주 창)
+    sideEl.querySelector('.side-preview').addEventListener('click', (e) => {
+      const a = e.target.closest('a'); if (!a) return;
+      if (a.classList.contains('internal-link')) {
+        e.preventDefault();
+        const target = a.dataset.href, path = resolve(target.split('#')[0]);
+        if (e.ctrlKey || e.metaKey || !path) navigate(target); else openSide(path, sideState.mode);
+      } else if (a.getAttribute('href') && !a.getAttribute('href').startsWith('#')) { e.preventDefault(); openExternal(a.href); }
+    });
+    return sideEl;
+  }
+  function ensureSideEditor() {
+    if (sideEditor) return sideEditor;
+    sideEditor = editorLib.create(Object.assign({}, editorOpts, {
+      parent: sideEl.querySelector('.side-editor'),
+      placeholder: '',
+      onSelection: () => {},
+      onChange(path, text) {
+        const f = files.get(path);
+        if (!f) return;
+        if (unlocked.has(path)) { editor.replaceText(path, text); lockedEdit(path, text); return; }
+        if (f.content !== text) noteHistory.beforeEdit(path, f.content);
+        f.content = text; f.mtime = Date.now();
+        scheduleSave(path);
+        editor.replaceText(path, text);                  // 주 편집기에 남은 그 노트 상태도 맞춘다
+        if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
+      }
+    }));
+    sideEditor.setOptions(editorSettings());
+    sideEditor.setLivePreview(settings.livePreview !== false);
+    return sideEditor;
+  }
+  function scheduleSide() { clearTimeout(sideTimer); sideTimer = setTimeout(() => { if (sideState && (sideState.mode === 'read' || sideState.path === current)) renderSide(); }, 200); }
+  function renderSide() {
+    const on = !!(sideState && files.has(sideState.path));
+    if (!on && sideState) { sideState = null; saveSide(); }
+    el.view.classList.toggle('has-side', on);
+    if (!on) { if (sideEl) sideEl.hidden = true; return; }
+    ensureSide().hidden = false;
+    const path = sideState.path, same = path === current;
+    const locked = isLockedNote(path) && !unlocked.has(path);
+    const mode = same || locked ? 'read' : sideState.mode;
+    sideEl.querySelector('.side-name').textContent = baseName(path);
+    const mb = sideEl.querySelector('[data-side="mode"]');
+    mb.innerHTML = flIcon(sideState.mode === 'edit' ? 'book' : 'pencil', 15);
+    mb.title = sideState.mode === 'edit' ? '읽기 보기로' : '편집 보기로';
+    mb.disabled = same || locked;
+    const note = sideEl.querySelector('.side-note');
+    note.textContent = locked ? '🔒 잠긴 노트입니다. 주 창에서 열어 비밀번호를 넣으세요.' : same ? '주 창과 같은 노트라 여기서는 읽기만 합니다.' : '';
+    note.hidden = !note.textContent;
+    const host = sideEl.querySelector('.side-editor'), pv = sideEl.querySelector('.side-preview');
+    if (mode === 'edit') {
+      host.hidden = false; pv.hidden = true;
+      const se = ensureSideEditor();
+      if (se.path !== path) se.open(path, noteText(path));
+    } else {
+      host.hidden = true; pv.hidden = false;
+      if (sideEditor && sideEditor.path) sideEditor.close();
+      pv.innerHTML = locked ? '' : sanitize(md.render(noteText(path), { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }));
+    }
+  }
+  function openSide(path, mode) {
+    if (!path || !files.has(path)) return;
+    if (window.innerWidth < 700) { notice('화면이 좁아 나란히 볼 수 없습니다. 가로로 돌리거나 더 넓은 화면에서 쓰세요.', 4000); return; }
+    sideState = { path, mode: mode || (sideState && sideState.mode) || 'edit' };
+    saveSide(); renderSide();
+  }
+  function closeSide() { if (sideEditor && sideEditor.path) sideEditor.close(); sideState = null; saveSide(); renderSide(); }
+  function swapSide() {
+    if (!sideState || !current) return;
+    const other = current, next = sideState.path;
+    sideState.path = other; saveSide();
+    if (sideEditor && sideEditor.path) sideEditor.close();
+    open(next);
+    renderSide();
+  }
+  function pickSide() {
+    modal.open({
+      placeholder: '옆에 열 노트…',
+      emptyText: '노트가 없습니다.',
+      help: [['↑ ↓', '이동'], ['↵', '옆에 열기'], ['esc', '닫기']],
+      items: (q) => recentPaths().filter((p) => !isExcluded(p) && (!q.trim() || fuzzy(q, baseName(p)))).slice(0, 60)
+        .map((p) => ({ html: esc(baseName(p)), note: folderOf(p) ? esc(folderOf(p)) + ' /' : '', icon: 'columns', run: () => openSide(p) }))
+    });
+  }
+
+  /* ------------------------------------------------------------------
+   * 잠금 노트 – js/lock.js (PBKDF2 + AES-256-GCM)
+   *   파일 · 동기화 · 노트 기록에는 늘 암호문만. 평문은 연 동안 이 기기 메모리(unlocked)에만 둔다
+   * ------------------------------------------------------------------ */
+  var unlocked = new Map();       // 경로 → { plain, ctx }   (var: 위쪽 함수들이 먼저 불러도 되게)
+  var sideEditor = null;          // 화면 나누기의 두 번째 편집기 (아래에서 만든다)
+  function isLockedNote(path) { const f = files.get(path); return !!(f && window.FluoriteLock && FluoriteLock.isLocked(f.content)); }
+  // 화면에 보일 노트 글 (열어 둔 잠금 노트는 평문, 그 밖에는 파일 내용)
+  function noteText(path) { const u = unlocked.get(path); if (u) return u.plain; const f = files.get(path); return f ? f.content : ''; }
+  // 노트 글을 앱 안에서 바꿀 때 (체크 상자 등) – 잠금 노트면 다시 암호화해서 저장
+  function setNoteText(path, text) {
+    if (!unlocked.has(path)) { setContent(path, text); return; }
+    editor.replaceText(path, text); if (sideEditor) sideEditor.replaceText(path, text);
+    lockedEdit(path, text);
+  }
+  const sealTimers = new Map();
+  function lockedEdit(path, text) {
+    const u = unlocked.get(path), f = files.get(path);
+    if (!u || !f) return;
+    u.plain = text;
+    clearTimeout(sealTimers.get(path));
+    sealTimers.set(path, setTimeout(() => {
+      const job = FluoriteLock.reseal(u.plain, u.ctx).then((cipher) => {
+        if (unlocked.get(path) !== u || !files.has(path)) return;
+        f.content = cipher; f.mtime = Date.now();
+        scheduleSave(path, 50);
+      }).catch((e) => notice('잠금 노트를 저장하지 못했습니다: ' + e.message, 6000)).finally(() => sealing.delete(path));
+      sealing.set(path, job);
+    }, 150));
+    // 기다리는 동안 flushAll 이 다시 잠그기를 기다리도록
+    if (!sealing.has(path)) sealing.set(path, new Promise((res) => setTimeout(res, 400)));
+  }
+  // 비밀번호 묻기 – { confirm: 두 번 넣기 } → Promise<문자열 | null>
+  function askPassword({ title, text, confirm = false, okLabel = '확인' }) {
+    return new Promise((resolve) => {
+      const box = document.createElement('div');
+      box.className = 'lock-dialog-wrap';
+      box.innerHTML = '<form class="lock-dialog" role="dialog" aria-label="' + escAttr(title) + '"><h3>' + flIcon('vault', 18) + ' ' + esc(title) + '</h3>' +
+        (text ? '<p class="lock-dialog-text">' + text + '</p>' : '') +
+        '<input type="password" class="text-input" name="p1" autocomplete="new-password" placeholder="비밀번호" required>' +
+        (confirm ? '<input type="password" class="text-input" name="p2" autocomplete="new-password" placeholder="비밀번호 한 번 더" required>' : '') +
+        '<p class="lock-dialog-err" role="alert"></p><div class="lock-dialog-btns"><button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">' + esc(okLabel) + '</button></div></form>';
+      const form = box.querySelector('form'), err = box.querySelector('.lock-dialog-err');
+      const done = (v) => { document.removeEventListener('keydown', onKey, true); box.remove(); resolve(v); };
+      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const a = form.p1.value, b2 = confirm ? form.p2.value : a;
+        if (a.length < 4) { err.textContent = '비밀번호는 4글자 이상으로 정하세요.'; return; }
+        if (a !== b2) { err.textContent = '두 비밀번호가 다릅니다.'; return; }
+        done(a);
+      });
+      box.querySelector('[data-x]').addEventListener('click', () => done(null));
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(box);
+      setTimeout(() => form.p1.focus(), 0);
+    });
+  }
+  async function lockNote() {
+    if (!current || !window.FluoriteLock) return;
+    if (isLockedNote(current)) { notice('이미 잠긴 노트입니다.', 2000); return; }
+    const path = current;
+    const pw = await askPassword({ title: '노트 잠그기', confirm: true, okLabel: '잠그기',
+      text: '이 노트를 비밀번호로 암호화합니다. <b>비밀번호를 잊으면 아무도 되살릴 수 없습니다.</b> 노트 기록에 남은 예전 판도 지웁니다.' });
+    if (!pw || !files.has(path)) return;
+    await flushAll();
+    const plain = noteText(path);
+    const { text, ctx } = await FluoriteLock.lock(plain, pw);
+    const f = files.get(path);
+    f.content = text; f.mtime = Date.now();
+    unlocked.set(path, { plain, ctx });          // 잠근 뒤에도 이번에는 계속 쓸 수 있게
+    await noteHistory.purge(path);              // 평문이 담긴 예전 판을 남기지 않는다
+    await flush(path);
+    renderTree();
+    notice('노트를 잠갔습니다. 다시 열 때 비밀번호를 묻습니다.' + (syncOn() ? ' (이미 동기화한 예전 판은 GitHub 저장소 기록에 남아 있습니다)' : ''), 6000);
+  }
+  async function unlockForever() {
+    if (!current || !unlocked.has(current)) { notice('먼저 노트를 열어(비밀번호) 주세요.', 2500); return; }
+    const path = current, plain = unlocked.get(path).plain;
+    confirmAsk('“' + baseName(path) + '” 의 잠금을 풀까요? 다시 평범한 노트로 저장됩니다.', '잠금 풀기', async () => {
+      await flushAll();
+      unlocked.delete(path);
+      const f = files.get(path); f.content = plain; f.mtime = Date.now();
+      await flush(path);
+      editor.forget(path); activateTab(activeTab); renderTree();
+      notice('잠금을 풀었습니다.', 2500);
+    });
+  }
+  async function changeLockPassword() {
+    if (!current || !unlocked.has(current)) { notice('먼저 노트를 열어(비밀번호) 주세요.', 2500); return; }
+    const path = current;
+    const pw = await askPassword({ title: '비밀번호 바꾸기', confirm: true, okLabel: '바꾸기', text: '새 비밀번호를 정하세요.' });
+    if (!pw || !unlocked.has(path)) return;
+    const u = unlocked.get(path);
+    const { text, ctx } = await FluoriteLock.lock(u.plain, pw);
+    u.ctx = ctx;
+    const f = files.get(path); f.content = text; f.mtime = Date.now();
+    await flush(path);
+    notice('비밀번호를 바꿨습니다.', 2500);
+  }
+  function relockAll(quiet) {
+    if (!unlocked.size) return;
+    for (const p of unlocked.keys()) { editor.forget(p); if (sideEditor) sideEditor.forget(p); }
+    unlocked.clear();
+    if (current) activateTab(activeTab);
+    if (sideState) renderSide();
+    if (!quiet) notice('잠금 노트를 모두 다시 잠갔습니다.', 2000);
+  }
+  // 앱을 5분 넘게 떠나 있으면 열어 둔 잠금 노트를 다시 잠근다
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 5 * 60000) relockAll(true);
+  });
+  // 잠금 화면 (노트 자리에)
+  let lockEl = null;
+  function showLockScreen(path) {
+    if (!lockEl) {
+      lockEl = document.createElement('div');
+      lockEl.className = 'lock-screen';
+      lockEl.innerHTML = '<form class="lock-card"><div class="lock-icon">' + flIcon('vault', 34) + '</div><h2 class="lock-name"></h2><p class="lock-sub">잠긴 노트입니다. 비밀번호를 넣으세요.</p>' +
+        '<input type="password" class="text-input lock-input" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">' +
+        '<p class="lock-err" role="alert"></p><button type="submit" class="mod-button mod-cta">열기</button></form>';
+      el.view.appendChild(lockEl);
+      lockEl.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const p = lockEl.dataset.path, inp = lockEl.querySelector('.lock-input'), err = lockEl.querySelector('.lock-err');
+        if (!files.has(p) || !inp.value) return;
+        err.textContent = '여는 중…';
+        try {
+          const { plain, ctx } = await FluoriteLock.unlock(files.get(p).content, inp.value);
+          unlocked.set(p, { plain, ctx });
+          inp.value = ''; err.textContent = '';
+          editor.forget(p);
+          if (current === p) activateTab(activeTab);
+          if (sideState) renderSide();
+        } catch (ex) { err.textContent = ex.message; inp.select(); }
+      });
+    }
+    lockEl.dataset.path = path;
+    lockEl.querySelector('.lock-name').textContent = baseName(path);
+    lockEl.querySelector('.lock-err').textContent = '';
+    lockEl.hidden = false;
+    setTimeout(() => { if (!lockEl.hidden) lockEl.querySelector('.lock-input').focus(); }, 0);
+  }
+  function hideLockScreen() { if (lockEl) lockEl.hidden = true; }
+
   /* 손글씨 블록 – 그린 것을 PNG(획 정보 포함)로 첨부하고 ![[손글씨 ….png]] 를 넣는다 */
   function newInk() {
     if (!vault.writeBinary) { notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return; }
@@ -4510,7 +4860,7 @@
     try {
       const name = baseName(current);
       const env = { resolve };
-      const tokens = mdExport.parse(files.get(current).content, env);
+      const tokens = mdExport.parse(noteText(current), env);
       const embed = (target) => {
         const hash = target.indexOf('#');
         const path = resolve(hash < 0 ? target : target.slice(0, hash));
@@ -4542,7 +4892,7 @@
   }
   async function exportHWPX() {
     try {
-      const text = files.get(current).content;
+      const text = noteText(current);
       await warmCode(text);
       const body = await exportDiagrams(sanitize(mdExport.render(text, { resolve, embed: renderEmbed })), true);
       const r = FluoriteHwp.build(body, { title: baseName(current) });
@@ -4596,9 +4946,9 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
-  function exportMD() { download(baseName(current) + '.md', files.get(current).content, 'text/markdown;charset=utf-8'); }
+  function exportMD() { download(baseName(current) + '.md', noteText(current), 'text/markdown;charset=utf-8'); }
   function copyHTML() {
-    const html = sanitize(mdExport.render(files.get(current).content, { resolve, embed: renderEmbed }));
+    const html = sanitize(mdExport.render(noteText(current), { resolve, embed: renderEmbed }));
     (navigator.clipboard ? navigator.clipboard.writeText(html) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
       .then(() => notice('HTML 을 클립보드에 복사했습니다.'), (e) => notice(e.message));
   }
@@ -4624,13 +4974,14 @@
     applyCss();
     if (FluoriteSyntax.setCalc) FluoriteSyntax.setCalc(settings.mathCalc !== false);
     applyUiZoom();
-    if (typeof editor !== 'undefined') {
-      editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
-        spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
-        wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions(),
-        focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4,
-        foldGutter: settings.foldGutter !== false, slash: settings.slash !== false });
-    }
+    if (typeof editor !== 'undefined') editor.setOptions(editorSettings());
+  }
+  function editorSettings() {
+    return { lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
+      spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
+      wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions(),
+      focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4,
+      foldGutter: settings.foldGutter !== false, slash: settings.slash !== false };
   }
   // LaTeX Suite 설정 → 편집기
   function latexOptions() {
@@ -5240,7 +5591,20 @@
       item('날짜 형식', '<code>YYYY</code> 연 · <code>MM</code> 월 · <code>DD</code> 일 · <code>ddd</code> 요일(월) · <code>dddd</code> 요일(월요일)',
         h('div', { class: 'control-col' }, fmt, preview)),
       item('폴더', '오늘의 노트를 만들 폴더입니다. 비워 두면 보관함 최상위입니다.', textInput('dailyFolder', '예: 일기')),
-      item('템플릿 노트', '새 오늘의 노트에 넣을 내용을 가져올 노트 이름입니다. <code>{{date}}</code> 는 날짜로 바뀝니다.', textInput('dailyTemplate', '예: 일기 템플릿'))
+      item('템플릿 노트', '새 오늘의 노트에 넣을 내용을 가져올 노트 이름입니다. <code>{{date}}</code> 는 날짜로 바뀝니다.', textInput('dailyTemplate', '예: 일기 템플릿')),
+      heading('빠른 메모'),
+      item('빠른 메모', '<code>Ctrl+Alt+N</code> 으로 작은 입력창을 열어 적으면, 오늘의 노트 끝에 <code>- 시각 내용</code> 으로 덧붙습니다. 오늘의 노트가 잠겨 있으면 “빠른 메모” 노트에 넣습니다.', button('지금 적기', () => { closeSettings(); quickMemo(); })),
+      native && native.config ? item('앱 밖에서도', '다른 프로그램을 쓰는 중에도 <code>Ctrl+Alt+N</code> 으로 작은 창을 띄웁니다.' + (nativeConfig.quickGlobal !== false && nativeConfig.quickRegistered === false ? ' <b>다른 프로그램이 이 단축키를 쓰고 있어 켜지 못했습니다.</b>' : ''), (() => {
+        const on = nativeConfig.quickGlobal !== false;
+        const t = h('button', { class: 'toggle' + (on ? ' is-on' : ''), role: 'switch', 'aria-checked': String(on), 'data-key': 'quickGlobal' });
+        t.addEventListener('click', async () => {
+          const v = !t.classList.contains('is-on');
+          t.classList.toggle('is-on', v); t.setAttribute('aria-checked', String(v));
+          await native.config.set({ quickGlobal: v });
+          nativeConfig = (await native.config.get()) || nativeConfig;
+        });
+        return t;
+      })()) : null
     );
   }
 
@@ -5461,14 +5825,14 @@
     if (box) {
       e.preventDefault();
       const line = +box.dataset.line;
-      const lines = files.get(current).content.split('\n');
+      const lines = noteText(current).split('\n');
       // 인용문·콜아웃 안의 할 일(> - [ ] …)도 바꿀 수 있게 > 표시를 떼고 본다
       const quote = /^(\s{0,3}>[ \t]?)*/.exec(lines[line] || '')[0];
       const rest = (lines[line] || '').slice(quote.length);
       const m = LIST_RE.exec(rest);
       if (m && m[4]) {
         lines[line] = quote + m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ]' : '[x]') + m[4].slice(3) + rest.slice(m[0].length);
-        setContent(current, lines.join('\n'));
+        setNoteText(current, lines.join('\n'));
         renderPreview();
         renderStatus();
       }
@@ -5684,6 +6048,7 @@
       showMenu(e.clientX, e.clientY, [
         { title: '열기', icon: 'file', run: () => open(p) },
         { title: '새 탭에서 열기', icon: 'plus', run: () => open(p, { newTab: true }) },
+        { title: '옆에 열기 (화면 나누기)', icon: 'columns', run: () => openSide(p) },
         { title: '이름 바꾸기', icon: 'rename', run: () => { open(p); focusTitle(); } },
         { title: '같은 폴더에 새 노트', icon: 'file-plus', run: () => newNote(folderOf(p)) },
         { title: isBookmarked(p) ? '북마크 지우기' : '북마크', icon: 'bookmark', run: () => toggleBookmark(p) },
