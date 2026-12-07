@@ -211,15 +211,33 @@ function registerIpc() {
     else await shell.openPath(full);
   });
 
-  ipcMain.handle('config:get', () => { const c = readConfig(); return Object.assign({}, c, { githubToken: c.githubToken ? '••••' : '' }); });
+  ipcMain.handle('config:get', () => { const c = readConfig(); return Object.assign({}, c, { githubToken: c.githubToken ? '••••' : '', syncToken: c.syncToken ? '••••' : '' }); });
   // 화면에서 바꿀 수 있는 설정만 받는다
   ipcMain.handle('config:set', (e, patch) => {
     const allowed = {};
     if ('autoUpdate' in patch) allowed.autoUpdate = !!patch.autoUpdate;
     if ('githubToken' in patch) allowed.githubToken = String(patch.githubToken || '').trim();
+    if ('syncToken' in patch) allowed.syncToken = String(patch.syncToken || '').trim();
     writeConfig(allowed);
     if ('githubToken' in allowed) applyUpdateFeed();
     return true;
+  });
+  // 동기화: GitHub API 요청 – 토큰은 메인 프로세스에만 두고 화면에는 주지 않는다. 저장소(/repos/…) 요청만 받는다
+  ipcMain.handle('sync:request', async (e, method, apiPath, body) => {
+    if (!/^\/repos\/[\w.-]+\/[\w.-]+(\/|$|\?)/.test(String(apiPath)) || !/^(GET|POST|PUT|PATCH)$/.test(method)) return { status: 400, data: { message: '허용하지 않는 요청' } };
+    const token = readConfig().syncToken;
+    if (!token) return { status: 401, data: { message: '토큰이 없습니다' } };
+    try {
+      const res = await fetch('https://api.github.com' + apiPath, {
+        method,
+        headers: Object.assign({ Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Fluorite' },
+          body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch (err) { /* 빈 응답 */ }
+      return { status: res.status, data };
+    } catch (err) { return { status: 0, data: { message: err.message } }; }
   });
   ipcMain.handle('update:state', () => updateState);
   ipcMain.handle('update:check', async () => {

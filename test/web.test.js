@@ -208,6 +208,70 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
   ok('손글씨: 그려서 넣기, 읽기 보기에서 두 번 눌러 다시 고치기');
 
+  // 기기 간 동기화: 가짜 GitHub(test/fixtures/github-mock.js)로 기기 두 대를 맞춘다
+  {
+    const { createMock } = require('./fixtures/github-mock.js');
+    const gh = createMock({ owner: 'me', name: 'notes' });
+    const route = async (r) => {
+      const req = r.request(), u = new URL(req.url());
+      let body = null; try { body = req.postDataJSON(); } catch (e) { /* 없음 */ }
+      if (req.headers().authorization !== 'Bearer test-token') { await r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Bad credentials"}' }); return; }
+      try { const data = await gh.request(req.method(), u.pathname + u.search, body); await r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(data) }); }
+      catch (e) { await r.fulfill({ status: e.status || 500, contentType: 'application/json', body: JSON.stringify({ message: e.message }) }); }
+    };
+    const dev = async () => {
+      const c = await b.newContext({ viewport: { width: 1100, height: 800 } });
+      await c.route('https://api.github.com/**', route);
+      const pg = await c.newPage();
+      pg.on('pageerror', (e) => errs.push(e.message));
+      pg.on('dialog', (d) => d.accept());
+      await pg.goto(base); await pg.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+      await pg.evaluate(() => { localStorage.setItem('fluorite.syncToken', JSON.stringify('test-token')); });
+      return pg;
+    };
+    const A = await dev(), B = await dev();
+    for (const pg of [A, B]) {
+      await pg.keyboard.press('Control+Comma'); await pg.click('.settings-nav-item[data-section="sync"]');
+      await pg.fill('input[data-key="syncRepo"]', 'me/notes'); await pg.fill('input[data-key="syncDir"]', 'Fluorite'); await pg.waitForTimeout(400);
+      await pg.keyboard.press('Escape');
+    }
+    const syncA = () => A.evaluate(() => fluorite.sync());
+    const syncB = () => B.evaluate(() => fluorite.sync());
+    await A.evaluate(async () => { await fluorite.createFile('수업/물리.md', '# 물리\n$F=ma$'); fluorite.open('수업/물리.md'); });
+    await syncA();
+    assert.ok(gh.files()['Fluorite/수업/물리.md'] === '# 물리\n$F=ma$', 'A 가 저장소에 올림: ' + Object.keys(gh.files()).join());
+    await syncB();
+    assert.strictEqual(await B.evaluate(() => fluorite.files().get('수업/물리.md')?.content), '# 물리\n$F=ma$', 'B 가 받음');
+    // 양쪽에서 고치면 충돌 사본
+    await A.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\nA 에서' } }); });
+    await syncA();
+    await B.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\nB 에서' } }); });
+    await syncB();
+    const bKeys = await B.evaluate(() => [...fluorite.files().keys()].filter((k) => k.startsWith('수업/')));
+    assert.ok(bKeys.length === 2 && bKeys.some((k) => /충돌/.test(k)), 'B 에 충돌 사본: ' + bKeys.join());
+    assert.ok((await B.evaluate(() => fluorite.files().get('수업/물리.md').content)).endsWith('B 에서'), 'B 의 판은 그대로');
+    await syncA();
+    assert.ok((await A.evaluate(() => fluorite.files().get('수업/물리.md').content)).endsWith('B 에서'), 'A 도 B 판을 받음 (A 판은 충돌 사본에)');
+    // 지우기 → 다른 기기 휴지통
+    await A.evaluate(async () => { await fluorite.deletePath('수업/물리.md', { quiet: true }); });
+    await syncA(); await syncB();
+    assert.ok(!(await B.evaluate(() => fluorite.files().has('수업/물리.md'))), 'A 에서 지운 노트가 B 에서도 지워짐');
+    assert.ok((await B.evaluate(async () => (await fluorite.trash.list()).map((x) => x.path))).includes('수업/물리.md'), 'B 휴지통에 남음');
+    // 그림 첨부도 맞춤, 안내 노트(고치지 않은 것)는 올리지 않음
+    await A.evaluate(async (png) => { await fluorite.createFile('그림 노트.md', ''); fluorite.open('그림 노트.md'); fluorite.runCommand('view:edit'); await fluorite.attachFiles([new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], '사진.png', { type: 'image/png' })], 0); }, PNG);
+    await syncA(); await syncB();
+    assert.ok(await B.evaluate(async () => !!(await (async () => { for (let i = 0; i < 20; i++) { const hit = [...document.querySelectorAll('*')].length && [...(window.fluorite.files().keys())].includes('그림 노트.md'); if (hit) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })())), 'B 가 그림 노트를 받음');
+    assert.ok(Object.keys(gh.files()).some((k) => /사진\.png$/.test(k)), '그림이 저장소에');
+    assert.ok(!Object.keys(gh.files()).some((k) => /환영합니다/.test(k)), '고치지 않은 안내 노트는 올리지 않음');
+    await B.evaluate(() => { fluorite.open('그림 노트.md'); fluorite.runCommand('view:read'); }); await B.waitForTimeout(400);
+    assert.ok(await B.evaluate(() => { const i = document.querySelector('#preview img'); return !!i && i.naturalWidth > 0; }), 'B 에서 받은 그림이 보임');
+    // 토큰이 틀리면 알림
+    await B.evaluate(() => localStorage.setItem('fluorite.syncToken', JSON.stringify('wrong')));
+    await syncB();
+    assert.ok(await B.evaluate(() => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('토큰이 맞지 않습니다'))), '틀린 토큰 알림');
+    ok('기기 간 동기화(가짜 GitHub): 올리기 · 받기 · 양쪽 수정은 충돌 사본 · 지운 노트는 휴지통 · 틀린 토큰 알림');
+  }
+
   // 브라우저에서 연 폴더 보관함: 폴더 이름을 바꿔도 그림·PDF 가 지워지지 않고 함께 옮겨진다 (OPFS 로 흉내)
   const p4 = await (await b.newContext()).newPage();
   p4.on('pageerror', (e) => errs.push(e.message));

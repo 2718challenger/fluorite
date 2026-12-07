@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
     removeDir: (root, rel) => ipcRenderer.invoke('vault:removeDir', root, rel)
   },
   config: { get: () => ipcRenderer.invoke('config:get'), set: (patch) => ipcRenderer.invoke('config:set', patch) },
+  sync: { request: (method, path, body) => ipcRenderer.invoke('sync:request', method, path, body) },
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),

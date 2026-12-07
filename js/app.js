@@ -2874,7 +2874,9 @@
       (settings.statusWords === false ? '' : '<span>단어 ' + words.toLocaleString('ko-KR') + '</span>') +
       (settings.statusChars === false ? '' : '<span>글자 ' + chars.toLocaleString('ko-KR') + '</span>') +
       (settings.statusReading ? '<span title="한글 1분 500자, 영어 1분 230낱말 기준">읽는 시간 ' + minutes + '분</span>' : '') +
-      '<span class="' + (dirty ? 'is-dirty' : '') + '">' + (dirty ? '저장 중…' : '저장됨') + '</span>';
+      '<span class="' + (dirty ? 'is-dirty' : '') + '">' + (dirty ? '저장 중…' : '저장됨') + '</span>' +
+      (syncOn() ? '<button data-cmd="sync:now" class="status-sync' + (syncLastError ? ' is-error' : '') + '" title="' + escAttr(syncLastError ? '동기화 실패: ' + syncLastError : settings.syncLastAt ? '마지막 동기화 ' + formatDate(new Date(settings.syncLastAt), 'MM-DD HH:mm') : '지금 동기화') + '">' +
+        (syncBusy ? esc(syncStatus || '동기화 중…') : syncLastError ? '동기화 실패' : '동기화') + '</button>' : '');
   }
 
   function applyTheme() {
@@ -3214,6 +3216,8 @@
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
     C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('sync:now', '동기화', '지금 동기화 (GitHub)', () => syncNow(), { icon: 'refresh', keywords: 'sync github 동기화 맞추기 백업 다른 기기' }),
+    C('sync:settings', '동기화', '동기화 설정 열기', () => openSettings('sync'), { icon: 'settings', keywords: 'sync settings github 동기화 설정' }),
     C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
     C('ink:edit', '편집기', '커서 위의 손글씨 고치기', () => editInkAtCursor(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk && editorVisible(), keywords: 'ink edit 필기 고치기' }),
     C('export:tex', '내보내기', 'LaTeX 파일(.tex)로 저장 (Overleaf · XeLaTeX)', exportTEX, { icon: 'download', when: () => !!current && !!window.FluoriteTex, keywords: 'export latex tex overleaf xelatex 레이텍 라텍 오버리프' }),
@@ -4285,6 +4289,126 @@
     } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + e.message, 6000); }
   }
   // 한글(.hwpx): 앱 안에서 바로 만든다 (Windows · Android · 브라우저 모두). 수식은 한글 수식 개체로.
+  /* ------------------------------------------------------------------
+   * 기기 간 동기화 (GitHub 비공개 저장소) – js/sync.js
+   *   토큰: 데스크톱은 메인 프로세스 설정 파일에(화면에는 주지 않음), 휴대폰·웹 앱은 이 기기 저장소(localStorage)에
+   * ------------------------------------------------------------------ */
+  const SYNC_TOKEN_KEY = 'fluorite.syncToken';
+  const syncOn = () => !!(window.FluoriteSync && /^[\w.-]+\/[\w.-]+$/.test(String(settings.syncRepo || '').trim()));
+  const syncStateKey = () => 'fluorite.sync|' + vaultKey(vault) + '|' + String(settings.syncRepo || '').trim().toLowerCase() + '|' + (settings.syncDir || '');
+  var syncBusy = null, syncStatus = '', syncLastError = '';   // var: 켜는 중 renderStatus 가 먼저 불려도 되게
+  async function syncRequest(method, path, body) {
+    let status, data;
+    if (native && native.sync) ({ status, data } = await native.sync.request(method, path, body));
+    else {
+      const token = store.get(SYNC_TOKEN_KEY, '');
+      if (!token) throw Object.assign(new Error('GitHub 토큰이 없습니다. 설정 → 동기화에서 넣으세요.'), { status: 401 });
+      let res;
+      try {
+        res = await fetch('https://api.github.com' + path, {
+          method, cache: 'no-store',
+          // 브라우저에서는 CORS 허용 목록에 확실히 있는 머리글만 (Authorization · Content-Type)
+          headers: Object.assign({ Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' }, body ? { 'Content-Type': 'application/json' } : {}),
+          body: body ? JSON.stringify(body) : undefined
+        });
+      } catch (e) { throw Object.assign(new Error('인터넷에 연결할 수 없습니다'), { status: 0 }); }
+      status = res.status;
+      try { data = await res.json(); } catch (e) { data = null; }
+    }
+    if (status >= 200 && status < 300) return data;
+    const why = status === 401 ? '토큰이 맞지 않습니다' : status === 403 ? '권한이 없습니다 (토큰의 Contents 권한을 “Read and write” 로)' : status === 404 ? '저장소를 찾을 수 없습니다 (이름·토큰 권한 확인)' : status === 0 ? '인터넷에 연결할 수 없습니다' : (data && data.message) || ('HTTP ' + status);
+    throw Object.assign(new Error(why), { status });
+  }
+  function syncDevice() {
+    if (native) return native.platform === 'win32' ? 'Windows' : native.platform === 'darwin' ? 'Mac' : 'PC';
+    if (mobile) return 'Android';
+    return /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone 웹 앱' : '웹 앱';
+  }
+  // 첨부를 그 자리에서 고쳤을 때(손글씨 고치기) – 다음 동기화에서 다시 읽어 올리도록
+  function syncMarkDirty(path) {
+    if (!syncOn()) return;
+    const st = store.get(syncStateKey(), null);
+    if (st && st.files) { st.dirty = Object.assign({}, st.dirty, { [path]: true }); store.set(syncStateKey(), st); }
+  }
+  async function syncNow({ quiet = false } = {}) {
+    if (!syncOn()) { if (!quiet) { notice('동기화할 저장소를 먼저 정하세요: 설정 → 동기화', 5000); openSettings('sync'); } return null; }
+    if (syncBusy) return syncBusy;
+    syncBusy = (async () => {
+      const key = syncStateKey();
+      syncStatus = '동기화 중…'; renderStatus();
+      try {
+        await flushAll();
+        const touched = new Set();
+        const local = {
+          // 앱에 들어 있는 안내 노트는 고치지 않았으면 맞추지 않는다 (판이 다른 기기끼리 충돌 사본이 생기지 않게)
+          notes: () => new Map(Array.from(files, ([p, f]) => [p, f.content]).filter(([p, c]) => !(window.FL_WELCOME && window.FL_WELCOME[p] === c))),
+          assets: () => (vault.assets && vault.readBinary ? Array.from(vault.assets.keys()) : []),
+          readAsset: (p) => vault.readBinary(p),
+          writeNote: async (p, text) => {
+            if (files.has(p)) setContent(p, text);
+            else await createFile(p, text, { batch: true });
+            touched.add(p);
+          },
+          removeNote: async (p, kind) => {
+            if (kind === 'asset') {
+              if (vault.removeAsset) await vault.removeAsset(p); else { await vault.remove(p); if (vault.assets) vault.assets.delete(p); }
+            } else if (files.has(p)) await deletePath(p, { quiet: true });
+          },
+          writeAsset: async (p, bytes) => {
+            if (!vault.writeBinary) return;
+            await vault.writeBinary(p, bytes);
+            if (vault.assets && !vault.assets.has(p)) vault.assets.set(p, p);
+            assetBust.set(p, Date.now());
+          }
+        };
+        const r = await FluoriteSync.run({
+          request: syncRequest, repo: String(settings.syncRepo).trim(), branch: String(settings.syncBranch || '').trim(), dir: settings.syncDir || '',
+          local, state: store.get(key, null), assets: settings.syncAssets !== false && !!vault.writeBinary, device: syncDevice(),
+          confirmDeletes: (n, total, here) => Promise.resolve(window.confirm((here ? '이 기기에서' : '저장소에서') + ' 노트 ' + n + '개(전체 ' + total + '개 중)를 지우게 됩니다.\n다른 보관함이나 빈 폴더를 연 것은 아닌지 확인하세요. 계속할까요?')),
+          onProgress: (t) => { syncStatus = t; renderStatus(); }
+        });
+        store.set(key, r.state);
+        if (r.down || r.removedLocal) { rebuildIndex(); memoMap.clear(); renderAll(); await flushAll(); }
+        syncLastError = '';
+        settings.syncLastAt = Date.now(); saveSettings();
+        syncStatus = '';
+        const parts = [];
+        if (r.down) parts.push('받음 ' + r.down);
+        if (r.up) parts.push('올림 ' + r.up);
+        if (r.removedLocal) parts.push('지움 ' + r.removedLocal + ' (휴지통)');
+        if (r.removedRemote) parts.push('저장소에서 지움 ' + r.removedRemote);
+        if (r.conflicts.length) notice('양쪽에서 고친 노트 ' + r.conflicts.length + '개는 두 판을 모두 남겼습니다 (“(충돌 …)” 사본): ' + r.conflicts.map(baseName).join(', '), 9000);
+        else if (!quiet || parts.length) notice(parts.length ? '동기화했습니다: ' + parts.join(' · ') : '이미 맞춰져 있습니다.', 3000);
+        return r;
+      } catch (e) {
+        syncStatus = '';
+        syncLastError = e.message;
+        if (!quiet || syncLastError !== e.message || true) notice('동기화하지 못했습니다: ' + e.message, 7000);
+        return null;
+      } finally {
+        syncBusy = null; renderStatus();
+        if (settingsOpen() && settingsTab === 'sync') renderSettings();
+      }
+    })();
+    return syncBusy;
+  }
+  // 자동 동기화: 켤 때, 정한 간격마다, 앱을 떠날 때(휴대폰에서 다른 앱으로)
+  var syncTimer = 0, lastAutoSync = 0;
+  function scheduleAutoSync() {
+    clearInterval(syncTimer); syncTimer = 0;
+    if (!syncOn() || settings.syncAuto === false) return;
+    const min = Math.max(1, +settings.syncInterval || 5);
+    syncTimer = setInterval(() => { if (!document.hidden) autoSync(); }, min * 60000);
+  }
+  function autoSync() {
+    if (!syncOn() || settings.syncAuto === false || syncBusy) return;
+    if (Date.now() - lastAutoSync < 20000) return;
+    lastAutoSync = Date.now();
+    syncNow({ quiet: true });
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) autoSync(); });
+  window.addEventListener('online', () => autoSync());
+
   /* 손글씨 블록 – 그린 것을 PNG(획 정보 포함)로 첨부하고 ![[손글씨 ….png]] 를 넣는다 */
   function newInk() {
     if (!vault.writeBinary) { notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return; }
@@ -4315,6 +4439,7 @@
       onSave: async (bytes) => {
         try { await vault.writeBinary(path, bytes); } catch (e) { notice('저장하지 못했습니다: ' + e.message, 6000); return; }
         assetBust.set(path, Date.now());
+        syncMarkDirty(path);
         memoMap.clear(); renderPreview(); editor.refresh();
         notice('손글씨를 고쳤습니다.', 1500);
       }
@@ -4569,9 +4694,9 @@
 
   const SECTIONS = [
     ['general', '일반', 'settings'], ['editor', '편집기', 'pencil'], ['latex', '수식 · LaTeX', 'sigma'], ['appearance', '모양', 'sun'],
-    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['features', '핵심 기능', 'check-square'], ['hotkeys', '단축키', 'command'], ['about', '정보', 'info']
+    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['sync', '동기화', 'refresh'], ['features', '핵심 기능', 'check-square'], ['hotkeys', '단축키', 'command'], ['about', '정보', 'info']
   ];
-  const sectionFn = () => ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
+  const sectionFn = () => ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, sync: syncSection, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
   let settingsQuery = '';
   function renderSettings() {
     sEl.nav.innerHTML = '';
@@ -5064,6 +5189,33 @@
         h('div', { class: 'control-col' }, fmt, preview)),
       item('폴더', '오늘의 노트를 만들 폴더입니다. 비워 두면 보관함 최상위입니다.', textInput('dailyFolder', '예: 일기')),
       item('템플릿 노트', '새 오늘의 노트에 넣을 내용을 가져올 노트 이름입니다. <code>{{date}}</code> 는 날짜로 바뀝니다.', textInput('dailyTemplate', '예: 일기 템플릿'))
+    );
+  }
+
+  function syncSection(b) {
+    const after = () => { scheduleAutoSync(); };
+    const tokenSaved = native ? !!nativeConfig.syncToken : !!store.get(SYNC_TOKEN_KEY, '');
+    const token = h('input', { type: 'password', class: 'text-input', placeholder: tokenSaved ? '저장됨 (바꾸려면 새로 입력)' : 'github_pat_…', spellcheck: 'false', autocomplete: 'off', 'data-key': 'syncToken' });
+    token.addEventListener('change', async () => {
+      const v = token.value.trim();
+      if (native) { await native.config.set({ syncToken: v }); nativeConfig.syncToken = v ? '••••' : ''; }
+      else store.set(SYNC_TOKEN_KEY, v);
+      token.value = ''; token.placeholder = v ? '저장됨 (바꾸려면 새로 입력)' : 'github_pat_…';
+      notice(v ? '토큰을 이 기기에 저장했습니다.' : '토큰을 지웠습니다.', 2500);
+    });
+    const last = settings.syncLastAt ? new Date(settings.syncLastAt) : null;
+    const status = syncBusy ? (syncStatus || '동기화 중…') : syncLastError ? '마지막 시도 실패: ' + syncLastError : last ? '마지막 동기화: ' + formatDate(last, 'YYYY-MM-DD HH:mm') : '아직 동기화하지 않았습니다';
+    b.append(
+      h('p', { class: 'settings-note', html: 'PC · 휴대폰 · 웹 앱의 노트를 <b>GitHub 비공개 저장소</b> 하나로 맞춥니다. 기기마다 같은 저장소와 토큰을 넣으세요. 양쪽에서 같은 노트를 고치면 두 판을 모두 남기고(“(충돌 …)” 사본), 다른 기기에서 지운 노트는 이 기기의 휴지통으로 옮깁니다.' }),
+      item('저장소', '<code>내아이디/저장소이름</code> 처럼 씁니다. GitHub 에서 <b>Private</b> 저장소를 하나 만들어 두세요 (비어 있어도 됩니다).', textInput('syncRepo', '예: 2718challenger/my-notes', after)),
+      item('토큰', 'GitHub → Settings → Developer settings → <b>Fine-grained tokens</b> → Generate new token. Repository access 는 <b>이 저장소만</b>, Permissions → Repository permissions → <b>Contents: Read and write</b>. 토큰은 이 기기에만 저장되고 노트에는 들어가지 않습니다.', token),
+      item('저장소 안 폴더', '비워 두면 저장소 맨 위에 노트를 둡니다. 다른 파일과 섞이지 않게 하려면 <code>Fluorite</code> 처럼 폴더 이름을 넣으세요.', textInput('syncDir', '예: Fluorite', after)),
+      item('가지(branch)', '비워 두면 저장소의 기본 가지(보통 main)를 씁니다.', textInput('syncBranch', 'main', after)),
+      item('첨부 파일도', '그림 · PDF · 소리 · 영상도 맞춥니다. 끄면 노트(.md)만 맞춥니다.', toggle('syncAssets', true)),
+      heading('자동 동기화'),
+      item('자동으로 맞추기', '앱을 켤 때, 정한 간격마다, 휴대폰에서 다른 앱으로 넘어갈 때 맞춥니다.', toggle('syncAuto', true, after)),
+      item('간격', '켜 둔 동안 이 간격마다 맞춥니다.', dropdown('syncInterval', [['1', '1분'], ['5', '5분'], ['15', '15분'], ['60', '1시간']], '5', after)),
+      item('지금 맞추기', status, button(syncBusy ? '동기화 중…' : '지금 동기화', () => syncNow(), 'mod-cta'))
     );
   }
 
@@ -5703,12 +5855,12 @@
       renderAll();
     }
   }
-  start().then(() => trash.purge()).catch(() => { /* 휴지통 정리는 다음에 */ });
+  start().then(() => { scheduleAutoSync(); setTimeout(autoSync, 2500); return trash.purge(); }).catch(() => { /* 휴지통 정리 · 동기화는 다음에 */ });
 
   // 디버그·테스트용
   window.fluorite = {
     commands, runCommand, open, navigate, editor, files: () => files, fuzzy, attachFiles, searchVault, createFile, rename: renamePath, get graph() { return graph; },
-    deletePath, trash, noteHistory, openHistory, flushAll, openPdf, closePdf, pdfNotes,
+    deletePath, trash, noteHistory, openHistory, flushAll, openPdf, closePdf, pdfNotes, sync: (o) => syncNow(o),
     get current() { return current; }, get tabs() { return tabs.map((t) => t.path); }, get activeTab() { return activeTab; }
   };
 })();
