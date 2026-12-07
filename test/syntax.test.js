@@ -135,4 +135,11 @@ assert.deepStrictEqual(scanFrontmatter('---\nmulti: |\n  가\n  나\nnext: 1\n--
 assert.ok(md2.render('> [!중요] 제목\n> 내용').includes('data-callout="tip"')); n++;
 assert.ok(md2.render('> [!아무거나] 제목').includes('data-callout="note"')); n++;
 assert.strictEqual(md2.renderInline('![[소리.mp3]]'), '<audio controls src="%EC%86%8C%EB%A6%AC.mp3"></audio>'); n++;
+// 수식 계산 · LaTeX 변환
+const SX = require('../js/syntax.js');
+for (const [t, v] of [['2^{10}=', '1024'], ['\\frac12+\\sqrt{9}=', '3.5'], ['\\sin 30^\\circ =', '0.5'], ['\\log_{2} 8 =', '3'], ['5!=', '120'], ['\\binom{5}{2}=', '10'], ['x=', null], ['a+b=', null]]) { assert.strictEqual(SX.calcSuffix(t), v, t); n++; }
+const TX = require('../js/tex.js');
+const tenv = {}; const tres = TX.toLatex(md2.parse('# 제목\n\n**a** $x$ 50% ![[그림.png|300]]\n\n각주[^1]\n\n[^1]: 각주 내용', tenv), tenv, { title: '노트' });
+for (const w of ['\\section{제목}', '\\textbf{a} $x$ 50\\%', '\\includegraphics[width=0.50\\linewidth]{그림.png}', '\\footnote{각주 내용}', '\\title{노트}']) { assert.ok(tres.tex.includes(w), w); n++; }
+assert.deepStrictEqual(tres.images, ['그림.png']); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

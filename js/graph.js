@@ -332,5 +332,149 @@
     return sign + (q === 1 ? '' : q) + 'π/2';
   }
 
-  return { compile: compile, parse: parse, render: render };
+  /* ------------------------------------------------------------------
+   * 수식 계산 – $2^{10}=$ 처럼 = 로 끝난 LaTeX 의 값을 구한다 (eval 없이 직접 읽음)
+   *   texValue('\\frac{1}{2}+\\sqrt{9}') → 3.5, 변수(x 등)가 있으면 null
+   *   + - \times \cdot \div / ^ ! %, 괄호 () {} [] \left( \right), |x|, \frac \dfrac \sqrt \sqrt[n],
+   *   \sin \cos \tan \sec \csc \cot \arcsin \arccos \arctan \sinh \cosh \tanh \ln \log \log_{b} \exp,
+   *   \pi e, 30^\circ(도), 2 \times 10^{3}, 곱하기 생략(2\pi, 3(4+1))
+   * ------------------------------------------------------------------ */
+  var TEX_FUNCS = {
+    sin: Math.sin, cos: Math.cos, tan: Math.tan, sec: function (x) { return 1 / Math.cos(x); }, csc: function (x) { return 1 / Math.sin(x); },
+    cot: function (x) { return 1 / Math.tan(x); }, arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+    ln: Math.log, exp: Math.exp, log: function (x) { return Math.log10(x); }
+  };
+  function texValue(src) {
+    var toks = [], m, re = /\s+|(\d+(?:\.\d*)?|\.\d+)|\\([A-Za-z]+)|\\([,;:! %{}|])|([+\-*\/^_()[\]{}|!=]|·|×|÷|π)|(.)/g;
+    src = String(src);
+    while ((m = re.exec(src))) {
+      if (m[1]) toks.push({ t: 'num', v: parseFloat(m[1]), s: m[1] });
+      else if (m[2]) {
+        var c = m[2];
+        if (/^(left|right|big|Big|bigg|Bigg|bigl|bigr|Bigl|Bigr|displaystyle|textstyle|quad|qquad|mathrm|operatorname)$/.test(c)) { if (/^(mathrm|operatorname)$/.test(c)) toks.push({ t: 'ign' }); continue; }
+        toks.push({ t: 'cmd', v: c });
+      }
+      else if (m[3]) { if (m[3] === '%') toks.push({ t: 'op', v: '%' }); else if (m[3] === '{' || m[3] === '}') toks.push({ t: 'op', v: m[3] === '{' ? '(' : ')' }); else if (m[3] === '|') toks.push({ t: 'op', v: '|' }); }
+      else if (m[4]) toks.push({ t: 'op', v: m[4] === '·' || m[4] === '×' ? '*' : m[4] === '÷' ? '/' : m[4] === 'π' ? 'pi' : m[4] === '{' ? '(' : m[4] === '}' ? ')' : m[4] });
+      else if (m[5] === 'e') toks.push({ t: 'op', v: 'e' });                // 자연상수 e (다른 글자는 변수라 계산하지 않음)
+      else if (m[5] != null && m[5].trim()) toks.push({ t: 'bad', v: m[5] });
+    }
+    toks = toks.filter(function (k) { return k.t !== 'ign'; });
+    var i = 0;
+    function peek() { return toks[i]; }
+    function isOp(v) { var k = toks[i]; return k && k.t === 'op' && k.v === v; }
+    function isCmd(v) { var k = toks[i]; return k && k.t === 'cmd' && k.v === v; }
+    function fail() { throw new Error('계산할 수 없음'); }
+    function expect(v) { if (!isOp(v)) fail(); i++; }
+    // { … } 또는 한 토큰. one: \frac12 처럼 TeX 가 숫자 한 자리만 인수로 받는 자리
+    function group(one) {
+      if (isOp('(')) { i++; var v = expr(); if (isOp(')')) i++; else fail(); return v; }
+      var k = peek(); if (!k) fail();
+      if (k.t === 'num') {
+        if (one && k.s.length > 1 && !/\./.test(k.s)) { var d = +k.s[0]; k.s = k.s.slice(1); k.v = +k.s; return d; }
+        i++; return k.v;                              // 2^10 은 뜻대로 2^{10}
+      }
+      return primary();
+    }
+    function expr() {
+      var v = term();
+      while (isOp('+') || isOp('-') || isCmd('pm')) { var op = peek().v; i++; var r = term(); v = op === '-' ? v - r : v + r; }
+      return v;
+    }
+    function startsValue() {
+      var k = peek(); if (!k) return false;
+      if (k.t === 'num') return true;
+      if (k.t === 'op') return k.v === '(' || k.v === '[' || k.v === 'pi' || k.v === 'e';
+      if (k.t === 'cmd') return /^(frac|dfrac|tfrac|sqrt|pi|binom|dbinom)$/.test(k.v) || TEX_FUNCS[k.v] != null;
+      return false;
+    }
+    function term() {
+      var v = unary();
+      for (;;) {
+        if (isOp('*') || isCmd('cdot') || isCmd('times')) { i++; v *= unary(); }
+        else if (isOp('/') || isCmd('div')) { i++; v /= unary(); }
+        else if (startsValue()) v *= unary();       // 곱하기 생략
+        else return v;
+      }
+    }
+    function unary() {
+      if (isOp('-')) { i++; return -unary(); }
+      if (isOp('+')) { i++; return unary(); }
+      return power();
+    }
+    function power() {
+      var v = primary();
+      for (;;) {
+        if (isOp('^')) {
+          i++;
+          if (isCmd('circ')) { i++; v = v * Math.PI / 180; continue; }
+          if (isOp('(') && toks[i + 1] && toks[i + 1].t === 'cmd' && toks[i + 1].v === 'circ' && toks[i + 2] && toks[i + 2].v === ')') { i += 3; v = v * Math.PI / 180; continue; }
+          var e = isOp('-') ? (i++, -group()) : group();
+          v = Math.pow(v, e);
+        } else if (isOp('!')) { i++; if (v < 0 || v !== Math.floor(v) || v > 170) fail(); var f = 1; for (var n = 2; n <= v; n++) f *= n; v = f; }
+        else if (isOp('%')) { i++; v /= 100; }
+        else return v;
+      }
+    }
+    function primary() {
+      var k = peek(); if (!k) fail();
+      if (k.t === 'num') { i++; return k.v; }
+      if (k.t === 'op') {
+        if (k.v === '(' || k.v === '[') { i++; var v = expr(); if (isOp(k.v === '(' ? ')' : ']')) i++; else fail(); return v; }
+        if (k.v === '|') { i++; var a = expr(); expect('|'); return Math.abs(a); }
+        if (k.v === 'pi') { i++; return Math.PI; }
+        if (k.v === 'e') { i++; return Math.E; }
+        fail();
+      }
+      if (k.t === 'cmd') {
+        i++;
+        if (k.v === 'pi') return Math.PI;
+        if (k.v === 'binom' || k.v === 'dbinom') {
+          var bn = group(true), bk = group(true);
+          if (bk < 0 || bk > bn || bn !== Math.floor(bn) || bk !== Math.floor(bk)) fail();
+          var c = 1; for (var q = 1; q <= bk; q++) c = c * (bn - bk + q) / q;
+          return Math.round(c);
+        }
+        if (k.v === 'frac' || k.v === 'dfrac' || k.v === 'tfrac') { var nu = group(true), de = group(true); return nu / de; }
+        if (k.v === 'sqrt') {
+          var idx = 2;
+          if (isOp('[')) { i++; idx = expr(); expect(']'); }
+          var r = group(true);
+          return idx === 3 ? Math.cbrt(r) : (r < 0 && idx % 2 === 1 ? -Math.pow(-r, 1 / idx) : Math.pow(r, 1 / idx));
+        }
+        if (k.v === 'lvert' || k.v === 'vert') { var b = expr(); if (isCmd('rvert') || isCmd('vert')) i++; else fail(); return Math.abs(b); }
+        if (TEX_FUNCS[k.v]) {
+          var fn = TEX_FUNCS[k.v], base = null, pw = null;
+          if (k.v === 'log' && isOp('_')) { i++; base = group(); }
+          if (isOp('^')) { i++; pw = group(); }                 // \sin^2 x
+          var x = (isOp('(') || isOp('[')) ? primary() : power();
+          var y = base != null ? Math.log(x) / Math.log(base) : fn(x);
+          return pw != null ? Math.pow(y, pw) : y;
+        }
+      }
+      fail();
+    }
+    try {
+      if (toks.some(function (k) { return k.t === 'bad'; })) return null;
+      // 문자 e 는 자연상수 (다른 글자가 있으면 변수 → 계산하지 않음)
+      var v = expr();
+      if (i < toks.length) return null;
+      return isFinite(v) ? v : null;
+    } catch (e) { return null; }
+  }
+  // 계산 결과를 보기 좋게: 유효숫자 10자리, 아주 크거나 작으면 a × 10^n (TeX)
+  function texNumber(v) {
+    if (v == null || !isFinite(v)) return null;
+    if (Math.abs(v) < 1e-12) return '0';
+    var a = Math.abs(v);
+    if (a >= 1e12 || a < 1e-6) {
+      var ex = Math.floor(Math.log10(a)), mant = +(v / Math.pow(10, ex)).toPrecision(6);
+      if (Math.abs(mant) >= 10) { mant /= 10; ex++; }
+      return String(mant) + ' \\times 10^{' + ex + '}';
+    }
+    var s = String(+v.toPrecision(10));
+    return s.replace(/^-/, '-');
+  }
+
+  return { compile: compile, parse: parse, render: render, texValue: texValue, texNumber: texNumber };
 });

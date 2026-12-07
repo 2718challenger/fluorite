@@ -286,6 +286,10 @@ function fencedBlock(name, fence) {
       }
       cx.addElement(cx.elt(name, from, cx.prevLineEnd()));
       return true;
+    },
+    // 바로 위 문단을 끊는다 (“첫 줄\n$$” 의 $$ 가 문단의 일부가 되면 닫는 $$ 가 새 블록을 열어 아래 글이 모두 수식이 된다)
+    endLeaf(cx, line) {
+      return line.next == code && line.text.charCodeAt(line.pos + 1) == code && line.indent - line.baseIndent < 4;
     }
   };
 }

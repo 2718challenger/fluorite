@@ -996,7 +996,7 @@ const url = require('url');
 
   // 1.18.1: dm · mk 가 한글·문장 부호 뒤, 짝 없는 $ 뒤에서도 펼쳐짐 / 이름 자동 \ (그리스 문자, sinh) / 접미 첨자 xsr
   await setDoc('다음과 같다'); await typeIn('dm');
-  assert.strictEqual(await docNow(), '다음과 같다$$\n\n$$\n', '한글 바로 뒤의 dm');
+  assert.strictEqual(await docNow(), '다음과 같다\n$$\n\n$$\n', '한글 바로 뒤의 dm (다음 줄에서 블록)');
   await setDoc('식:'); await typeIn('mkx1');
   assert.strictEqual(await docNow(), '식:$x_{1}$', '문장 부호 뒤의 mk');
   await setDoc('가격 $5 그리고 '); await typeIn('mkx1');
@@ -1014,7 +1014,7 @@ const url = require('url');
   await setDoc('$$', 1); await typeIn('[a]/2'); await p.keyboard.press('Tab'); await typeIn(' + \\sqrt[3]{x}/');
   assert.strictEqual(await docNow(), '$\\frac{[a]}{2} + \\frac{\\sqrt[3]{x}}{}$', '[a]/ · \\sqrt[3]{x}/ 분수');
   await setDoc('- [ ] 할 일 '); await typeIn('dm');
-  assert.strictEqual(await docNow(), '- [ ] 할 일 $$\n  \n  $$\n  ', '할 일 안의 dm 은 목록 들여쓰기만큼');
+  assert.strictEqual(await docNow(), '- [ ] 할 일\n  $$\n  \n  $$\n  ', '할 일 안의 dm 은 다음 줄에서 목록 들여쓰기만큼');
   // 휴대폰처럼 조합 입력(IME)으로 친 dm
   await setDoc('글 ');
   const imeCdp = await p.context().newCDPSession(p);
@@ -1022,7 +1022,7 @@ const url = require('url');
   await imeCdp.send('Input.imeSetComposition', { text: 'dm', selectionStart: 2, selectionEnd: 2 });
   await imeCdp.send('Input.insertText', { text: 'dm' });
   await p.waitForTimeout(200);
-  assert.strictEqual(await docNow(), '글 $$\n\n$$\n', '조합 입력으로 친 dm');
+  assert.strictEqual(await docNow(), '글\n$$\n\n$$\n', '조합 입력으로 친 dm');
   await imeCdp.detach();
   // \( \) · \[ \] 붙여 넣기 → $ $ · $$ $$
   await setDoc('');
@@ -1430,10 +1430,29 @@ const url = require('url');
   assert.ok((await shownInput()).includes('“남길 노트” 노트를 삭제할까요?'), 'Alt+Delete → 지금 노트 지우기 묻기');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   assert.ok(await p.evaluate(() => fluorite.files().has('남길 노트.md')), 'Esc 면 그대로');
+  // 1.19: dm 이 글 아래 줄·글 뒤에서도 바른 수식 블록 / = 로 끝난 수식 계산 / LaTeX 내보내기
+  await p.evaluate(() => { fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
+  await setDoc('첫 줄\n\n아래 글', 4); await typeIn('dm');
+  assert.ok((await docNow()).startsWith('첫 줄\n$$\n\n$$\n'), 'dm 은 줄 처음에서 블록');
+  assert.ok(await p.evaluate(() => [...document.querySelectorAll('.cm-line')].some((l) => l.textContent === '아래 글')), '닫는 $$ 아래 글이 수식이 되지 않음');
+  await setDoc('다음과 같다'); await typeIn('dm');
+  assert.strictEqual(await docNow(), '다음과 같다\n$$\n\n$$\n', '글 뒤의 dm 은 다음 줄에서 블록');
+  const calc = await p.evaluate(async () => {
+    await fluorite.createFile('계산 시험.md', '$2^{10}=$ $\\frac{1}{2}+\\frac{1}{3}\\approx$ $x=$');
+    fluorite.open('계산 시험.md'); fluorite.runCommand('view:read'); await new Promise((r) => setTimeout(r, 300));
+    return [...document.querySelectorAll('#preview .katex-html')].map((e) => e.textContent.replace(/\u200b/g, ''));
+  });
+  assert.ok(calc[0].endsWith('=1024') && calc[1].endsWith('0.8333333333') && calc[2] === 'x=', '수식 계산: ' + JSON.stringify(calc));
+  const [tdl] = await Promise.all([p.waitForEvent('download'), p.evaluate(async () => {
+    await fluorite.createFile('레이텍.md', '# 제목\n\n**굵게** $x^2$ 50%\n\n$$\n\\frac{a}{b}\n$$\n\n> [!tip] 팁\n> 내용\n\n- [ ] 할 일\n\n각주[^1]\n\n[^1]: 내용');
+    fluorite.open('레이텍.md'); fluorite.runCommand('export:tex');
+  })]);
+  const tex = require('fs').readFileSync(await tdl.path(), 'utf8');
+  for (const want of ['\\usepackage{kotex}', '\\section{제목}', '\\textbf{굵게} $x^2$ 50\\%', '\\[\n\\frac{a}{b}\n\\]', '\\begin{tcolorbox}', 'title={팁}', '$\\square$', '\\footnote{내용}', '\\end{document}']) assert.ok(tex.includes(want), 'LaTeX 안: ' + want);
   await p.emulateMedia({ media: 'print' });
   assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
   await p.emulateMedia({ media: 'screen' });
-  ok('노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+  ok('dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

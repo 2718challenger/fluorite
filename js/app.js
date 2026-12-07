@@ -639,9 +639,27 @@
   }
 
   /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
+  const assetBust = new Map();      // 다시 쓴 첨부(손글씨 고치기) – 주소 뒤에 ?v= 를 붙여 낡은 그림이 보이지 않게
+  // 링크 → 보관함 안의 첨부 경로 (없으면 null)
+  function findAsset(link) {
+    if (!link || /^(https?:|data:|blob:|file:)/i.test(link)) return null;
+    let rel;
+    try { rel = decodeURI(link).replace(/^\.\//, ''); } catch (e) { rel = link; }
+    const assets = vault.assets || new Map();
+    if (current) { const near = (folderOf(current) ? folderOf(current) + '/' : '') + rel; if (assets.has(near)) return near; }
+    if (assets.has(rel)) return rel;
+    const name = rel.split('/').pop().toLowerCase();
+    for (const p of assets.keys()) if (p.split('/').pop().toLowerCase() === name) return p;
+    return null;
+  }
   function resolveAsset(link) {
     if (!link) return '';
     if (/^(https?:|data:|blob:|file:)/i.test(link)) return link;
+    const url = resolveAssetRaw(link);
+    const hit = assetBust.size ? findAsset(link) : null;
+    return hit && assetBust.has(hit) && !/^blob:/.test(url) ? url + (url.includes('?') ? '&' : '?') + 'v=' + assetBust.get(hit) : url;
+  }
+  function resolveAssetRaw(link) {
     let rel = decodeURI(link).replace(/^\.\//, '');
     const assets = vault.assets || new Map();
     let hit = null;
@@ -1717,7 +1735,7 @@
   function renderEmbed(target, alias) {
     if (FluoriteSyntax.IMAGE_EXT.test(target.split('#')[0])) {
       const size = /^\d+(x\d+)?$/.test(alias || '') ? alias.split('x') : null;
-      return '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(target) + '"' +
+      return '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(target) + '" data-asset="' + escAttr(target.split('#')[0]) + '"' +
         (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
     }
     // 소리 · 영상 첨부 – 재생기로
@@ -3196,6 +3214,9 @@
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
     C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
+    C('ink:edit', '편집기', '커서 위의 손글씨 고치기', () => editInkAtCursor(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk && editorVisible(), keywords: 'ink edit 필기 고치기' }),
+    C('export:tex', '내보내기', 'LaTeX 파일(.tex)로 저장 (Overleaf · XeLaTeX)', exportTEX, { icon: 'download', when: () => !!current && !!window.FluoriteTex, keywords: 'export latex tex overleaf xelatex 레이텍 라텍 오버리프' }),
     C('export:hwpx', '내보내기', '한글 문서(.hwpx)로 저장', exportHWPX, { icon: 'download', when: () => !!current && !!window.FluoriteHwp, keywords: 'export hwp hwpx hangul hancom 한글 한컴 아래아' }),
     C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && settings.mode !== 'read', keywords: 'hwp hancom equation latex 한글 수식 복사' }),
     C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
@@ -3222,7 +3243,7 @@
     ['tags', '태그 목록', '보관함의 태그와 노트 수를 보여 줍니다.', ['nav:tags']],
     ['random', '무작위 노트', '아무 노트나 하나 엽니다.', ['nav:random']],
     ['symbols', '수식 기호 팔레트', '기호를 이름으로 찾아 넣습니다 (Ctrl+Alt+M).', ['latex:symbols']],
-    ['export', '내보내기', 'PDF · Word · 한글 · HTML · 마크다운으로 내보내기와 인쇄.', ['export:html', 'export:md', 'export:copy-html', 'export:pdf', 'export:docx', 'export:hwpx', 'export:print']]
+    ['export', '내보내기', 'PDF · Word · 한글 · LaTeX · HTML · 마크다운으로 내보내기와 인쇄.', ['export:html', 'export:md', 'export:copy-html', 'export:pdf', 'export:docx', 'export:hwpx', 'export:tex', 'export:print']]
   ];
   const featureOn = (id) => !(settings.features && settings.features[id] === false);
   const featureOfCmd = new Map();
@@ -4264,6 +4285,86 @@
     } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + e.message, 6000); }
   }
   // 한글(.hwpx): 앱 안에서 바로 만든다 (Windows · Android · 브라우저 모두). 수식은 한글 수식 개체로.
+  /* 손글씨 블록 – 그린 것을 PNG(획 정보 포함)로 첨부하고 ![[손글씨 ….png]] 를 넣는다 */
+  function newInk() {
+    if (!vault.writeBinary) { notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return; }
+    if (!editorVisible()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
+    const pos = editor.view.state.selection.main.head;
+    FluoriteInk.open({
+      title: '손글씨 넣기',
+      onCancel: () => editor.focus(),
+      onSave: async (bytes) => {
+        const d = new Date(), z = (n) => String(n).padStart(2, '0');
+        const name = '손글씨 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '.png';
+        // 줄 가운데면 제 줄에 넣는다
+        const line = editor.view.state.doc.lineAt(Math.min(pos, editor.view.state.doc.length));
+        const at = Math.min(pos, editor.view.state.doc.length);
+        if (line.text.trim() && at !== line.from) { editor.view.dispatch({ changes: { from: line.to, insert: '\n' }, selection: { anchor: line.to + 1 } }); await attachFiles([new File([bytes], name, { type: 'image/png' })], line.to + 1); }
+        else await attachFiles([new File([bytes], name, { type: 'image/png' })], at);
+      }
+    });
+  }
+  // 손글씨 그림(경로)을 다시 그리기 창으로 연다. 손글씨가 아닌 그림이면 false
+  async function editInk(path) {
+    if (!path || !vault.readBinary || !vault.writeBinary) return false;
+    const data = await vault.readBinary(path);
+    const ink = data && FluoriteInk.read(data);
+    if (!ink) return false;
+    FluoriteInk.open({
+      ink, title: '손글씨 고치기 – ' + path.split('/').pop(),
+      onSave: async (bytes) => {
+        try { await vault.writeBinary(path, bytes); } catch (e) { notice('저장하지 못했습니다: ' + e.message, 6000); return; }
+        assetBust.set(path, Date.now());
+        memoMap.clear(); renderPreview(); editor.refresh();
+        notice('손글씨를 고쳤습니다.', 1500);
+      }
+    });
+    return true;
+  }
+  async function editInkAtCursor() {
+    const v = editor.view, head = v.state.selection.main.head, line = v.state.doc.lineAt(head);
+    const re = /!\[\[([^\]|#]+\.png)(?:[|#][^\]]*)?\]\]|!\[[^\]]*\]\(<?([^)>]+\.png)>?\)/gi;
+    let m, best = null;
+    while ((m = re.exec(line.text))) { best = best || m; if (head - line.from >= m.index && head - line.from <= m.index + m[0].length) { best = m; break; } }
+    const link = best && (best[1] || best[2]);
+    if (!link || !(await editInk(findAsset(link)))) notice('커서가 있는 줄에 손글씨 그림이 없습니다.', 2500);
+  }
+
+  // LaTeX(.tex) – Overleaf 에 올려 XeLaTeX 로 컴파일. 그림이 있으면 .tex 와 그림을 묶은 .zip (Overleaf “Upload Project” 로 바로)
+  async function exportTEX() {
+    try {
+      const name = baseName(current);
+      const env = { resolve };
+      const tokens = mdExport.parse(files.get(current).content, env);
+      const embed = (target) => {
+        const hash = target.indexOf('#');
+        const path = resolve(hash < 0 ? target : target.slice(0, hash));
+        if (!path) return null;
+        let text = files.get(path).content;
+        if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
+        const e = { resolve };
+        return { tokens: mdExport.parse(text, e), env: e };
+      };
+      const r = FluoriteTex.toLatex(tokens, env, { title: name, embed });
+      // 보관함 안의 그림 파일 찾기 (이름만으로도 – Obsidian 과 같게)
+      const found = [];
+      if (r.images.length && vault.readBinary && vault.assets) {
+        for (const img of r.images) {
+          const hit = Array.from(vault.assets.keys()).find((p) => p.split('/').pop().toLowerCase() === img.toLowerCase());
+          if (!hit) continue;
+          const data = await vault.readBinary(hit);
+          if (data) found.push({ name: img, data });
+        }
+      }
+      if (!found.length) {
+        download(name + '.tex', r.tex, 'application/x-tex;charset=utf-8');
+        if (r.images.length) notice('그림 ' + r.images.length + '개는 Overleaf 에 따로 올려 주세요: ' + r.images.join(', '), 7000);
+        return;
+      }
+      const entries = [{ name: 'main.tex', data: r.tex }].concat(found);
+      saveBinary(name + ' (LaTeX).zip', FluoriteHwp.zip(entries), 'application/zip', (where) => notice('LaTeX 파일과 그림 ' + found.length + '개를 묶어 저장했습니다' + (where ? ': ' + where : '') + '. Overleaf → New Project → Upload Project 로 올리고 Compiler 를 XeLaTeX 로 고르세요.', 8000));
+    } catch (e) { notice('LaTeX 로 저장하지 못했습니다: ' + e.message, 6000); }
+  }
   async function exportHWPX() {
     try {
       const text = files.get(current).content;
@@ -4346,6 +4447,7 @@
   // 모양·편집기 설정을 화면에 반영
   function applySettings() {
     applyCss();
+    if (FluoriteSyntax.setCalc) FluoriteSyntax.setCalc(settings.mathCalc !== false);
     if (typeof editor !== 'undefined') {
       editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
         spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
@@ -4862,6 +4964,8 @@
       settings.latexSuite === false ? null : item('Tab 으로 괄호 밖으로', '닫는 괄호·<code>\\right)</code>·<code>$</code> 바로 앞에서 <code>Tab</code> 을 누르면 그 밖으로 나갑니다.', toggle('latexTabout', true)),
       settings.latexSuite === false ? null : item('행렬 · cases 단축키', '<code>\\begin{pmatrix}</code>·<code>cases</code>·<code>aligned</code> 안에서 <code>Tab</code> → <code>&</code>, <code>Enter</code> → <code>\\\\</code> 와 줄바꿈.', toggle('latexMatrix', true)),
       settings.latexSuite === false ? null : item('고른 글자 감싸기', '수식 안에서 글자를 고르고 <code>/</code> (분수), <code>U</code> (밑괄호), <code>O</code> (윗괄호), <code>B</code> (상자), <code>S</code> (제곱근) 를 칩니다.', null),
+      heading('수식 계산'),
+      item('= 로 끝난 수식의 값', '<code>$2^{10}=$</code> 처럼 <code>=</code> (또는 <code>\\approx</code>) 로 끝난 수식 뒤에 계산한 값을 초록 글자로 보입니다. <code>\\frac</code> · <code>\\sqrt</code> · 삼각함수(<code>30^\\circ</code> 는 도) · <code>\\log</code> · <code>!</code> 를 쓸 수 있고, <code>x</code> 같은 변수가 있으면 계산하지 않습니다. 내보낸 문서에도 값이 들어갑니다.', toggle('mathCalc', true, () => { FluoriteSyntax.setCalc(settings.mathCalc !== false); memoMap.clear(); renderPreview(); editor.refresh(); })),
       heading('수식 미리보기'),
       item('말풍선 미리보기', '인라인 수식 <code>$ $</code> 에 커서를 잠시 두면 위에 작게 그려진 결과를 보여 줍니다. ($$ 블록은 아래에 바로 그려집니다)', toggle('mathTip', true)),
       item('말풍선이 뜨기까지', '커서를 두고 기다리는 시간입니다.', slider('mathTipDelay', 150, 1500, 50, 400, (v) => v + 'ms')),
@@ -5127,6 +5231,13 @@
     v.dispatch({ selection: { anchor: pos }, scrollIntoView: false });
   });
 
+  // 손글씨 그림을 두 번 누르면 다시 그리기 (읽기 보기 · 편집기)
+  document.addEventListener('dblclick', (e) => {
+    const img = e.target.closest && e.target.closest('img[data-asset]');
+    if (!img || !window.FluoriteInk || !/\.png$/i.test(img.dataset.asset) || !(el.preview.contains(img) || editor.view.dom.contains(img))) return;
+    e.preventDefault();
+    editInk(findAsset(img.dataset.asset));
+  });
   el.preview.addEventListener('click', (e) => {
     const fold = e.target.closest('.heading-fold');
     if (fold) { e.preventDefault(); toggleHeadingFoldAnimated(fold.parentElement); return; }

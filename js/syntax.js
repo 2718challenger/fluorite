@@ -668,9 +668,29 @@
    * ------------------------------------------------------------------ */
   /** TeX → HTML (KaTeX). 앱·편집기·안내서가 함께 쓴다. KaTeX 가 없거나 실패하면 원문을 코드로 */
   var TEX_MACROS = {};
+  var CALC = true;            // $2^{10}=$ 처럼 = 로 끝난 수식에 값을 붙여 보인다 (설정에서 끔)
+  function setCalc(on) { CALC = !!on; }
+  // = (또는 \approx) 로 끝난 수식이면 그 앞 식의 값을 TeX 로 (계산할 수 없으면 null)
+  function calcSuffix(tex) {
+    if (!graph || !graph.texValue) return null;
+    var m = /(=|\\approx)\s*$/.exec(tex);
+    if (!m) return null;
+    var body = tex.slice(0, m.index), depth = 0, start = 0;
+    for (var j = 0; j < body.length; j++) {          // 맨 바깥의 마지막 = · \approx 뒤가 계산할 식
+      var c = body[j];
+      if (c === '\\' && /^\\approx(?![A-Za-z])/.test(body.slice(j)) && !depth) { start = j + 7; j += 6; continue; }
+      if (c === '\\') { j++; continue; }
+      if (c === '{') depth++; else if (c === '}') depth--;
+      else if ((c === '=' || c === '<' || c === '>') && !depth) start = j + 1;
+    }
+    var expr = body.slice(start);
+    if (!expr.trim()) return null;
+    return graph.texNumber(graph.texValue(expr));
+  }
   function renderTex(tex, display, katex) {
     var k = katex || (typeof window !== 'undefined' && window.katex);
     tex = String(tex).replace(/\uE000/g, '|');          // 표 안의 수식에서 잠시 바꿔 둔 | (tableMath 참고)
+    if (CALC) { var val = calcSuffix(tex); if (val != null) tex = tex.replace(/\s+$/, '') + '\\color{#2e9e6e}{' + val + '}'; }
     // KaTeX 가 모르는 \label · \ref · \eqref 는 빨간 글자 대신: \label 은 감추고, 참조는 이름을 괄호에 넣어 보인다
     if (/\\(label|eqref|ref|tag)\b/.test(tex)) {
       tex = tex.replace(/\\label\s*\{[^{}]*\}/g, '')
@@ -802,7 +822,7 @@
       }
       state.line = last + 1;
       return true;
-    });
+    }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });   // 문단 바로 아래의 $$ 도 수식 블록 (편집기와 같게)
     md.renderer.rules.fl_math_block = function (tokens, idx) {
       var t = tokens[idx], line = t.attrGet('data-line');
       return '<div class="math math-block"' + (line != null ? ' data-line="' + line + '"' : '') + '>' + render(t.content, true) + '</div>\n';
@@ -1048,7 +1068,7 @@
   }
 
   return {
-    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex,
+    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

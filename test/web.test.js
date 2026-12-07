@@ -191,6 +191,23 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.deepStrictEqual(await p3.evaluate(() => [...fluorite.files().keys()]), ['예전 노트.md'], '예전 브라우저 보관함을 그대로 가져옴');
   ok('예전 브라우저 보관함(localStorage)을 IndexedDB 로 옮김');
 
+  // 손글씨: 그려서 넣으면 PNG(획 정보 포함)가 첨부되고, 다시 열어 고칠 수 있다
+  const p5 = await (await b.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
+  p5.on('pageerror', (e) => errs.push(e.message));
+  await p5.goto(base); await p5.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+  await p5.evaluate(async () => { await fluorite.createFile('필기.md', '풀이'); fluorite.open('필기.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); fluorite.runCommand('ink:new'); });
+  await p5.waitForSelector('.ink-canvas');
+  const cb = await (await p5.$('.ink-canvas')).boundingBox();
+  await p5.mouse.move(cb.x + 40, cb.y + 40); await p5.mouse.down(); await p5.mouse.move(cb.x + 300, cb.y + 120, { steps: 8 }); await p5.mouse.up();
+  await p5.click('.ink-save'); await p5.waitForTimeout(800);
+  const inkDoc = await p5.evaluate(() => fluorite.files().get('필기.md').content);
+  assert.ok(/^풀이\n!\[\[손글씨 \d{8}-\d{6}\.png\]\]$/.test(inkDoc), '손글씨 그림을 제 줄에 넣음: ' + inkDoc);
+  await p5.evaluate(() => fluorite.runCommand('view:read')); await p5.waitForTimeout(400);
+  await (await p5.$('#preview img[data-asset]')).dblclick(); await p5.waitForSelector('.ink-canvas');
+  await p5.click('.ink-clear'); await p5.mouse.move(cb.x + 50, cb.y + 300); await p5.mouse.down(); await p5.mouse.move(cb.x + 80, cb.y + 330, { steps: 4 }); await p5.mouse.up();
+  await p5.click('.ink-save'); await p5.waitForTimeout(800);
+  ok('손글씨: 그려서 넣기, 읽기 보기에서 두 번 눌러 다시 고치기');
+
   // 브라우저에서 연 폴더 보관함: 폴더 이름을 바꿔도 그림·PDF 가 지워지지 않고 함께 옮겨진다 (OPFS 로 흉내)
   const p4 = await (await b.newContext()).newPage();
   p4.on('pageerror', (e) => errs.push(e.message));
