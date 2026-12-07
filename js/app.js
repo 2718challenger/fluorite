@@ -19,6 +19,24 @@
   if (mobile) document.body.classList.add('is-mobile');
   const web = !native && !mobile && !!window.FL_WEB;   // 웹 앱(아이폰 등, npm run build:web) – 노트를 IndexedDB 에 둔다
   if (web) document.body.classList.add('is-web');
+  // 실제로 보이는 높이(--app-h)와, 아이패드 홈 화면 앱이 상태 표시줄 밑까지 깔릴 때의 위쪽 여백(--safe-t-min)
+  //  일부 아이패드는 env(safe-area-inset-top) 을 0 으로 알려 줘서 위쪽(탭 막대)이 상태 표시줄에 가린다
+  const IS_IPAD = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const IS_IOS = IS_IPAD || /iPhone|iPod/.test(navigator.userAgent);
+  function measureViewport() {
+    const de = document.documentElement;
+    de.style.setProperty('--app-h', window.innerHeight + 'px');
+    let standalone = false;
+    try { standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; } catch (e) { /* 그대로 */ }
+    const screenH = window.innerWidth > window.innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    const underBar = web && IS_IPAD && standalone && window.innerHeight >= screenH - 2;   // Stage Manager 창처럼 작은 창은 아님
+    de.style.setProperty('--safe-t-min', underBar ? '24px' : '0px');
+    document.body.classList.toggle('is-standalone', standalone);
+    document.body.classList.toggle('is-ipad', IS_IPAD);
+  }
+  measureViewport();
+  window.addEventListener('resize', measureViewport);
+  window.addEventListener('orientationchange', () => setTimeout(measureViewport, 300));
 
   const codeHighlight = (code, lang) => codeCache.get(lang + '\n' + code) || '';
   // 마크다운 파서 (표 켜고 끄기 설정이 바뀌면 다시 만든다)
@@ -3132,9 +3150,12 @@
     C('app:hotkeys', '설정', '단축키 바꾸기', () => openSettings('hotkeys'), { icon: 'command', keywords: 'hotkeys shortcuts keyboard' }),
     C('app:toggle-theme', '모양', '다크 ↔ 라이트 테마 전환', toggleTheme, { icon: 'theme', keywords: 'theme dark light' }),
     C('app:readable', '모양', '읽기 폭 제한 켜기/끄기', () => { settings.readable = !settings.readable; saveSettings(); renderView(); }, { keywords: 'readable line length width' }),
-    C('app:font-up', '모양', '글자 크게', () => setFont(1), { hotkey: 'Mod+Equal', keywords: 'font zoom in bigger' }),
-    C('app:font-down', '모양', '글자 작게', () => setFont(-1), { hotkey: 'Mod+Minus', keywords: 'font zoom out smaller' }),
+    C('app:font-up', '모양', '글자 크게 (확대)', () => setFont(1), { hotkey: 'Mod+Equal', keywords: 'font zoom in bigger 확대 글자' }),
+    C('app:font-down', '모양', '글자 작게 (축소)', () => setFont(-1), { hotkey: 'Mod+Minus', keywords: 'font zoom out smaller 축소 글자' }),
     C('app:font-reset', '모양', '글자 크기 기본값', () => setFont(0), { hotkey: 'Mod+Digit0', keywords: 'font reset' }),
+    C('app:zoom-in', '모양', '화면 확대', () => setUiZoom(1), { hotkey: 'Mod+Shift+Equal', when: () => !!(native && native.zoom), keywords: 'zoom in 확대 크게 화면' }),
+    C('app:zoom-out', '모양', '화면 축소', () => setUiZoom(-1), { hotkey: 'Mod+Shift+Minus', when: () => !!(native && native.zoom), keywords: 'zoom out 축소 작게 화면' }),
+    C('app:zoom-reset', '모양', '화면 크기 원래대로', () => setUiZoom(0), { hotkey: 'Mod+Shift+Digit0', when: () => !!(native && native.zoom), keywords: 'zoom reset 화면 크기' }),
 
     C('tab:new', '탭', '새 탭', () => newTab(), { hotkey: native ? 'Mod+KeyT' : 'Alt+KeyT', icon: 'plus', keywords: 'new tab' }),
     C('tab:close', '탭', '현재 탭 닫기', () => closeTab(), { hotkey: native ? 'Mod+KeyW' : 'Alt+KeyW', icon: 'x', keywords: 'close tab' }),
@@ -3876,11 +3897,40 @@
     saveSettings();
     applyTheme();
   }
+  const FONT_MIN = 10, FONT_MAX = 36;
   function setFont(d) {
-    settings.fontSize = d === 0 ? 16 : Math.max(12, Math.min(26, settings.fontSize + d));
+    settings.fontSize = d === 0 ? 16 : Math.max(FONT_MIN, Math.min(FONT_MAX, settings.fontSize + d));
     saveSettings();
     renderView();
-    notice('글자 크기 ' + settings.fontSize + 'px', 1200);
+    zoomBadge('글자 ' + settings.fontSize + 'px');
+  }
+  // 확대·축소할 때 화면 가운데 위에 잠깐 뜨는 작은 표시 (알림이 쌓이지 않게 하나만)
+  let badgeEl = null, badgeT = 0;
+  function zoomBadge(text) {
+    if (!badgeEl) { badgeEl = document.createElement('div'); badgeEl.className = 'zoom-badge'; badgeEl.setAttribute('role', 'status'); document.body.appendChild(badgeEl); }
+    badgeEl.textContent = text;
+    badgeEl.classList.add('is-on');
+    clearTimeout(badgeT); badgeT = setTimeout(() => badgeEl.classList.remove('is-on'), 900);
+  }
+  // 손가락·휠로 글자 크기를 바꾸는 동안은 저장하지 않고 화면만, 끝나면 한 번 저장
+  let fontSaveT = 0;
+  function liveFont(px) {
+    px = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+    if (px === settings.fontSize) return;
+    settings.fontSize = px;
+    document.documentElement.style.setProperty('--font-size', px + 'px');
+    zoomBadge('글자 ' + px + 'px');
+    clearTimeout(fontSaveT); fontSaveT = setTimeout(() => { saveSettings(); renderView(); editor.refresh(); }, 350);
+  }
+  // 화면 전체 크기 (데스크톱 앱 – Electron 자체 확대라 편집기 위치 계산이 어긋나지 않는다)
+  const UI_ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  function applyUiZoom() { if (native && native.zoom) native.zoom.set(+settings.uiZoom || 1); }
+  function setUiZoom(d) {
+    const cur = +settings.uiZoom || 1;
+    let i = UI_ZOOMS.findIndex((z) => Math.abs(z - cur) < 0.001); if (i < 0) i = UI_ZOOMS.indexOf(1);
+    settings.uiZoom = d === 0 ? 1 : UI_ZOOMS[Math.max(0, Math.min(UI_ZOOMS.length - 1, i + d))];
+    saveSettings(); applyUiZoom();
+    zoomBadge('화면 ' + Math.round(settings.uiZoom * 100) + '%');
   }
   function back() { const h = tab().history; if (h.i > 0) { h.i--; open(h.stack[h.i], { push: false }); } }
   function forward() { const h = tab().history; if (h.i < h.stack.length - 1) { h.i++; open(h.stack[h.i], { push: false }); } }
@@ -4573,6 +4623,7 @@
   function applySettings() {
     applyCss();
     if (FluoriteSyntax.setCalc) FluoriteSyntax.setCalc(settings.mathCalc !== false);
+    applyUiZoom();
     if (typeof editor !== 'undefined') {
       editor.setOptions({ lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
         spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
@@ -5131,7 +5182,8 @@
       item('탭 막대 보이기', '끄면 탭 막대를 숨기고 노트 하나만 보입니다 (탭은 그대로, <code>Ctrl+Tab</code> 으로 오갑니다).', toggle('showTabs', true)),
       item('상태 표시줄 보이기', '오른쪽 아래의 단어 수 · 저장 상태 줄입니다.', toggle('showStatus', true)),
       heading('글꼴'),
-      item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code> 로도 바꿉니다.', slider('fontSize', 12, 26, 1, 16, (v) => v + 'px')),
+      item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code>, <code>Ctrl</code>+마우스 휠, 트랙패드·터치 화면에서 두 손가락을 벌리거나 모아도 바뀝니다.', slider('fontSize', FONT_MIN, FONT_MAX, 1, 16, (v) => v + 'px')),
+      native && native.zoom ? item('화면 크기', '메뉴·사이드바까지 화면 전체를 키우거나 줄입니다. <code>Ctrl+Shift+=</code> <code>Ctrl+Shift+-</code> <code>Ctrl+Shift+0</code>.', dropdown('uiZoom', UI_ZOOMS.map((z) => [String(z), Math.round(z * 100) + '%']), '1', () => applyUiZoom())) : null,
       item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
       item('본문 글꼴', '비워 두면 기본 글꼴(Segoe UI · 맑은 고딕)을 씁니다. 쉼표로 여러 개를 적을 수 있습니다.', textInput('fontText', '기본', null, 'font-list')),
       item('코드 글꼴', '코드 블록과 <code>인라인 코드</code> 에 씁니다.', textInput('fontMono', '기본', null, 'mono-list')),
@@ -5744,6 +5796,112 @@
       }
     }
   }, true);
+
+  /* ------------------------------------------------------------------
+   * 확대 · 축소
+   *   편집기·읽기 보기에서 Ctrl+휠 · 트랙패드 모으기(Ctrl+휠로 온다) · 터치 두 손가락 → 글자 크기
+   *   웹 앱에서는 페이지 전체가 확대되어 화면이 어긋나지 않게 브라우저 확대를 막는다
+   * ------------------------------------------------------------------ */
+  let wheelAcc = 0;
+  document.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey) return;
+    if (!el.view.contains(e.target) || (pdfBox && isShown(pdfBox))) return;
+    e.preventDefault();
+    wheelAcc += e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+    if (Math.abs(wheelAcc) < 40) return;
+    liveFont(settings.fontSize + (wheelAcc < 0 ? 1 : -1));
+    wheelAcc = 0;
+  }, { passive: false });
+  let pinch = null;
+  const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  el.view.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) pinch = { d: touchDist(e.touches), size: settings.fontSize };
+  }, { passive: true });
+  el.view.addEventListener('touchmove', (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();                       // 페이지 확대 대신 글자 크기
+    liveFont(pinch.size * touchDist(e.touches) / pinch.d);
+  }, { passive: false });
+  el.view.addEventListener('touchend', (e) => { if (e.touches.length < 2) pinch = null; });
+  // iOS Safari 의 페이지 확대(두 손가락 · 두 번 톡)를 막는다 – 앱 화면이 잘리거나 어긋나지 않게
+  if (IS_IOS) {
+    ['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => { if (!e.target.closest || !e.target.closest('.img-zoom')) e.preventDefault(); }, { passive: false }));
+  }
+
+  /* 그림 크게 보기 – 읽기 보기에서 그림을 누르면 화면 가득. 휠 · 두 손가락 · 단추로 확대, 끌어서 옮기기 */
+  function openImageZoom(src, alt, asset) {
+    const box = document.createElement('div');
+    box.className = 'img-zoom';
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', '그림 크게 보기');
+    box.innerHTML = '<div class="img-zoom-bar"><span class="img-zoom-pct">100%</span>' +
+      '<button class="icon-btn" data-z="out" title="축소" aria-label="축소">−</button><button class="icon-btn" data-z="in" title="확대" aria-label="확대">+</button>' +
+      '<button class="icon-btn img-zoom-fit" data-z="fit" title="화면에 맞추기">맞춤</button><button class="icon-btn" data-z="close" title="닫기 (Esc)" aria-label="닫기">' + flIcon('x', 18) + '</button></div>' +
+      '<div class="img-zoom-stage"><img alt=""></div>';
+    const img = box.querySelector('img'), stage = box.querySelector('.img-zoom-stage'), pct = box.querySelector('.img-zoom-pct');
+    img.src = src; img.alt = alt || '';
+    let k = 1, fit = 1, x = 0, y = 0;
+    const show = () => { img.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + k + ')'; pct.textContent = Math.round(k * 100) + '%'; };
+    const fitIn = () => {
+      const r = stage.getBoundingClientRect(), w = img.naturalWidth || 1, h = img.naturalHeight || 1;
+      fit = Math.min(1, (r.width - 32) / w, (r.height - 32) / h);
+      k = fit; x = (r.width - w * k) / 2; y = (r.height - h * k) / 2; show();
+    };
+    // 화면의 점 (cx, cy) 을 중심으로 배율을 바꾼다
+    const zoomAt = (nk, cx, cy) => {
+      nk = Math.max(fit * 0.5, Math.min(8, nk));
+      const r = stage.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
+      x = px - (px - x) * nk / k; y = py - (py - y) * nk / k; k = nk; show();
+    };
+    const center = () => { const r = stage.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    img.addEventListener('load', fitIn);
+    if (img.complete) setTimeout(fitIn, 0);
+    stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(k * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY); }, { passive: false });
+    // 끌기(마우스·펜·손가락 하나)와 두 손가락 확대
+    const pts = new Map(); let last = null, startD = 0, startK = 1;
+    stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; if (pts.size === 2) { const [a, b2] = [...pts.values()]; startD = Math.hypot(a[0] - b2[0], a[1] - b2[1]); startK = k; } });
+    stage.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) { const [a, b2] = [...pts.values()]; const d = Math.hypot(a[0] - b2[0], a[1] - b2[1]); zoomAt(startK * d / startD, (a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2); return; }
+      x += e.clientX - last[0]; y += e.clientY - last[1]; last = [e.clientX, e.clientY]; show();
+    });
+    const up = (e) => { pts.delete(e.pointerId); if (pts.size === 1) last = [...pts.values()][0]; };
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    stage.addEventListener('dblclick', (e) => { if (k > fit * 1.05) fitIn(); else zoomAt(Math.max(1, fit * 2), e.clientX, e.clientY); });
+    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(k * 1.25, ...center()); }
+      else if (e.key === '-') { e.preventDefault(); zoomAt(k / 1.25, ...center()); }
+      else if (e.key === '0') { e.preventDefault(); fitIn(); }
+    };
+    box.querySelector('.img-zoom-bar').addEventListener('click', (e) => {
+      const b2 = e.target.closest('[data-z]'); if (!b2) return;
+      if (b2.dataset.z === 'close') close(); else if (b2.dataset.z === 'fit') fitIn();
+      else zoomAt(k * (b2.dataset.z === 'in' ? 1.25 : 0.8), ...center());
+    });
+    stage.addEventListener('click', (e) => { if (e.target === stage && k <= fit * 1.01) close(); });   // 빈 곳을 누르면 닫기
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(box);
+    // 손글씨 그림이면 “고치기” 단추
+    const path = asset && findAsset(asset);
+    if (path && window.FluoriteInk && vault.readBinary && /\.png$/i.test(path)) {
+      vault.readBinary(path).then((data) => {
+        if (!data || !FluoriteInk.read(data) || !box.isConnected) return;
+        const eb = document.createElement('button');
+        eb.className = 'mod-button img-zoom-edit'; eb.textContent = '손글씨 고치기';
+        eb.addEventListener('click', () => { close(); editInk(path); });
+        box.querySelector('.img-zoom-bar').prepend(eb);
+      }).catch(() => { /* 그대로 */ });
+    }
+    return box;
+  }
+  el.preview.addEventListener('click', (e) => {
+    const im = e.target.closest && e.target.closest('img');
+    if (!im || im.closest('a') || im.closest('.katex') || !im.naturalWidth || im.classList.contains('callout-icon')) return;
+    e.preventDefault();
+    openImageZoom(im.currentSrc || im.src, im.alt, im.dataset.asset);
+  });
 
   // 파일 끌어다 놓기
   let dragDepth = 0;
