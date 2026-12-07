@@ -1449,10 +1449,35 @@ const url = require('url');
   })]);
   const tex = require('fs').readFileSync(await tdl.path(), 'utf8');
   for (const want of ['\\usepackage{kotex}', '\\section{제목}', '\\textbf{굵게} $x^2$ 50\\%', '\\[\n\\frac{a}{b}\n\\]', '\\begin{tcolorbox}', 'title={팁}', '$\\square$', '\\footnote{내용}', '\\end{document}']) assert.ok(tex.includes(want), 'LaTeX 안: ' + want);
+  // 1.19.1: 휴대폰 키보드(Gboard 등)처럼 낱말을 조합해 넣어도 LaTeX Suite 가 동작 (Android 는 EditContext 라 조합 이벤트가 오지 않음)
+  {
+    const { devices } = require('playwright');
+    const mctx = await b.newContext({ ...devices['Pixel 7'] });
+    const mp = await mctx.newPage();
+    mp.on('pageerror', (e) => errs.push(e.message));
+    await mp.goto('file://' + path.join(__dirname, '..', 'index.html'));
+    await mp.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    const mcdp = await mctx.newCDPSession(mp);
+    const word = async (w, after) => {
+      for (let i = 1; i <= w.length; i++) { await mcdp.send('Input.imeSetComposition', { text: w.slice(0, i), selectionStart: i, selectionEnd: i }); await mp.waitForTimeout(20); }
+      await mcdp.send('Input.insertText', { text: w }); await mp.waitForTimeout(60);
+      if (after) { await mcdp.send('Input.insertText', { text: after }); await mp.waitForTimeout(60); }
+    };
+    for (const [before, at, seq, want] of [
+      ['$$', 1, [['x1']], '$x_{1}$'], ['$$', 1, [['alpha', ' ']], '$\\alpha $'], ['$$', 1, [['a'], ['/'], ['b']], '$\\frac{a}{b}$'],
+      ['', 0, [['mk']], '$$'], ['', 0, [['안녕', ' '], ['하세요']], '안녕 하세요']
+    ]) {
+      await mp.evaluate(async ([before, at]) => { if (!fluorite.files().has('폰 수식.md')) await fluorite.createFile('폰 수식.md', ''); fluorite.open('폰 수식.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: before }, selection: { anchor: at } }); v.focus(); }, [before, at]);
+      for (const [w, a] of seq) await word(w, a);
+      await mp.waitForTimeout(200);
+      assert.strictEqual(await mp.evaluate(() => fluorite.editor.getText()), want, '휴대폰 조합 입력: ' + JSON.stringify(seq));
+    }
+    await mctx.close();
+  }
   await p.emulateMedia({ media: 'print' });
   assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
   await p.emulateMedia({ media: 'screen' });
-  ok('dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+  ok('휴대폰 키보드 조합 입력에서 LaTeX Suite(x1 · alpha · a/b · mk) / dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
