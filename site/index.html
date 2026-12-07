@@ -45,7 +45,7 @@
       <div class="wrap hero-grid">
         <div class="hero-copy">
           <h2 class="hero-title">마크다운과 수식을<br>쓰는 즉시 보는 노트</h2>
-          <p class="lede">Fluorite 는 글을 쓰는 동안 제목, 표, LaTeX 수식이 바로 제 모양으로 보이는 노트 앱입니다. 노트는 내 기기에 평범한 <code>.md</code> 파일로 남고, 과제는 한글(.hwpx)로 내보낼 수 있습니다.</p>
+          <p class="lede">Fluorite 는 글을 쓰는 동안 제목, 표, LaTeX 수식이 바로 제 모양으로 보이는 노트 앱입니다. 노트는 내 기기에 평범한 <code>.md</code> 파일로 남고, 과제는 한글(.hwpx)·LaTeX 로 내보내고, PC 와 휴대폰의 노트는 내 GitHub 저장소로 맞춥니다.</p>
           <div class="cta">
             <a class="btn btn-primary" href="#download">다운로드 목록</a>
             <a class="btn btn-quiet" id="cta-web" href="app/">브라우저에서 열기</a>
@@ -60,6 +60,7 @@
               <button type="button" data-ex="math">수식</button>
               <button type="button" data-ex="todo">할 일</button>
               <button type="button" data-ex="table">표</button>
+              <button type="button" data-ex="calc">계산</button>
             </div>
           </div>
           <div class="demo-panes">
@@ -104,12 +105,18 @@
           <div class="feat-text">
             <h3>LaTeX 수식을 처음부터 편하게</h3>
             <p><code>$x^2$</code> 처럼 달러 기호로 감싸면 수식이 됩니다. 명령 이름을 몇 글자 치면 자동완성이 뜨고, LaTeX Suite 식 스니펫과 기호 팔레트가 있어 외우지 않아도 됩니다.</p>
+            <ul class="ticks">
+              <li><code>mk</code> → <code>$ $</code>, <code>x1</code> → <code>x_{1}</code>, <code>a/b</code> → 분수, <code>alpha</code> → <code>\alpha</code> — 휴대폰 키보드에서도</li>
+              <li><code>=</code> 로 끝나게 쓰면 값을 계산해 붙입니다 (<code>$2^{10}=$</code> → 1024)</li>
+              <li>화학식 <code>\ce{H2O}</code>, 함수 그래프, Mermaid 다이어그램</li>
+            </ul>
           </div>
           <div class="feat-math" aria-label="수식 예시">
             <div class="fm-row"><code>$\frac{-b \pm \sqrt{b^2-4ac}}{2a}$</code><span class="fm-out" data-tex="\frac{-b \pm \sqrt{b^2-4ac}}{2a}"></span></div>
             <div class="fm-row"><code>$\int_0^{2\pi} \sin^2\theta\,d\theta$</code><span class="fm-out" data-tex="\int_0^{2\pi} \sin^2\theta\,d\theta"></span></div>
             <div class="fm-row"><code>$\lim_{n\to\infty}\left(1+\frac1n\right)^n$</code><span class="fm-out" data-tex="\lim_{n\to\infty}\left(1+\frac1n\right)^n"></span></div>
             <div class="fm-row"><code>$\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}$</code><span class="fm-out" data-tex="\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}"></span></div>
+            <div class="fm-row"><code>$\frac{1}{2}+\frac{1}{3}=$</code><span class="fm-out" data-tex="\frac{1}{2}+\frac{1}{3}=" data-calc></span></div>
           </div>
         </article>
 
@@ -126,8 +133,12 @@
 
         <article class="feat">
           <div class="feat-text">
-            <h3>과제는 한글 문서로</h3>
-            <p>노트를 한글(.hwpx)로 저장하면 제목, 목록, 표가 그대로 가고 LaTeX 수식은 한글 수식 개체로 바뀝니다. PDF, Word, HTML 로도 저장합니다.</p>
+            <h3>과제는 한글 문서로, 보고서는 Overleaf 로</h3>
+            <p>노트를 한글(.hwpx)로 저장하면 제목, 목록, 표가 그대로 가고 LaTeX 수식은 한글 수식 개체로 바뀝니다. Word 로 보내면 Word 수식이 됩니다.</p>
+            <ul class="ticks">
+              <li><strong>LaTeX(.tex)</strong> 로 저장해 Overleaf 에 바로 올립니다 (XeLaTeX·kotex, 그림이 있으면 .zip)</li>
+              <li>PDF, HTML, 마크다운, 인쇄</li>
+            </ul>
           </div>
           <picture class="feat-img">
             <source srcset="assets/export-dark.webp" media="(prefers-color-scheme: dark)">
@@ -135,10 +146,40 @@
           </picture>
         </article>
 
+        <article class="feat">
+          <div class="feat-text">
+            <h3>손으로 쓰는 풀이와 그림</h3>
+            <p>펜·손가락·마우스로 그래프나 풀이를 그려 노트에 넣습니다. 색과 굵기, 지우개, 되돌리기가 있고, 펜을 쓰는 동안에는 손바닥이 닿아도 그려지지 않습니다.</p>
+            <ul class="ticks">
+              <li>넣은 손글씨는 두 번 눌러 다시 고칩니다</li>
+              <li>보통 그림(PNG)이라 PDF·한글·Word·LaTeX 에도 그대로</li>
+            </ul>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/ink-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/ink-light.webp" width="1200" height="760" alt="펜으로 사인 곡선과 주기를 그린 손글씨 그리기 창" loading="lazy">
+          </picture>
+        </article>
+
+        <article class="feat">
+          <div class="feat-text">
+            <h3>PC 와 휴대폰을 하나로</h3>
+            <p>내 GitHub 비공개 저장소 하나에 기기마다 연결하면, 앱을 켤 때와 몇 분마다 노트와 그림을 저절로 맞춥니다. Fluorite 서버를 거치지 않습니다.</p>
+            <ul class="ticks">
+              <li>양쪽에서 고친 노트는 두 판을 모두 남깁니다</li>
+              <li>다른 기기에서 지운 노트는 휴지통으로 — 30일 동안 되살릴 수 있습니다</li>
+            </ul>
+          </div>
+          <picture class="feat-img">
+            <source srcset="assets/sync-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="assets/sync-light.webp" width="1200" height="760" alt="설정의 동기화 화면: 저장소, 토큰, 자동 동기화" loading="lazy">
+          </picture>
+        </article>
+
         <article class="feat feat-phone">
           <div class="feat-text">
             <h3>휴대폰에서도 같은 노트</h3>
-            <p>Android 앱은 휴대폰의 <code>문서/Fluorite</code> 폴더를 보관함으로 씁니다. iPhone 과 iPad 는 웹 앱을 홈 화면에 추가하면 인터넷 없이도 열립니다. 키보드 위에는 굵게, 형광펜, 수식 같은 편집 도구가 붙습니다.</p>
+            <p>Android 앱은 휴대폰의 <code>문서/Fluorite</code> 폴더를 보관함으로 씁니다. iPhone 과 iPad 는 웹 앱을 홈 화면에 추가하면 인터넷 없이도 열립니다. 키보드 위에는 굵게, 형광펜, 수식, 손글씨 같은 편집 도구가 붙고, 수식 줄임말도 휴대폰 키보드에서 그대로 펼쳐집니다.</p>
           </div>
           <picture class="feat-img">
             <source srcset="assets/phone-dark.webp" media="(prefers-color-scheme: dark)">
@@ -152,7 +193,11 @@
             <li><strong>내 파일 그대로</strong>노트는 폴더 속 <code>.md</code> 파일입니다. 메모장으로 열어도 됩니다.</li>
             <li><strong>명령 팔레트</strong><kbd>Ctrl</kbd>+<kbd>P</kbd> 로 모든 기능을 이름으로 찾습니다.</li>
             <li><strong>오늘의 노트와 템플릿</strong>날짜별 노트, 자주 쓰는 틀을 한 번에.</li>
-            <li><strong>전체 검색과 북마크</strong>보관함 안의 모든 노트에서 찾습니다.</li>
+            <li><strong>전체 검색과 북마크</strong>보관함 안의 모든 노트에서 찾습니다. 별칭과 초성(<code>ㅁㅈㅂ</code>)으로도.</li>
+            <li><strong>노트 기록과 휴지통</strong>예전 판으로 되돌리고, 지운 노트를 되살립니다.</li>
+            <li><strong>PDF 형광펜·메모</strong>교재 PDF 에 칠하고 메모를 노트로 모읍니다.</li>
+            <li><strong>소리·영상 첨부</strong>녹음 파일과 영상도 노트 안에서 재생합니다.</li>
+            <li><strong>한글 콜아웃</strong><code>&gt; [!중요]</code> <code>[!예시]</code> 처럼 한글로 상자를 만듭니다.</li>
             <li><strong>다크 모드와 강조색</strong>글꼴, 줄 간격, 색을 설정에서 바꿉니다.</li>
             <li><strong>자동 업데이트</strong>Windows 설치판은 새 버전을 스스로 받습니다.</li>
           </ul>
@@ -242,7 +287,15 @@
           </details>
           <details>
             <summary>노트는 어디에 저장되나요?</summary>
-            <p>Windows 와 Android 앱은 기기의 폴더(기본 <code>문서/Fluorite</code>)에 <code>.md</code> 파일로 저장합니다. 웹 앱은 그 기기의 브라우저 저장소에 두며, 명령 팔레트의 “보관함 백업하기”로 .zip 을 만들 수 있습니다. 어디에도 노트를 보내지 않습니다.</p>
+            <p>Windows 와 Android 앱은 기기의 폴더(기본 <code>문서/Fluorite</code>)에 <code>.md</code> 파일로 저장합니다. 웹 앱은 그 기기의 브라우저 저장소에 두며, 명령 팔레트의 “보관함 백업하기”로 .zip 을 만들 수 있습니다. 동기화를 켜지 않으면 어디에도 노트를 보내지 않고, 켜면 내가 정한 GitHub 비공개 저장소로만 보냅니다.</p>
+          </details>
+          <details>
+            <summary>PC 와 휴대폰의 노트를 맞출 수 있나요?</summary>
+            <p>네. GitHub 에 비공개 저장소를 만들고 “Contents: Read and write” 권한의 토큰을 받아, 기기마다 <strong>설정 → 동기화</strong>에 넣으면 됩니다. 자세한 순서는 옆 메뉴의 안내서 “저장 · 내보내기 · 동기화” 장에 있습니다. 토큰은 각 기기에만 저장됩니다.</p>
+          </details>
+          <details>
+            <summary>Overleaf 로 옮길 수 있나요?</summary>
+            <p>네. 명령 팔레트(<kbd>Ctrl</kbd>+<kbd>P</kbd>)에서 “LaTeX 파일(.tex)로 저장”을 고르세요. 그림이 있으면 .tex 와 그림을 묶은 .zip 이 만들어지니, Overleaf 에서 <strong>New Project → Upload Project</strong> 로 올리고 Compiler 를 <strong>XeLaTeX</strong> 로 고르면 됩니다.</p>
           </details>
           <details>
             <summary>Obsidian 보관함을 그대로 열 수 있나요?</summary>

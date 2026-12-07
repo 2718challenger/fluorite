@@ -11,6 +11,7 @@
     hl: '## 형광펜\n\n중요한 곳은 ==이렇게== 칠합니다.\n색도 고를 수 있어요: =={blue}파랑==, =={pink}분홍==, =={purple}보라==\n\n**굵게**, *기울임*, ~~취소선~~ 도 됩니다.\n',
     math: '## 수식\n\n글 사이에는 $E = mc^2$ 처럼 달러 하나,\n크게 쓰려면 달러 둘:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n$$\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}$$\n',
     todo: '## 오늘 할 일\n\n- [x] 수학 과제 2번까지\n- [ ] 물리 실험 보고서 그래프\n- [ ] [[단어장]] 복습\n\n> [!warning] 마감\n> 금요일 오후 6시까지 제출\n',
+    calc: '## 수식 계산\n\n= 로 끝나게 쓰면 값이 초록 글자로 붙습니다.\n\n- $2^{10}=$\n- $\\frac{1}{2}+\\frac{1}{3}=$\n- $\\sin 30^\\circ =$\n- $\\sqrt{2}\\approx$\n- $\\binom{5}{2}=$\n\n> [!중요] 한글 콜아웃\n> `x` 같은 문자가 있으면 계산하지 않습니다: $x+1=$\n',
     table: '## 표\n\n| 원소 | 기호 | 원자 번호 |\n| --- | :-: | --: |\n| 칼슘 | Ca | 20 |\n| 플루오린 | F | 9 |\n\n형석의 화학식은 $\\mathrm{CaF_2}$ 입니다.\n'
   };
   var input = $('#demo-in'), output = $('#demo-out');
@@ -43,6 +44,8 @@
   /* ---------- 수식 예시 ---------- */
   document.querySelectorAll('.fm-out[data-tex]').forEach(function (el) {
     if (!window.katex) { el.textContent = el.dataset.tex; return; }
+    // data-calc: 앱처럼 = 로 끝난 수식에 값을 붙여 보인다
+    if (el.hasAttribute('data-calc') && window.FluoriteSyntax && FluoriteSyntax.renderTex) { el.innerHTML = FluoriteSyntax.renderTex(el.dataset.tex, false); return; }
     try { katex.render(el.dataset.tex, el, { throwOnError: false, displayMode: false }); } catch (e) { el.textContent = el.dataset.tex; }
   });
 
