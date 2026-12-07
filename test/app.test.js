@@ -145,6 +145,15 @@ const path = require('path');
   assert.deepStrictEqual(sy, { noToken: 401, masked: '••••', other: 400, del: 400 });
   ok('동기화 요청: 토큰 없으면 401, 토큰은 가려서 돌려줌, 저장소 밖 · 지우기 요청은 막음');
 
+  // 화면 전체 확대 (Electron 자체 확대)
+  const zf = await win.evaluate(async () => {
+    fluorite.runCommand('app:zoom-in'); const a = window.fluoriteNative.zoom.get();
+    fluorite.runCommand('app:zoom-reset'); const b = window.fluoriteNative.zoom.get();
+    return [a, b];
+  });
+  assert.deepStrictEqual(zf, [1.1, 1], '화면 확대 → 110%, 원래대로 → 100%');
+  ok('화면 확대 · 원래대로 (Ctrl+Shift+= · Ctrl+Shift+0)');
+
   // 바깥 프로그램에서 고친 내용 반영
   fs.writeFileSync(path.join(root, '바깥에서 만든 노트.md'), '# 바깥\n');
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));

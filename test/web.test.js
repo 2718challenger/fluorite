@@ -203,10 +203,11 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   const inkDoc = await p5.evaluate(() => fluorite.files().get('필기.md').content);
   assert.ok(/^풀이\n!\[\[손글씨 \d{8}-\d{6}\.png\]\]$/.test(inkDoc), '손글씨 그림을 제 줄에 넣음: ' + inkDoc);
   await p5.evaluate(() => fluorite.runCommand('view:read')); await p5.waitForTimeout(400);
-  await (await p5.$('#preview img[data-asset]')).dblclick(); await p5.waitForSelector('.ink-canvas');
+  await (await p5.$('#preview img[data-asset]')).click(); await p5.waitForSelector('.img-zoom-edit');   // 크게 보기 → “손글씨 고치기”
+  await p5.click('.img-zoom-edit'); await p5.waitForSelector('.ink-canvas');
   await p5.click('.ink-clear'); await p5.mouse.move(cb.x + 50, cb.y + 300); await p5.mouse.down(); await p5.mouse.move(cb.x + 80, cb.y + 330, { steps: 4 }); await p5.mouse.up();
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
-  ok('손글씨: 그려서 넣기, 읽기 보기에서 두 번 눌러 다시 고치기');
+  ok('손글씨: 그려서 넣기, 읽기 보기에서 눌러 크게 본 뒤 “손글씨 고치기”로 다시 고치기');
 
   // 기기 간 동기화: 가짜 GitHub(test/fixtures/github-mock.js)로 기기 두 대를 맞춘다
   {
@@ -270,6 +271,29 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await syncB();
     assert.ok(await B.evaluate(() => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('토큰이 맞지 않습니다'))), '틀린 토큰 알림');
     ok('기기 간 동기화(가짜 GitHub): 올리기 · 받기 · 양쪽 수정은 충돌 사본 · 지운 노트는 휴지통 · 틀린 토큰 알림');
+  }
+
+  // 아이패드 홈 화면 앱(상태 표시줄 밑까지 깔림): 위쪽 24px 를 비우고, 창들이 그 아래 화면 안에 / 두 손가락 = 글자 크기
+  {
+    const ctx6 = await b.newContext({ ...devices['iPad Pro 11 landscape'] });
+    await ctx6.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }); Object.defineProperty(screen, 'height', { get: () => Math.max(innerWidth, innerHeight) }); Object.defineProperty(screen, 'width', { get: () => Math.min(innerWidth, innerHeight) }); });
+    const p6 = await ctx6.newPage(); p6.on('pageerror', (e) => errs.push(e.message));
+    await p6.goto(base); await p6.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    assert.strictEqual(await p6.evaluate(() => Math.round(document.querySelector('.tab-bar').getBoundingClientRect().top)), 24, '탭 막대가 상태 표시줄 아래');
+    await p6.keyboard.press('Control+Comma'); await p6.waitForTimeout(300);
+    const sr = await p6.evaluate(() => { const r = document.querySelector('.settings-modal').getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; });
+    assert.ok(sr[0] >= 24 && sr[1] <= sr[2], '설정 창이 화면 안: ' + sr);
+    await p6.keyboard.press('Escape');
+    const cdp6 = await ctx6.newCDPSession(p6);
+    const tp = (d) => [{ x: 600 - d, y: 500, id: 1 }, { x: 600 + d, y: 500, id: 2 }];
+    await cdp6.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp(50) });
+    for (let i = 1; i <= 4; i++) await cdp6.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp(50 + i * 5) });
+    await cdp6.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await p6.waitForTimeout(500);
+    const fsz = await p6.evaluate(() => [parseInt(getComputedStyle(document.documentElement).getPropertyValue('--font-size')), visualViewport.scale]);
+    assert.ok(fsz[0] > 16 && fsz[1] === 1, '두 손가락 벌리기 → 글자만 커짐 (페이지 확대 아님): ' + fsz);
+    ok('아이패드 홈 화면 앱: 상태 표시줄 자리 비움 · 설정 창이 화면 안 · 두 손가락으로 글자 크기');
+    await ctx6.close();
   }
 
   // 브라우저에서 연 폴더 보관함: 폴더 이름을 바꿔도 그림·PDF 가 지워지지 않고 함께 옮겨진다 (OPFS 로 흉내)
