@@ -729,6 +729,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
 }
 .status-bar button { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; font-size: inherit; }
 .status-bar button:hover { color: var(--text-normal); }
+.status-bar button.status-sync.is-error { color: var(--text-error, #e5484d); }
 .status-bar .is-dirty { color: var(--text-faint); }
 
 /* ---------- 모달 (명령 팔레트 · 빠른 전환기 · 입력) ---------- */

@@ -131,6 +131,20 @@ const path = require('path');
   await win.keyboard.press('Escape');
   ok('업데이트 확인(개발 실행은 건너뜀), 설정 창 “업데이트” 항목, 토큰은 가려서 돌려줌, 허용한 설정만 저장');
 
+  // 동기화: 토큰은 메인 프로세스에만, 화면은 저장소(/repos/…) 요청만 할 수 있다
+  const sy = await win.evaluate(async () => {
+    const N = window.fluoriteNative;
+    const noToken = await N.sync.request('GET', '/repos/me/notes');
+    await N.config.set({ syncToken: 'sync-secret' });
+    const c = await N.config.get();
+    const other = await N.sync.request('GET', '/user');
+    const del = await N.sync.request('DELETE', '/repos/me/notes');
+    await N.config.set({ syncToken: '' });
+    return { noToken: noToken.status, masked: c.syncToken, other: other.status, del: del.status };
+  });
+  assert.deepStrictEqual(sy, { noToken: 401, masked: '••••', other: 400, del: 400 });
+  ok('동기화 요청: 토큰 없으면 401, 토큰은 가려서 돌려줌, 저장소 밖 · 지우기 요청은 막음');
+
   // 바깥 프로그램에서 고친 내용 반영
   fs.writeFileSync(path.join(root, '바깥에서 만든 노트.md'), '# 바깥\n');
   await win.evaluate(() => window.dispatchEvent(new Event('focus')));
