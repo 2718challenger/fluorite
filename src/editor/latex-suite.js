@@ -602,7 +602,7 @@ export function latexSuite(getOpts, getRender) {
   const apply = applyTemplate;
   let lastAuto = null;   // 마지막으로 이름 앞에 \ 를 붙인 자리 (sin → sinh 이어 치기)
 
-  const inputHandler = EditorView.inputHandler.of((view, from, to, text) => {
+  const handleInput = (view, from, to, text) => {
     const o = opt();
     if (!o.suite || view.composing || text.length !== 1 || view.state.readOnly) return false;
     const state = view.state;
@@ -665,7 +665,8 @@ export function latexSuite(getOpts, getRender) {
       return r;
     }
     return false;
-  });
+  };
+  const inputHandler = EditorView.inputHandler.of(handleInput);
 
   // 바깥 {바깥} 환경(\begin{pmatrix} … \end{pmatrix}) 안인지
   function gridEnvAt(state, pos, math) {
@@ -752,25 +753,67 @@ export function latexSuite(getOpts, getRender) {
 
   // 휴대폰 키보드·IME 처럼 글자를 조합해 넣으면 inputHandler 를 거치지 않는다.
   //  조합이 끝났을 때 커서 바로 앞이 트리거(dm, mk, sum, @a …)면 그때 펼친다
-  const composeEnd = EditorView.domEventHandlers({
-    compositionend(e, view) {
-      const o = opt();
-      if (!o.suite) return false;
+  // 휴대폰 키보드(Gboard 등)·IME 는 영어도 낱말 단위로 조합해 넣어 inputHandler 를 거치지 않는다.
+  //  조합이 끝나면 확정된 낱말을 한 글자씩 다시 넣으며 같은 규칙(x1 → x_{1}, alpha → \alpha, a/b → 분수, mk …)을 적용한다.
+  //  먼저 가짜 편집기에서 다시 쳐 보고, 무언가 바뀔 때만 실제 편집기에 적용한다 (바뀔 것이 없으면 키보드를 건드리지 않음)
+  let comp = null;                       // { start, ended } 조합이 시작된 자리
+  function retype(target, start, word) {
+    target.dispatch({ changes: { from: start, to: start + word.length }, selection: { anchor: start }, userEvent: 'input.type.compose' });
+    for (const ch of word) {
+      const pos = target.state.selection.main.head;
+      if (!handleInput(target, pos, pos, ch)) target.dispatch({ changes: { from: pos, insert: ch }, selection: { anchor: pos + ch.length }, userEvent: 'input.type' });
+    }
+  }
+  function replayComposed(view, start) {
+    const o = opt();
+    if (!o.suite || view.composing || !view.dom.isConnected || view.state.readOnly) return;
+    const sel = view.state.selection;
+    if (sel.ranges.length > 1 || !sel.main.empty) return;
+    const head = sel.main.head;
+    if (start == null || start > head || head - start > 80) return;
+    const word = view.state.sliceDoc(start, head);
+    if (!word || /\n/.test(word) || !/[A-Za-z0-9@\/^_|\\=<>!.,;:+\-*()[\]{}]/.test(word)) return;   // 한글만인 낱말은 그대로
+    const shim = { composing: false, state: view.state, dispatch(spec) { this.state = this.state.update(spec).state; } };
+    try { retype(shim, start, word); } catch (e) { return; }
+    if (shim.state.doc.eq(view.state.doc) && shim.state.selection.main.head === head) return;
+    retype(view, start, word);
+  }
+  // 조합 시작·끝을 편집기 상태(view.composing)로 지켜본다.
+  //  Android Chrome 은 EditContext 를 써서 compositionstart/end 이벤트가 편집기 요소로 오지 않기 때문
+  let compTimer = 0;
+  function watchComposition(view) {
+    if (compTimer) return;
+    compTimer = setInterval(() => {
+      if (!comp) { clearInterval(compTimer); compTimer = 0; return; }
+      if (view.composing) return;
+      clearInterval(compTimer); compTimer = 0;
+      // 확정 글자가 늦게 들어오는 경우를 위해 한 박자 쉬고
+      const c = comp;
       setTimeout(() => {
-        if (view.composing || !view.dom.isConnected || view.state.readOnly) return;
-        const sel = view.state.selection;
-        if (sel.ranges.length > 1 || !sel.main.empty) return;
-        const ex = expansionAt(view.state, sel.main.head, '', o);
-        if (ex) expandTyped(view, sel.main.head, '', ex);
+        if (comp !== c) return;
+        if (view.composing) { watchComposition(view); return; }     // 곧바로 다음 낱말 조합이 시작됨 – 끝날 때까지 이어서 지켜본다
+        comp = null; replayComposed(view, c.start);
       }, 30);
-      return false;
+    }, 60);
+  }
+  const composeTrack = EditorView.updateListener.of((u) => {
+    if (!opt().suite) { comp = null; return; }
+    if (comp && u.docChanged) comp.start = u.changes.mapPos(comp.start, -1);
+    if (u.view.composing && !comp && u.docChanged) {
+      let start = Infinity;
+      u.changes.iterChangedRanges((fA, tA, fB) => { start = Math.min(start, fB); });
+      if (start < Infinity) { comp = { start }; watchComposition(u.view); }
+    } else if (comp && !u.view.composing && u.docChanged) {
+      // 다음 글자(빈칸 등)가 들어오며 조합이 끝난 것을 알게 된 경우 – 바로 처리
+      const c = comp; comp = null;
+      setTimeout(() => replayComposed(u.view, c.start), 0);
     }
   });
 
   return [
     mathTipField,
     inputHandler,
-    composeEnd,
+    composeTrack,
     tipPlugin,
     Prec.highest(keymap.of([
       { key: 'Tab', run: tab(1) },
