@@ -131,6 +131,11 @@ function build(outDir) {
         if (t) return '<a href="' + (t.slug === p.slug ? '' : t.slug + '.html') + (t.id ? '#' + esc(t.id) : '') + '">' + label + '</a>';
       }
       if (NOTE_LINKS[raw]) return '<a href="' + NOTE_LINKS[raw] + '">' + label + '</a>';
+      const hash = raw.indexOf('#');
+      if (hash > 0 && NOTE_LINKS[raw.slice(0, hash)]) {               // [[Fluorite 문법 안내#문법 겹쳐 쓰기]] → 그 제목이 있는 쪽
+        const t = targets.get(raw.slice(hash + 1).trim());
+        return '<a href="' + (t ? (t.slug === p.slug ? '' : t.slug + '.html') + (t.id ? '#' + esc(t.id) : '') : NOTE_LINKS[raw.slice(0, hash)]) + '">' + label + '</a>';
+      }
       return '<span class="wikilink">' + label + '</span>';
     }).replace(/<span class="embed is-unresolved" data-href="[^"]*">([\s\S]*?)<\/span>/g, '<span class="wikilink">$1</span>');
   }

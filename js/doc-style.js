@@ -27,6 +27,8 @@
     '.markdown-preview u{text-decoration:underline;text-decoration-color:var(--ul);text-decoration-thickness:.1em;text-underline-offset:.2em}',
     '.markdown-preview s{color:var(--text-muted)}',
     '.markdown-preview ruby{ruby-position:over}',
+    'ruby.ruby-under{-webkit-ruby-position:after;ruby-position:under}',
+    'ruby.ruby-under>ruby{-webkit-ruby-position:before;ruby-position:over}',
     '.markdown-preview rt{font-size:.55em;color:var(--text-muted)}',
     '.markdown-preview code{font-family:var(--font-mono);font-size:.875em;color:var(--text-normal);background:var(--code-bg);border-radius:var(--radius-s);padding:.1em .25em}',
     '.markdown-preview pre{background:var(--code-bg);border-radius:var(--radius-s);padding:12px 16px;overflow-x:auto;line-height:1.5}',

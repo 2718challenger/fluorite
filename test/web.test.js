@@ -208,6 +208,32 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await p5.click('.ink-clear'); await p5.mouse.move(cb.x + 50, cb.y + 300); await p5.mouse.down(); await p5.mouse.move(cb.x + 80, cb.y + 330, { steps: 4 }); await p5.mouse.up();
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
   ok('손글씨: 그려서 넣기, 읽기 보기에서 눌러 크게 본 뒤 “손글씨 고치기”로 다시 고치기');
+  // 손글씨 도구: 형광펜 · 도형 · 부분 지우개 · 올가미 옮기기 · 되돌리기/다시 하기 · 바탕 · 여백 자르기
+  {
+    await p5.evaluate(() => { window.__ink = null; FluoriteInk.open({ title: '시험', onSave: (b, ink) => { window.__ink = { ink, back: FluoriteInk.read(b), url: URL.createObjectURL(new Blob([b], { type: 'image/png' })) }; } }); });
+    await p5.waitForSelector('.ink-canvas');
+    const c2 = await (await p5.$('.ink-canvas')).boundingBox();
+    const W = await p5.evaluate(() => parseFloat(document.querySelector('.ink-canvas').style.width));
+    const sx = c2.width / 300;                      // 칸이 좁으면 비율대로
+    const drag = async (pts) => { await p5.mouse.move(c2.x + pts[0][0] * sx, c2.y + pts[0][1] * sx); await p5.mouse.down(); for (const q of pts.slice(1)) await p5.mouse.move(c2.x + q[0] * sx, c2.y + q[1] * sx, { steps: 5 }); await p5.mouse.up(); };
+    await p5.click('.ink-tool[data-tool="hl"]'); await drag([[20, 20], [200, 20]]);
+    await p5.click('.ink-tool[data-tool="rect"]'); await drag([[20, 60], [120, 120]]);
+    await p5.click('.ink-tool[data-tool="line"]'); await drag([[20, 160], [260, 160]]);
+    await p5.click('.ink-tool[data-tool="cut"]'); await drag([[140, 150], [140, 170]]);              // 직선 가운데를 자름 → 둘로
+    await p5.click('.ink-tool[data-tool="select"]'); await drag([[10, 50], [130, 50], [130, 130], [10, 130], [10, 50]]);   // 네모를 고름
+    assert.strictEqual(await p5.$eval('.ink-selinfo', (e) => e.textContent), '1개 고름');
+    await drag([[70, 90], [70, 230]]);                                                               // 아래로 옮김
+    await p5.keyboard.press('Control+z'); await p5.keyboard.press('Control+y');                       // 되돌렸다 다시
+    await p5.selectOption('.ink-bg', 'lines');
+    await p5.click('.ink-save'); await p5.waitForTimeout(800);
+    const r = await p5.evaluate(() => window.__ink && { kinds: window.__ink.ink.strokes.map((s) => (s.t || '') + (s.k ? 'k' : '')), rectY: Math.min(...window.__ink.ink.strokes[1].p.map((q) => q[1])),
+      bg: window.__ink.ink.bg, back: !!window.__ink.back && window.__ink.back.strokes.length, w: window.__ink.ink.w });
+    assert.ok(r && r.kinds.join() === 'hl,k,k,k' && r.bg === 'lines' && r.back === 4, JSON.stringify(r));
+    assert.ok(r.rectY > 60 / 300 * W * 1.5, '올가미로 옮김: ' + JSON.stringify(r));
+    const dim = await p5.evaluate(() => new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth, i.naturalHeight]); i.src = window.__ink.url; }));
+    assert.ok(dim[0] < r.w * 2, '여백 자르기: ' + dim);
+    ok('손글씨 도구: 형광펜 · 네모 · 직선 · 부분 지우개(둘로 나뉨) · 올가미로 골라 옮기기 · 되돌리기/다시 하기 · 줄 바탕 · 여백 자르기');
+  }
 
   // 기기 간 동기화: 가짜 GitHub(test/fixtures/github-mock.js)로 기기 두 대를 맞춘다
   {

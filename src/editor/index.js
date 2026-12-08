@@ -299,6 +299,15 @@ function buildLivePreview(state, opts, range) {
             return false;
           }
           const labelFrom = marks[0].to, labelTo = marks[1].from;
+          // 링크 글이 수식·루비·키 같은 그림으로 바뀌는 것을 품고 있으면 링크째 읽기 보기처럼 그린다 (누르면 열리게)
+          if (!active(from, to)) {
+            let widgetKid = false;
+            for (let c = n.firstChild; c; c = c.nextSibling) if (/^(InlineMath|DisplayMath|Ruby|Kbd|Unicode|Embed|Image|WikiLink)$/.test(c.name)) widgetKid = true;
+            if (widgetKid) {
+              add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderInline(text(from, to)), 'cm-fl-inline-widget cm-fl-link-widget') }), true);
+              return false;
+            }
+          }
           if (active(from, to)) {
             add(labelFrom, labelTo, markCls('cm-fl-link'));
             add(labelTo, to, markCls('cm-fl-url'));
@@ -332,6 +341,11 @@ function buildLivePreview(state, opts, range) {
             add(from, from + 2, markCls('cm-fl-formatting'));
             add(to - 2, to, markCls('cm-fl-formatting'));
             add(from + 2, to - 2, markCls('cm-fl-wikilink-src'));
+            return false;
+          }
+          // 별칭에 서식이 있으면 ([[노트|**굵게**]]) 읽기 보기처럼 그려 넣는다
+          if (bar >= 0 && /[*_=+~$`{^%]/.test(inner.slice(bar + 1))) {
+            add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderInline(text(from, to)), 'cm-fl-inline-widget cm-fl-wikilink-widget') }), true);
             return false;
           }
           const attrs = { 'data-fl-href': target };
@@ -1010,11 +1024,13 @@ const commands = {
     if (/^(https?:\/\/|www\.)\S+$/.test(sel)) commands.insert(view, '[](' + sel + ')', 1);
     else commands.insert(view, '[' + sel + ']()', sel.length + 3);
   },
-  insertRuby(view) {
+  insertRuby(view, under) {
     const { from, to } = view.state.selection.main;
     const sel = view.state.sliceDoc(from, to);
-    commands.insert(view, '{' + sel + '|}', sel ? sel.length + 2 : 1);
+    const bar = under ? '||' : '|';
+    commands.insert(view, '{' + sel + bar + '}', sel ? sel.length + 1 + bar.length : 1);
   },
+  insertRubyUnder(view) { commands.insertRuby(view, true); },
   insertCodeBlock(view) {
     const { from, to } = view.state.selection.main;
     const sel = view.state.sliceDoc(from, to);

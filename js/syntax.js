@@ -170,52 +170,155 @@
   }
 
   /* ------------------------------------------------------------------
-   * 2. 루비(읽기 표기) {바탕|읽기}
+   * 0. 한국어·중국어·일본어 글자 옆의 강조 기호
+   *    CommonMark 는 `**"인용"**은` 처럼 닫는 ** 앞이 문장부호이고 뒤에 조사가 바로 붙으면
+   *    닫지 않는다 (영어의 단어 안 * 를 막으려는 규칙). 한중일 글자가 바로 옆에 있으면
+   *    공백·문장부호 옆처럼 다룬다 → `**$x$**의`, `**[[노트]]**를`, `~~==둘==~~는` 도 된다.
+   *    _ 는 단어 안에서 여전히 열고 닫지 않는다 (snake_case 같은 글을 지키려고).
+   *    한중일 글자가 없는 글에서는 CommonMark 와 똑같다.
    * ------------------------------------------------------------------ */
+  var CJK_RE = /[ᄀ-ᇿ⺀-⿟぀-ヿ㄀-㆏㐀-䶿一-鿿ꥠ-꥿가-퟿豈-﫿＀-￯]/;
+  function isCJK(code) { return code > 0x10FF && CJK_RE.test(String.fromCharCode(code)); }
+  function cjkFlanking(md) {
+    var Base = md.inline.State, u = md.utils;
+    function State(src, m, env, out) { Base.call(this, src, m, env, out); }
+    State.prototype = Object.create(Base.prototype);
+    State.prototype.constructor = State;
+    State.prototype.scanDelims = function (start, canSplitWord) {
+      var max = this.posMax, marker = this.src.charCodeAt(start);
+      var lastChar = start > 0 ? this.src.charCodeAt(start - 1) : 0x20;
+      var pos = start;
+      while (pos < max && this.src.charCodeAt(pos) === marker) pos++;
+      var count = pos - start;
+      var nextChar = pos < max ? this.src.charCodeAt(pos) : 0x20;
+      var lastP = u.isMdAsciiPunct(lastChar) || u.isPunctChar(String.fromCharCode(lastChar));
+      var nextP = u.isMdAsciiPunct(nextChar) || u.isPunctChar(String.fromCharCode(nextChar));
+      var lastW = u.isWhiteSpace(lastChar), nextW = u.isWhiteSpace(nextChar);
+      var lastC = isCJK(lastChar), nextC = isCJK(nextChar);
+      var left = !nextW && (!nextP || lastW || lastP || lastC);
+      var right = !lastW && (!lastP || nextW || nextP || nextC);
+      return {
+        can_open: left && (canSplitWord || !right || lastP),
+        can_close: right && (canSplitWord || !left || nextP),
+        length: count
+      };
+    };
+    md.inline.State = State;
+  }
+
+  // 표 줄 안의 | 를 칸 나눔으로 읽지 않게 잠시 바꿔 두는 글자 (루비·위키링크·임베드 안의 |)
+  var BAR = '';
+  // 인라인 글을 따로 읽어 토큰으로 (루비 바탕·읽기, 위키링크 별칭 안의 서식)
+  function inlineTokens(state, text) {
+    var out = [];
+    state.md.inline.parse(text, state.md, state.env, out);
+    // 안쪽의 HTML 태그는 글자로 (짝이 맞지 않는 태그가 루비·링크 모양을 깨지 않게)
+    out.forEach(function (t) { if (t.type === 'html_inline') t.type = 'text'; });
+    return out;
+  }
+  // 링크 안에 다시 링크가 생기지 않게: 태그는 글자로, 링크 여닫이는 뺀다
+  function noLinks(tokens) {
+    return tokens.filter(function (t) { return t.type !== 'link_open' && t.type !== 'link_close'; }).map(function (t) {
+      if (t.type === 'fl_tag') { t.type = 'text'; t.content = '#' + t.content; }
+      return t;
+    });
+  }
+  // 토큰들의 글자만 (목차·내보내기용)
+  function plainText(tokens) {
+    return (tokens || []).map(function (t) {
+      if (t.type === 'fl_ruby') return plainText(t.children);
+      if (t.type === 'fl_math') return t.content;
+      if (t.children && t.children.length) return plainText(t.children);
+      return t.type === 'text' || t.type === 'code_inline' ? t.content : '';
+    }).join('');
+  }
+
+  /* ------------------------------------------------------------------
+   * 2. 루비(읽기 표기)
+   *    {바탕|위}            위에 읽기
+   *    {바탕|위|위}         글자마다 위에 읽기
+   *    {바탕||아래}         아래에 읽기 (|| 뒤는 아래)
+   *    {바탕|위||아래}      위와 아래 함께   – 글자마다: {漢字|かん|じ||kan|ji}
+   *    바탕과 읽기 안에도 서식을 쓸 수 있다: {**漢字**|かんじ}, {$x$|엑스}
+   * ------------------------------------------------------------------ */
+  // pos 의 { 부터 짝이 되는 } 까지 – 수식 $…$ · 코드 `…` 안의 | } 는 건너뛴다. 실패하면 null
+  function scanRuby(src, pos, max) {
+    var parts = [], last = pos + 1;
+    for (var i = pos + 1; i < max; i++) {
+      var c = src.charCodeAt(i);
+      if (c === 0x5C) { i++; continue; }
+      if (c === 0x7B && src.charCodeAt(i - 1) === 0x3D && src.charCodeAt(i - 2) === 0x3D) {    // =={red}빨강== 의 {색}
+        var hc = HL_PREFIX.exec(src.slice(i, max));
+        if (hc) { i += hc[0].length - 1; continue; }
+      }
+      if (c === 0x0A || c === 0x7B) return null;
+      if (c === 0x60 || (c === 0x24 && src.charCodeAt(i + 1) !== 0x24)) {      // `코드` · $수식$
+        var close = src.indexOf(src[i], i + 1);
+        if (close < 0 || close >= max || src.slice(i, close).indexOf('\n') >= 0) return null;
+        i = close; continue;
+      }
+      if (c === 0x7C || src[i] === BAR) { parts.push(src.slice(last, i)); last = i + 1; continue; }
+      if (c === 0x7D) { parts.push(src.slice(last, i)); return { parts: parts, end: i }; }
+    }
+    return null;
+  }
+  // ['漢字', 'かん', 'じ', '', 'kan', 'ji'] → { base, over: [...], under: [...] }  (규칙에 맞지 않으면 null)
+  function rubyParts(parts) {
+    if (parts.length < 2) return null;
+    var base = parts[0].trim(), rest = parts.slice(1).map(function (x) { return x.trim(); });
+    var gap = rest.indexOf('');
+    var over = gap < 0 ? rest : rest.slice(0, gap), under = gap < 0 ? [] : rest.slice(gap + 1);
+    if (!base || (!over.length && !under.length) || over.concat(under).some(function (x) { return !x; })) return null;
+    if (gap >= 0 && !under.length) return null;
+    return { base: base, over: over, under: under };
+  }
   function ruby(md) {
     md.inline.ruler.before('emphasis', 'ruby', function (state, silent) {
-      var src = state.src;
-      var pos = state.pos;
-      if (src.charCodeAt(pos) !== 0x7B /* { */) return false;
-
-      var end = -1;
-      for (var i = pos + 1; i < state.posMax; i++) {
-        var c = src.charCodeAt(i);
-        if (c === 0x7D /* } */) { end = i; break; }
-        if (c === 0x7B || c === 0x0A) return false;
-      }
-      if (end < 0) return false;
-
-      var inner = src.slice(pos + 1, end);
-      var bar = inner.indexOf('|');
-      if (bar < 0) return false;
-      var base = inner.slice(0, bar).trim();
-      var readings = inner.slice(bar + 1).split('|').map(function (s) { return s.trim(); });
-      if (!base || readings.some(function (r) { return !r; })) return false;
-
+      var src = state.src, pos = state.pos;
+      if (src.charCodeAt(pos) !== 0x7B /* { */ || src.charCodeAt(pos + 1) === 0x7B) return false;
+      var sc = scanRuby(src, pos, state.posMax);
+      var r = sc && rubyParts(sc.parts);
+      if (!r) return false;
       if (!silent) {
         var token = state.push('fl_ruby', 'ruby', 0);
-        token.meta = { base: base, readings: readings };
+        token.children = inlineTokens(state, r.base);
+        token.meta = {
+          base: r.base, text: plainText(token.children), readings: r.over, under: r.under,
+          over: r.over.map(function (x) { return inlineTokens(state, x); }),
+          below: r.under.map(function (x) { return inlineTokens(state, x); })
+        };
         token.markup = '{|}';
       }
-      state.pos = end + 1;
+      state.pos = sc.end + 1;
       return true;
     });
 
     md.renderer.rules.fl_ruby = function (tokens, idx, options, env, self) {
+      var t = tokens[idx], m = t.meta;
+      var html = function (list) { return self.renderInline(list, options, env); };
+      var join = function (list) { return list.map(html).join(' '); };
+      // 바탕이 서식 없는 글이면 글자마다 읽기를 붙일 수 있다
+      var kids = t.children || [];
+      var chars = kids.length === 1 && kids[0].type === 'text' ? Array.from(kids[0].content) : null;
+      var perChar = function (list) { return chars && list.length > 1 && list.length === chars.length; };
+      var rt = function (inner) { return '<rp>(</rp><rt>' + inner + '</rt><rp>)</rp>'; };
       var esc = md.utils.escapeHtml;
-      var m = tokens[idx].meta;
-      var chars = Array.from(m.base);
-      var html = '<ruby>';
-      if (m.readings.length > 1 && m.readings.length === chars.length) {
-        // 글자마다 읽기
-        for (var i = 0; i < chars.length; i++) {
-          html += esc(chars[i]) + '<rp>(</rp><rt>' + esc(m.readings[i]) + '</rt><rp>)</rp>';
-        }
-      } else {
-        html += esc(m.base) + '<rp>(</rp><rt>' + esc(m.readings.join(' ')) + '</rt><rp>)</rp>';
+      function one(list, cls) {          // 한 쪽(위 또는 아래)만
+        var out = '<ruby' + (cls ? ' class="' + cls + '"' : '') + '>';
+        if (perChar(list)) chars.forEach(function (ch, i) { out += esc(ch) + rt(html(list[i])); });
+        else out += html(kids) + rt(join(list));
+        return out + '</ruby>';
       }
-      return html + '</ruby>';
+      if (!m.below || !m.below.length) return one(m.over);
+      if (!m.over.length) return one(m.below, 'ruby-under');
+      // 위·아래 함께: 위 루비를 바탕으로 아래 루비를 한 번 더 (HTML 표준의 양쪽 루비)
+      var out = '<ruby class="ruby-under ruby-both">';
+      if (perChar(m.over) && perChar(m.below)) {
+        chars.forEach(function (ch, i) { out += '<ruby>' + esc(ch) + rt(html(m.over[i])) + '</ruby>' + rt(html(m.below[i])); });
+      } else {
+        out += one(m.over) + rt(join(m.below));
+      }
+      return out + '</ruby>';
     };
   }
 
@@ -230,7 +333,7 @@
 
       var close = src.indexOf(']]', pos + 2);
       if (close < 0 || close >= state.posMax) return false;
-      var inner = src.slice(pos + 2, close);
+      var inner = src.slice(pos + 2, close).split(BAR).join('|').replace(/\\\|/g, '|');   // 표 안의 [[노트\|별칭]]
       if (!inner.trim() || /[\[\]\n]/.test(inner)) return false;
 
       var bar = inner.indexOf('|');
@@ -249,22 +352,23 @@
       if (!silent) {
         var token = state.push('fl_wikilink', 'a', 0);
         token.meta = { target: target, alias: alias };
+        if (alias) token.children = noLinks(inlineTokens(state, alias));     // 별칭 안의 서식 [[노트|**굵게**]] (링크·태그는 글자로)
         token.markup = '[[]]';
       }
       state.pos = close + 2;
       return true;
     });
 
-    md.renderer.rules.fl_wikilink = function (tokens, idx, options, env) {
+    md.renderer.rules.fl_wikilink = function (tokens, idx, options, env, self) {
       var esc = md.utils.escapeHtml;
-      var m = tokens[idx].meta;
+      var m = tokens[idx].meta, kids = tokens[idx].children;
       var hash = m.target.indexOf('#');
       var note = hash < 0 ? m.target : m.target.slice(0, hash);
       var label = m.alias || (hash === 0 ? m.target.slice(1) : m.target.replace('#', ' › '));
       var exists = true;
       if (env && typeof env.resolve === 'function' && note) exists = !!env.resolve(note);
       return '<a class="internal-link' + (exists ? '' : ' is-unresolved') +
-        '" data-href="' + esc(m.target) + '" href="#">' + esc(label) + '</a>';
+        '" data-href="' + esc(m.target) + '" href="#">' + (m.alias && kids && kids.length ? self.renderInline(kids, options, env) : esc(label)) + '</a>';
     };
   }
 
@@ -534,11 +638,20 @@
    * 9. 태그 #태그 · 블록 ID ^id   (Obsidian)
    * ------------------------------------------------------------------ */
   var TAG_RE = /^#([\p{L}\p{N}_\/-]+)/u;
+  // 태그는 공백·줄 처음 뒤에서, 또는 그 뒤의 서식 기호·여는 괄호 뒤에서 (**#태그** ==#태그== (#태그) 「#태그」)
+  //   a#b, h*#ref 처럼 글자에 붙은 # 는 태그가 아니다
+  //   서식 기호 앞이 한중일 글자여도 된다 (앞**#태그**뒤). 서식 기호 없이 글자에 바로 붙은 가#나 는 태그가 아니다
+  function tagStart(src, pos) {
+    var i = pos - 1;
+    while (i >= 0 && /[*_=+~^(（「『"'“‘]/.test(src[i])) i--;
+    if (i < 0 || /\s/.test(src[i])) return true;
+    return i < pos - 1 && isCJK(src.charCodeAt(i));
+  }
   function tags(md) {
     md.inline.ruler.before('emphasis', 'fl_tag', function (state, silent) {
       var src = state.src, pos = state.pos;
       if (src.charCodeAt(pos) !== 0x23) return false;
-      if (pos > 0 && !/\s/.test(src[pos - 1])) return false;
+      if (!tagStart(src, pos)) return false;
       var m = TAG_RE.exec(src.slice(pos, state.posMax));
       if (!m || /^\d+$/.test(m[1])) return false;
       if (!silent) { var t = state.push('fl_tag', 'a', 0); t.content = m[1]; }
@@ -568,6 +681,16 @@
   /* ------------------------------------------------------------------
    * 10. 위첨자 ^x^ · 아래첨자 ~x~ · 키 {{Ctrl+C}}   (Fluorite 고유)
    * ------------------------------------------------------------------ */
+  // i 에서 시작하는 $수식$ · `코드` · [[링크]] 의 마지막 글자 위치 (아니면 i)
+  function skipSpan(src, i, max) {
+    var c = src.charCodeAt(i), close;
+    if (c === 0x24 && src.charCodeAt(i + 1) !== 0x24 && !/\s/.test(src[i + 1] || ' ')) close = src.indexOf('$', i + 1);
+    else if (c === 0x60) close = src.indexOf('`', i + 1);
+    else if (c === 0x5B && src.charCodeAt(i + 1) === 0x5B) { close = src.indexOf(']]', i + 2); if (close >= 0) close++; }
+    else return i;
+    if (close < 0 || close >= max || src.slice(i, close).indexOf('\n') >= 0) return i;
+    return close;
+  }
   function scripts(md) {
     function make(name, code, tag) {
       return function (state, silent) {
@@ -580,13 +703,19 @@
           var c = src.charCodeAt(i);
           if (c === 0x5C) { i++; continue; }
           if (c === code) { end = i; break; }
+          var sk = skipSpan(src, i, max);                            // $수식$ · `코드` · [[링크]] 안의 기호·공백은 건너뛴다
+          if (sk > i) { i = sk; continue; }
           if (c === 0x20 || c === 0x09 || c === 0x0A) return false;   // 공백이 있으면 첨자가 아니다
         }
         if (end < 0 || end === pos + 1) return false;
         if (code === 0x7E && src.charCodeAt(end + 1) === 0x7E) return false;
         if (!silent) {
+          // 안쪽도 인라인 문법으로 읽는다 → ^**2**^, ~$x$~, ^[[노트]]^
           state.push(name + '_open', tag, 1).markup = src[pos];
-          state.push('text', '', 0).content = src.slice(pos + 1, end).replace(/\\([ \\!"#$%&'()*+,.\/:;<=>?@[\]^_`{|}~-])/g, '$1');
+          var oldMax = state.posMax;
+          state.pos = pos + 1; state.posMax = end;
+          state.md.inline.tokenize(state);
+          state.posMax = oldMax;
           state.push(name + '_close', tag, -1).markup = src[pos];
         }
         state.pos = end + 1;
@@ -634,7 +763,7 @@
       if (src.charCodeAt(pos) !== 0x21 || src.charCodeAt(pos + 1) !== 0x5B || src.charCodeAt(pos + 2) !== 0x5B) return false;
       var close = src.indexOf(']]', pos + 3);
       if (close < 0 || close >= state.posMax) return false;
-      var inner = src.slice(pos + 3, close);
+      var inner = src.slice(pos + 3, close).split(BAR).join('|').replace(/\\\|/g, '|');
       if (!inner.trim() || /[\[\]\n]/.test(inner)) return false;
       var refs = state.env && state.env.references;
       if (refs && refs[md.utils.normalizeReference('[' + inner + ']')]) return false;
@@ -714,20 +843,26 @@
     }
     return '<code class="math-source">' + String(tex).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</code>';
   }
-  // 표 줄의 $|x|$ – 수식 안의 | 를 칸 나눔으로 읽지 않게, 표를 나누기 전에 잠시 \uE000 으로 바꿔 둔다 (renderTex 가 되돌린다)
+  // 표 줄의 $|x|$ · {漢字|かんじ} · [[노트|별칭]] – 안의 | 를 칸 나눔으로 읽지 않게, 표를 나누기 전에 잠시 바꿔 둔다
+  //   수식 안은  (renderTex 가 되돌림), 루비·링크 안은  (각 규칙이 | 로 읽고, 남은 것은 fl_restore_bar 가 되돌림)
   function protectTableMath(src) {
-    if (src.indexOf('|') < 0 || src.indexOf('$') < 0) return src;
+    if (src.indexOf('|') < 0) return src;
     var fence = null;
     return src.split('\n').map(function (line) {
       var f = /^\s*(?:>\s*)*(`{3,}|~{3,})/.exec(line);
       if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
       if (f) { fence = f[1]; return line; }
-      if (line.indexOf('|') < 0 || line.indexOf('$') < 0) return line;
+      if (line.indexOf('|') < 0 || !/[$\[{`]/.test(line) || /^ {4,}/.test(line)) return line;
       var out = '', i = 0, n = line.length;
       while (i < n) {
         var c = line[i];
         if (c === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
-        if (c === '`') { var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length); if (close < 0) { out += line.slice(i); break; } out += line.slice(i, close + tick.length); i = close + tick.length; continue; }
+        if (c === '`') {
+          // `a|b` – 코드 안의 | (와 GFM 식 \|) 도 칸 나눔이 아니다
+          var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length);
+          if (close < 0) { out += line.slice(i); break; }
+          out += tick + line.slice(i + tick.length, close).replace(/\\?\|/g, BAR) + tick; i = close + tick.length; continue;
+        }
         if (c === '$') {
           var d = line[i + 1] === '$' ? 2 : 1, start = i + d, end = -1;
           if (d === 1 && /[\s$]/.test(line[start] || ' ')) { out += c; i++; continue; }
@@ -739,8 +874,18 @@
             }
           }
           if (end < 0) { out += c; i++; continue; }
-          out += line.slice(i, start) + line.slice(start, end).replace(/\|/g, '\uE000') + line.slice(end, end + d);
+          out += line.slice(i, start) + line.slice(start, end).replace(/\|/g, '') + line.slice(end, end + d);
           i = end + d; continue;
+        }
+        // [[노트|별칭]] · ![[그림.png|200]]
+        if (c === '[' && line[i + 1] === '[') {
+          var wc = line.indexOf(']]', i + 2), win = wc < 0 ? '' : line.slice(i + 2, wc);
+          if (wc > 0 && win.trim() && !/[\[\]]/.test(win)) { out += '[[' + win.replace(/\\?\|/g, BAR) + ']]'; i = wc + 2; continue; }
+        }
+        // {바탕|읽기}
+        if (c === '{' && line[i + 1] !== '{') {
+          var sc = scanRuby(line, i, n);
+          if (sc && rubyParts(sc.parts)) { out += line.slice(i, sc.end + 1).replace(/\|/g, function (b, k, whole) { return BAR; }); i = sc.end + 1; continue; }
         }
         out += c; i++;
       }
@@ -749,7 +894,6 @@
   }
   function math(md, katex) {
     function render(tex, display) { return renderTex(tex, display, katex); }
-    md.core.ruler.after('normalize', 'fl_table_math', function (state) { state.src = protectTableMath(state.src); });
     md.inline.ruler.after('escape', 'fl_math', function (state, silent) {
       var src = state.src, pos = state.pos, max = state.posMax;
       if (src.charCodeAt(pos) !== 0x24) return false;
@@ -875,6 +1019,7 @@
    * 파서 만들기
    * ------------------------------------------------------------------ */
   var DEFAULTS = {
+    cjk: true,         // 한중일 글자 옆의 **강조** (조사가 바로 붙어도)
     highlight: true,   // ==형광펜==
     strike: true,      // ~~취소선~~
     wikilink: true,    // [[노트]]
@@ -1044,6 +1189,8 @@
   function createParser(options) {
     var o = Object.assign({}, DEFAULTS, options || {});
     var md = markdownit('commonmark');
+    if (o.cjk) cjkFlanking(md);
+    if (o.tables) md.core.ruler.after('normalize', 'fl_table_math', function (state) { state.src = protectTableMath(state.src); });
     if (o.strike) md.enable('strikethrough');
     if (o.tables) md.enable('table');
     if (o.footnotes && footnote) md.use(footnote);
@@ -1064,6 +1211,17 @@
     if (o.codeLabels) codeLabels(md, o.codeLabel);
     if (o.diagrams) diagrams(md);
     if (o.sourceMap) sourceMap(md);
+    // 표 보호용으로 바꿔 둔 글자가 (루비·링크가 아니게 되어) 남았으면 | 로 되돌린다
+    md.core.ruler.push('fl_restore_bar', function (state) {
+      if (state.src.indexOf(BAR) < 0 && state.src.indexOf('\uE000') < 0) return;
+      var fix = function (t) {
+        if (t.content && /[\uE000\uE001]/.test(t.content)) t.content = t.content.replace(/[\uE000\uE001]/g, '|');
+        if (t.meta && typeof t.meta.base === 'string') t.meta.base = t.meta.base.replace(/[\uE000\uE001]/g, '|');
+        if (t.children) t.children.forEach(fix);
+        if (t.meta && t.meta.over) t.meta.over.concat(t.meta.below || []).forEach(function (l) { l.forEach(fix); });
+      };
+      state.tokens.forEach(fix);
+    });
     return md;
   }
 
