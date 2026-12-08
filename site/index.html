@@ -107,7 +107,7 @@
             <p><code>$x^2$</code> 처럼 달러 기호로 감싸면 수식이 됩니다. 명령 이름을 몇 글자 치면 자동완성이 뜨고, LaTeX Suite 식 스니펫과 기호 팔레트가 있어 외우지 않아도 됩니다.</p>
             <ul class="ticks">
               <li><code>mk</code> → <code>$ $</code>, <code>x1</code> → <code>x_{1}</code>, <code>a/b</code> → 분수, <code>alpha</code> → <code>\alpha</code> — 휴대폰 키보드에서도</li>
-              <li><code>=</code> 로 끝나게 쓰면 값을 계산해 붙입니다 (<code>$2^{10}=$</code> → 1024)</li>
+              <li><code>=</code> 로 끝나게 쓰면 답을 붙입니다 (<code>$2^{10}=$</code> → 1024). 노트에서 정한 값, 미분 · 적분 · 인수분해 · 방정식도</li>
               <li>화학식 <code>\ce{H2O}</code>, 함수 그래프, Mermaid 다이어그램</li>
             </ul>
           </div>
@@ -117,6 +117,7 @@
             <div class="fm-row"><code>$\lim_{n\to\infty}\left(1+\frac1n\right)^n$</code><span class="fm-out" data-tex="\lim_{n\to\infty}\left(1+\frac1n\right)^n"></span></div>
             <div class="fm-row"><code>$\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}$</code><span class="fm-out" data-tex="\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}"></span></div>
             <div class="fm-row"><code>$\frac{1}{2}+\frac{1}{3}=$</code><span class="fm-out" data-tex="\frac{1}{2}+\frac{1}{3}=" data-calc></span></div>
+            <div class="fm-row"><code>$\frac{d}{dx}(x^2 \sin x)=$</code><span class="fm-out" data-tex="\frac{d}{dx}(x^2 \sin x)=" data-calc></span></div>
           </div>
         </article>
 
@@ -151,6 +152,7 @@
             <h3>손으로 쓰는 풀이와 그림</h3>
             <p>펜·손가락·마우스로 그래프나 풀이를 그려 노트에 넣습니다. 형광펜, 직선·화살표·네모·동그라미, 닿은 곳만 지우는 지우개, 올가미로 골라 옮기기가 있고, 줄·모눈 바탕을 깔 수 있습니다. 펜을 쓰는 동안에는 손바닥이 닿아도 그려지지 않습니다.</p>
             <ul class="ticks">
+              <li>손으로 그린 선 · 세모 · 네모 · 동그라미는 펜을 잠깐 멈추면 반듯하게</li>
               <li>넣은 손글씨는 언제든 다시 열어 고칩니다</li>
               <li>넣을 때 빈 곳은 잘라 내고, 다시 고칠 때는 칸 전체가 그대로</li>
               <li>보통 그림(PNG)이라 PDF·한글·Word·LaTeX 에도 그대로</li>
@@ -205,6 +207,10 @@
             <li><strong>잠금 노트</strong>일기는 비밀번호로 암호화해 둡니다.</li>
             <li><strong>위·아래 읽기 표기</strong><code>{漢字|かんじ}</code> 는 위에, <code>{漢字||かんじ}</code> 는 아래에 작은 글씨를 답니다.</li>
             <li><strong>문법 겹쳐 쓰기</strong><code>**==형광 굵게==**는</code> 처럼 꾸미기를 겹치고, 조사가 바로 붙어도 됩니다.</li>
+            <li><strong>표 편집 도구</strong>표 안에 커서를 두면 행 · 열 넣기, 옮기기, 정렬 단추가 나옵니다.</li>
+            <li><strong>시간표 블록</strong><code>```시간표</code> 에 교시와 과목만 적으면 색칠된 시간표가 됩니다.</li>
+            <li><strong>공부 기록</strong>날마다 노트를 쓴 시간을 잔디 달력으로 보고 연속 일수를 셉니다.</li>
+            <li><strong>그림 크기 · 설명</strong>손잡이를 끌어 크기를 바꾸고, 그림 아래에 설명을 답니다.</li>
             <li><strong>확대 · 축소</strong>두 손가락이나 <kbd>Ctrl</kbd>+휠로 글자 크기를, 그림은 눌러서 크게 봅니다.</li>
             <li><strong>자동 업데이트</strong>Windows 설치판은 새 버전을 스스로 받습니다.</li>
           </ul>
@@ -346,6 +352,7 @@
   <script src="app/js/vendor/katex/katex.min.js"></script>
   <script src="app/js/vendor/katex/mhchem.min.js"></script>
   <script src="app/js/graph.js"></script>
+  <script src="app/js/cas.js"></script>
   <script src="app/js/syntax.js"></script>
   <script src="nav.js"></script>
   <script src="site.js"></script>

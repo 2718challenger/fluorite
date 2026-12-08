@@ -42,11 +42,11 @@ export const MATH_SNIPPETS = [
   ['bf', '\\boldsymbol{${1}}${0}'], ['tt', '\\text{${1}}${0}'], ['text', '\\text{${1}}${0}'],
   ['bar', '\\overline{${1}}${0}'], ['hat', '\\hat{${1}}${0}'], ['vec', '\\vec{${1}}${0}'], ['tild', '\\tilde{${1}}${0}'],
   ['dot', '\\dot{${1}}${0}'], ['ddot', '\\ddot{${1}}${0}'], ['und', '\\underline{${1}}${0}'], ['box', '\\boxed{${1}}${0}'],
-  ['ceil', '\\left\\lceil ${1} \\right\\rceil${0}'], ['floor', '\\left\\lfloor ${1} \\right\\rfloor${0}'],
-  ['bra', '\\langle ${1} |${0}'], ['ket', '| ${1} \\rangle${0}'], ['brk', '\\langle ${1} | ${2} \\rangle${0}'],
+  ['ceil', '\\left\\lceil ${1} \\right\\rceil ${0}'], ['floor', '\\left\\lfloor ${1} \\right\\rfloor ${0}'],
+  ['bra', '\\langle ${1} |${0}'], ['ket', '| ${1} \\rangle ${0}'], ['brk', '\\langle ${1} | ${2} \\rangle ${0}'],
   // 괄호 (크기 자동)
   ['lr(', '\\left( ${1} \\right)${0}'], ['lr[', '\\left[ ${1} \\right]${0}'], ['lr{', '\\left\\\\{ ${1} \\right\\\\}${0}'],
-  ['lr|', '\\left| ${1} \\right|${0}'], ['lra', '\\left\\langle ${1} \\right\\rangle${0}'],
+  ['lr|', '\\left| ${1} \\right|${0}'], ['lra', '\\left\\langle ${1} \\right\\rangle ${0}'],
   // 합·곱·극한·적분·미분
   ['sum', '\\sum_{${1:n}=${2:1}}^{${3:\\infty}} ${0}'], ['prod', '\\prod_{${1:n}=${2:1}}^{${3:\\infty}} ${0}'],
   ['lim', '\\lim_{${1:n} \\to ${2:\\infty}} ${0}'], ['int', '\\int ${0}'], ['dint', '\\int_{${1:0}}^{${2:1}} ${3} \\, \\mathrm{d}${4:x}${0}'],
@@ -58,7 +58,7 @@ export const MATH_SNIPPETS = [
   ['pmat', '\\begin{pmatrix}\n\t${0}\n\\end{pmatrix}'], ['bmat', '\\begin{bmatrix}\n\t${0}\n\\end{bmatrix}'],
   ['Bmat', '\\begin{Bmatrix}\n\t${0}\n\\end{Bmatrix}'], ['vmat', '\\begin{vmatrix}\n\t${0}\n\\end{vmatrix}'],
   ['Vmat', '\\begin{Vmatrix}\n\t${0}\n\\end{Vmatrix}'], ['cases', '\\begin{cases}\n\t${0}\n\\end{cases}'],
-  ['align', '\\begin{aligned}\n\t${0}\n\\end{aligned}'], ['array', '\\begin{array}{${1}}\n\t${0}\n\\end{array}']
+  ['align', '\\begin{aligned}\n\t${0}\n\\end{aligned}'], ['array', '\\begin{array}{${1:cc}}\n\t${0}\n\\end{array}']
 ];
 for (const [k, v] of Object.entries(GREEK)) MATH_SNIPPETS.push(['@' + k, '\\' + v + ' ']);
 for (const [k, v] of Object.entries(VAR_GREEK)) MATH_SNIPPETS.push(['@' + k, '\\' + v + ' ']);
@@ -76,6 +76,8 @@ export const FUNCTIONS = ['arcsin', 'arccos', 'arctan', 'arcsec', 'arccsc', 'arc
 export const GREEK_NAMES = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'varepsilon', 'zeta', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'lambda',
   'mu', 'nu', 'xi', 'pi', 'varpi', 'rho', 'varrho', 'sigma', 'varsigma', 'tau', 'upsilon', 'phi', 'varphi', 'chi', 'psi', 'omega',
   'Gamma', 'Delta', 'Theta', 'Lambda', 'Xi', 'Pi', 'Sigma', 'Upsilon', 'Phi', 'Psi', 'Omega'];
+// KaTeX·LaTeX 에 명령이 없는 함수 이름은 \operatorname{…} 으로 쓴다
+const OPERATOR_NAMES = new Set(['arcsec', 'arccsc', 'arccot']);
 const AUTO_NAMES = FUNCTIONS.concat(GREEK_NAMES).sort((a, b) => b.length - a.length);
 // 앞에 글자가 붙어도 펼치는 트리거 (변수 바로 뒤에 치는 첨자: xsr → x^{2})
 const SUFFIX_TRIGGERS = new Set(['sr', 'cb', 'td', 'rd', 'invs', 'conj']);
@@ -371,7 +373,7 @@ export function expansionAt(state, from, text, o, only) {
       if (!cur.endsWith(fn)) continue;
       const prev = cur[cur.length - fn.length - 1];
       if (prev && /[A-Za-z\\]/.test(prev)) continue;
-      return { from: from - (fn.length - text.length), to: from, template: '\\' + fn + ' ', auto: fn };
+      return { from: from - (fn.length - text.length), to: from, template: OPERATOR_NAMES.has(fn) ? '\\operatorname{' + fn + '} ' : '\\' + fn + ' ', auto: OPERATOR_NAMES.has(fn) ? null : fn };
     }
   }
   return null;
@@ -538,7 +540,7 @@ export const SYMBOLS = [
   ['\\tilde{${1}}${0}', '물결 tilde', '악센트'], ['\\underline{${1}}${0}', '밑줄 underline', '악센트'],
   ['\\left( ${1} \\right)${0}', '괄호 크기 자동 소괄호', '괄호'], ['\\left[ ${1} \\right]${0}', '대괄호 크기 자동', '괄호'],
   ['\\left\\\\{ ${1} \\right\\\\}${0}', '중괄호 크기 자동', '괄호'], ['\\left| ${1} \\right|${0}', '절댓값 크기 자동', '괄호'],
-  ['\\langle ${1} \\rangle${0}', '꺾쇠 내적 angle', '괄호'], ['\\lfloor ${1} \\rfloor${0}', '바닥 함수 floor 가우스', '괄호'], ['\\lceil ${1} \\rceil${0}', '천장 함수 ceil', '괄호'],
+  ['\\langle ${1} \\rangle ${0}', '꺾쇠 내적 angle', '괄호'], ['\\lfloor ${1} \\rfloor ${0}', '바닥 함수 floor 가우스', '괄호'], ['\\lceil ${1} \\rceil ${0}', '천장 함수 ceil', '괄호'],
   ['\\begin{pmatrix}\n\t${1}\n\\end{pmatrix}${0}', '행렬 소괄호 pmatrix', '행렬'], ['\\begin{bmatrix}\n\t${1}\n\\end{bmatrix}${0}', '행렬 대괄호 bmatrix', '행렬'],
   ['\\begin{vmatrix}\n\t${1}\n\\end{vmatrix}${0}', '행렬식 determinant', '행렬'], ['\\begin{cases}\n\t${1}\n\\end{cases}${0}', '경우 연립 cases', '행렬'],
   ['\\begin{aligned}\n\t${1}\n\\end{aligned}${0}', '정렬 여러 줄 aligned', '행렬'],
@@ -552,7 +554,7 @@ export const SYMBOLS = [
   ['\\pu{${1} ${2:kJ/mol}}${0}', '단위 pu 물리량', '화학']
 ];
 // 팔레트에서 보여 줄 모양 (칸은 □)
-export const symbolPreview = (tpl, field) => tpl.replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}/g, '').replace(/\$\{\d+\}/g, field == null ? '{\\color{gray}\\square}' : field).replace(/\\\\([{}])/g, '\\$1').replace(/\n\t?/g, ' ');
+export const symbolPreview = (tpl, field) => tpl.replace(/\$\{\d+:([^{}]*)\}/g, '$1').replace(/\$\{0\}/g, '').replace(/\$\{\d+\}/g, field == null ? '{\\color{gray}\\text{□}}' : field).replace(/\\\\([{}])/g, '\\$1').replace(/\n\t?/g, ' ');
 /** 기호 넣기: 수식 안이면 그대로, 밖이면 $ $ 로 감싸서 */
 export function insertSymbol(view, tpl) {
   const sel = view.state.selection.main;

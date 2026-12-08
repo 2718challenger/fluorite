@@ -248,6 +248,71 @@
     return out;
   }
 
+  /* ---------- 도형 보정 – 손으로 그린 선 · 세모 · 네모 · 동그라미를 반듯하게 ---------- */
+  var GRID = 24;                                            // 모눈 · 점 바탕 간격 (drawBg 와 같게)
+  function distSeg(p, a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    var t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  }
+  function rdp(pts, eps) {                                  // 꼭짓점만 남기기 (Ramer–Douglas–Peucker)
+    if (pts.length < 3) return pts.slice();
+    var max = 0, idx = 0, a = pts[0], b = pts[pts.length - 1];
+    for (var i = 1; i < pts.length - 1; i++) { var d = distSeg(pts[i], a, b); if (d > max) { max = d; idx = i; } }
+    if (max <= eps) return [a, b];
+    return rdp(pts.slice(0, idx + 1), eps).slice(0, -1).concat(rdp(pts.slice(idx), eps));
+  }
+  function snapGrid(q, bg) {
+    if (bg !== 'grid' && bg !== 'dots') return q;
+    var gx = Math.round(q[0] / GRID) * GRID, gy = Math.round(q[1] / GRID) * GRID;
+    return Math.hypot(gx - q[0], gy - q[1]) <= GRID / 3 ? [gx, gy, q[2]] : q;
+  }
+  /** 획의 점들 → { kind, p } (알아볼 수 없으면 null). bg 가 모눈 · 점이면 꼭짓점을 가까운 눈금에 맞춘다 */
+  function recognize(pts, bg) {
+    if (!pts || pts.length < 4) return null;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, len = 0;
+    pts.forEach(function (q, i) {
+      x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
+      if (i) len += Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]);
+    });
+    var diag = Math.hypot(x1 - x0, y1 - y0);
+    if (diag < 16) return null;
+    var a = pts[0], b = pts[pts.length - 1], gap = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    var G = function (q) { return snapGrid([q[0], q[1], 0.5], bg); };
+    // 곧은 선: 모든 점이 시작–끝 선분 가까이
+    var dev = 0;
+    pts.forEach(function (q) { dev = Math.max(dev, distSeg(q, a, b)); });
+    if (gap > 0.8 * len && dev < Math.max(5, 0.06 * gap)) {
+      var s = G(a), e = G(b);
+      // 거의 수평 · 수직이면 반듯하게
+      var ang = Math.atan2(e[1] - s[1], e[0] - s[0]), snap = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
+      if (Math.abs(ang - snap) < 0.09) { var d = Math.hypot(e[0] - s[0], e[1] - s[1]); e = G([s[0] + d * Math.cos(snap), s[1] + d * Math.sin(snap)]); }
+      return { kind: 'line', p: [s, e] };
+    }
+    if (gap > Math.max(24, 0.22 * diag)) return null;       // 닫히지 않은 선 (글씨 등)은 그대로
+    var closed = pts.concat([a]);
+    var corners = rdp(closed, Math.max(6, 0.09 * diag));
+    if (corners.length > 1 && Math.hypot(corners[0][0] - corners[corners.length - 1][0], corners[0][1] - corners[corners.length - 1][1]) < 1) corners.pop();
+    // 동그라미: 가운데에서 거리가 고르면
+    var cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2, err = 0;
+    if (rx > 4 && ry > 4) {
+      pts.forEach(function (q) { err += Math.abs(Math.hypot((q[0] - cx) / rx, (q[1] - cy) / ry) - 1); });
+      err /= pts.length;
+    } else err = 1;
+    if (corners.length === 3 && err > 0.07) return { kind: 'triangle', p: corners.map(G).concat([G(corners[0])]) };
+    if (corners.length === 4 && err > 0.06) {
+      // 변이 거의 수평 · 수직이면 반듯한 네모 (모눈에 맞춤), 아니면 그린 꼭짓점대로
+      var axis = corners.every(function (q, i) { var r = corners[(i + 1) % 4], t = Math.abs(Math.atan2(r[1] - q[1], r[0] - q[0])) % (Math.PI / 2); return t < 0.22 || t > Math.PI / 2 - 0.22; });
+      if (axis) { var p0 = G([x0, y0]), p1 = G([x1, y1]); return { kind: 'rect', p: shapePoints('rect', p0, p1) }; }
+      return { kind: 'quad', p: corners.map(G).concat([G(corners[0])]) };
+    }
+    if (err < 0.16) {
+      if (Math.abs(rx - ry) < 0.12 * Math.max(rx, ry)) { var r0 = (rx + ry) / 2; rx = ry = r0; }   // 거의 원이면 정원
+      return { kind: 'ellipse', p: shapePoints('ellipse', [cx - rx, cy - ry], [cx + rx, cy + ry]) };
+    }
+    return null;
+  }
+
   /* ---------- 창 ---------- */
   var ICONS = {
     pen: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
@@ -277,7 +342,7 @@
     return n;
   }
   function loadPrefs() {
-    var d = { finger: true, crop: true, bg: '', tool: 'pen', pen: COLORS[0][0], hlc: HL_COLORS[0][0], penSize: 4, hlSize: 20 };
+    var d = { finger: true, crop: true, snap: 'hold', bg: '', tool: 'pen', pen: COLORS[0][0], hlc: HL_COLORS[0][0], penSize: 4, hlSize: 20 };
     try { return Object.assign(d, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) { return d; }
   }
 
@@ -346,6 +411,12 @@
     opts2.appendChild(zoomVal);
     opts2.appendChild(btn('', 'ink-zoom-in', function () { setZoom(zoom * 1.25); }, '크게 보기', 'plus'));
     opts2.appendChild(sep());
+    // 도형 보정: 멈추면(기본) · 항상 · 끔
+    var snapSel = el('select', { class: 'ink-snap', title: '손으로 그린 선 · 세모 · 네모 · 동그라미를 반듯하게 고칩니다. 모눈 · 점 바탕이면 눈금에 맞춥니다.', 'aria-label': '도형 보정' });
+    [['hold', '도형 보정: 끝에서 멈추면'], ['always', '도형 보정: 항상'], ['off', '도형 보정: 끔']].forEach(function (o) { snapSel.appendChild(el('option', { value: o[0], text: o[1] })); });
+    snapSel.value = prefs.snap || 'hold';
+    snapSel.addEventListener('change', function () { prefs.snap = snapSel.value; savePrefs(); });
+    opts2.appendChild(snapSel);
     opts2.appendChild(check('손가락으로 그리기', 'finger', '끄면 손가락으로는 화면을 움직이고, 펜·마우스로만 그립니다', touchMode));
     opts2.appendChild(check('여백 자르기', 'crop', '넣을 때 그린 곳 둘레만 남기고 빈 곳을 잘라 냅니다 (고칠 때는 칸 전체가 그대로 있습니다)'));
     opts2.appendChild(btn('모두 지우기', 'ink-clear', function () { if (!ink.strokes.length) return; begin(); ink.strokes = []; sel = []; end(); paint(); }));
@@ -529,13 +600,39 @@
       if (mode === 'shape') { cur.p = shapePoints(cur.k, cur.from, p, e.shiftKey); paint(); return; }
       var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
       (evs.length ? evs : [e]).forEach(function (ev) { cur.p.push(pt(ev)); });
+      holdCheck(p);
       paint();
     });
+    // 펜을 떼지 않고 잠깐(0.5초) 멈추면 도형으로 보정 (보정 뒤 다시 움직이면 손글씨로 돌아간다)
+    var holdTimer = null, holdAt = null;
+    function holdCheck(p) {
+      if (mode !== 'draw' || !cur || cur.t || prefs.snap === 'off') return;
+      if (cur.raw) {                                           // 이미 보정했는데 움직이면 되돌린다
+        if (Math.hypot(p[0] - holdAt[0], p[1] - holdAt[1]) > 6) { cur.p = cur.raw.concat([p]); cur.raw = null; cur.k = 0; }
+        return;
+      }
+      if (holdAt && Math.hypot(p[0] - holdAt[0], p[1] - holdAt[1]) <= 3) return;
+      holdAt = p;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(function () {
+        if (mode !== 'draw' || !cur || cur.raw) return;
+        var r = recognize(cur.p, ink.bg);
+        if (!r) return;
+        cur.raw = cur.p; cur.p = r.p; cur.k = 1;
+        paint();
+      }, 500);
+    }
     function finish() {
       if (!mode) return;
       var m = mode; mode = null;
       if (m === 'erase' || m === 'cut' || m === 'move') { moving = null; end(); paint(); return; }
       if (m === 'lasso') { sel = pickLasso(lasso || []); lasso = null; sync(); paint(); return; }
+      clearTimeout(holdTimer); holdAt = null;
+      // '그리면 바로 보정' 이면 떼는 순간 알아본다
+      if (m === 'draw' && cur && !cur.t && !cur.k && prefs.snap === 'always') {
+        var rr = recognize(cur.p, ink.bg);
+        if (rr) { cur.p = rr.p; cur.k = 1; }
+      }
       if (cur && cur.p.length) {
         var st = { c: cur.c, s: cur.s, p: cur.p.map(function (q) { return [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10, q[2]]; }) };
         if (cur.t) st.t = cur.t;
@@ -604,5 +701,5 @@
     return { close: close, element: wrap };
   }
 
-  return { open: open, read: read, embed: embed, render: render, bounds: bounds, cutStrokes: cutStrokes, shapePoints: shapePoints };
+  return { open: open, read: read, embed: embed, render: render, bounds: bounds, cutStrokes: cutStrokes, shapePoints: shapePoints, recognize: recognize };
 });
