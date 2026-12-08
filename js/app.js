@@ -4013,6 +4013,7 @@
     if (px === settings.fontSize) return;
     settings.fontSize = px;
     document.documentElement.style.setProperty('--font-size', px + 'px');
+    document.documentElement.style.setProperty('--font-k', String(px / 16));
     zoomBadge('글자 ' + px + 'px');
     clearTimeout(fontSaveT); fontSaveT = setTimeout(() => { saveSettings(); renderView(); editor.refresh(); }, 350);
   }
@@ -5012,6 +5013,7 @@
     const accent = ACCENTS.find((a) => a[0] === settings.accent);
     root.setProperty('--accent-h', String(settings.accent === 'custom' && settings.accentHue != null ? settings.accentHue : (accent ? accent[2] : 152)));
     root.setProperty('--font-size', settings.fontSize + 'px');
+    root.setProperty('--font-k', String(settings.fontSize / 16));
     root.setProperty('--line-width', (settings.readableWidth || 700) + 'px');
     root.setProperty('--math-scale', String((settings.mathScale || 100) / 100));
     document.body.classList.toggle('no-inline-title', settings.showTitle === false);
@@ -5359,7 +5361,7 @@
   function readingSection(b) {
     b.append(...[
       item('읽기 폭 제한', '글 줄이 너무 길어지지 않게 가운데 좁게 보여 줍니다.', toggle('readable', true, renderView)),
-      item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
+      item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다 (글자 16px 기준). 글자를 키우면 폭도 같은 비율로 넓어집니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
       item('줄바꿈 그대로 보이기', '엔터 한 번으로 바꾼 줄도 미리보기에서 줄을 바꿔 보여 줍니다. 끄면 CommonMark 규칙대로 빈 줄이 있어야 문단이 나뉩니다 (Obsidian 의 “엄격한 줄바꿈”을 끈 것과 같음).',
         toggle('breaks', false, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
       item('제목 번호 매기기', '미리보기의 <code>##</code> 제목부터 1, 1.1, 1.1.1 처럼 번호를 붙여 보여 줍니다. 파일 내용은 바뀌지 않습니다 (Typora).', toggle('headingNumbers', false)),

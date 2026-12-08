@@ -1483,8 +1483,13 @@ const url = require('url');
   // 확대 · 축소: Ctrl+휠 = 글자 크기, 그림 누르면 크게 보기
   await p.evaluate(() => { fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
   const fsBefore = await p.evaluate(() => parseInt(getComputedStyle(document.documentElement).getPropertyValue('--font-size')));
+  const lineW = () => p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.pane .sizer')).maxWidth));
+  const lwBefore = await lineW();
   await p.mouse.move(700, 300); await p.keyboard.down('Control'); await p.mouse.wheel(0, -120); await p.mouse.wheel(0, -120); await p.keyboard.up('Control'); await p.waitForTimeout(500);
   assert.strictEqual(await p.evaluate(() => parseInt(getComputedStyle(document.documentElement).getPropertyValue('--font-size'))), fsBefore + 2, 'Ctrl+휠로 글자 크게');
+  // 글자를 키우면 읽기 폭도 같은 비율로 넓어진다 (가운데 좁은 띠에 갇히지 않게)
+  const lwAfter = await lineW();
+  assert.ok(Math.abs(lwAfter - lwBefore * (fsBefore + 2) / fsBefore) < 1, '확대하면 읽기 폭도 넓어짐: ' + lwBefore + ' → ' + lwAfter);
   await p.keyboard.press('Control+Digit0'); await p.waitForTimeout(200);
   await p.evaluate(async () => { await fluorite.createFile('그림 보기.md', '![](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC)'); fluorite.open('그림 보기.md'); fluorite.runCommand('view:read'); });
   await p.waitForTimeout(400); await p.click('#preview img'); await p.waitForTimeout(200);
@@ -1518,7 +1523,7 @@ const url = require('url');
   await p.emulateMedia({ media: 'print' });
   assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
   await p.emulateMedia({ media: 'screen' });
-  ok('화면 나누기(옆 창 편집 · 같은 노트는 읽기만), 빠른 메모(Ctrl+Alt+N → 오늘의 노트), 잠금 노트(암호문만 저장 · 잠금 화면 · 비밀번호) / 확대 · 축소(Ctrl+휠 글자 크기, 그림 크게 보기) / 휴대폰 키보드 조합 입력에서 LaTeX Suite(x1 · alpha · a/b · mk) / dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+  ok('화면 나누기(옆 창 편집 · 같은 노트는 읽기만), 빠른 메모(Ctrl+Alt+N → 오늘의 노트), 잠금 노트(암호문만 저장 · 잠금 화면 · 비밀번호) / 확대 · 축소(Ctrl+휠 글자 크기 · 읽기 폭 함께, 그림 크게 보기) / 휴대폰 키보드 조합 입력에서 LaTeX Suite(x1 · alpha · a/b · mk) / dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
 
   // 문법 겹쳐 쓰기 · 아래 루비 – 편집기(라이브 프리뷰)와 읽기 보기
   await p.evaluate(async () => {

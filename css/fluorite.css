@@ -411,7 +411,8 @@ body.is-native button, body.is-native input, body.is-native textarea { -webkit-a
 
 .view-content { flex: 1; min-height: 0; display: flex; position: relative; }
 .pane { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; }
-.pane .sizer { max-width: var(--line-width); margin: 0 auto; padding: 32px 32px 50vh; }
+/* 읽기 폭은 글자 크기에 맞춰 함께 넓어진다 (--font-k = 글자 크기 / 16px) – 확대해도 한 줄 글자 수가 그대로 */
+.pane .sizer { max-width: calc(var(--line-width) * var(--font-k, 1)); margin: 0 auto; padding: 32px 32px 50vh; }
 .view-content.full-width .pane .sizer { max-width: none; }
 .view-content[data-mode="edit"] .pane-preview,
 .view-content[data-mode="read"] .pane-editor { display: none; }
