@@ -4377,10 +4377,22 @@
     });
     t.content.querySelectorAll('details').forEach((d) => { d.setAttribute('open', ''); });
     // Word 변환기가 모르는 요소들은 글자로 바꾼다
-    Array.from(t.content.querySelectorAll('ruby')).reverse().forEach((r) => {      // 안쪽(위 읽기)부터 → 漢字(かんじ)(kanji)
-      const rt = Array.from(r.querySelectorAll(':scope > rt')).map((x) => x.textContent).join(' ');
-      r.querySelectorAll(':scope > rt, :scope > rp').forEach((x) => x.remove());
-      r.replaceWith(document.createTextNode(r.textContent + (rt ? '(' + rt + ')' : '')));
+    // 안쪽(위 읽기)부터 → 漢字(かんじ)(kanji). 글자마다 위아래면 東(とう)(Tō)京(きょう)(kyō)
+    Array.from(t.content.querySelectorAll('ruby')).reverse().forEach((r) => {
+      // 바탕의 서식({**漢字**|かんじ})은 남기고 읽기만 괄호 글로
+      const box = document.createElement('span');
+      box.dataset.ruby = '1';
+      const rest = [];
+      let prevRuby = false;
+      Array.from(r.childNodes).forEach((c) => {
+        if (c.nodeName === 'RP') return;
+        if (c.nodeName === 'RT') { if (prevRuby) box.append('(' + c.textContent + ')'); else rest.push(c.textContent); prevRuby = false; return; }
+        prevRuby = !!(c.dataset && c.dataset.ruby);
+        box.append(c);
+      });
+      const sep = rest.every((x) => /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+$/.test(x)) ? '' : ' ';      // 螢石(형석) · (Tō kyō)
+      if (rest.length) box.append('(' + rest.join(sep) + ')');
+      r.replaceWith(box);
     });
     t.content.querySelectorAll('kbd').forEach((k) => {
       if (k.parentElement && k.parentElement.closest('kbd')) return;

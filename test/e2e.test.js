@@ -1539,6 +1539,10 @@ const url = require('url');
   assert.ok(nest.strong.some((t) => t.includes('"인용"')) && nest.supStrong && nest.strikeMark && nest.tag && nest.aliasWidget && nest.rubyUnder === 2 && nest.pv.under === 2 && nest.pv.both === 1, JSON.stringify(nest));
   await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n漢字' }, selection: { anchor: v.state.doc.length + 2, head: v.state.doc.length + 4 } }); fluorite.runCommand('fmt:ruby-under'); });
   assert.ok((await p.evaluate(() => fluorite.editor.getText())).endsWith('{漢字||}'), 'Alt+Shift+R: 아래 읽기 표기 넣기');
+  // 링크 글이 수식 · 루비뿐이어도 편집기에서 링크로 (누르면 열림), [^위^](주소) 는 각주가 아니라 링크
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '[$x^2$](https://a.b) [{漢字|かんじ}](https://c.d) [^위^](https://e.f)\n\n끝' }, selection: { anchor: 0 } }); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+  await p.waitForTimeout(300);
+  assert.deepStrictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-content .cm-fl-link-widget a[href], .cm-content .cm-fl-link')).map((a) => a.getAttribute('href') || a.dataset.flUrl)), ['https://a.b', 'https://c.d', 'https://e.f'], '편집기의 링크');
   ok('문법 겹쳐 쓰기(조사 붙은 굵게 · 취소선 안 형광펜 · 첨자 안 굵게 · 굵게 안 태그 · 별칭 서식)와 아래 · 위아래 루비가 편집기와 읽기 보기에서, 아래 읽기 표기 명령');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');

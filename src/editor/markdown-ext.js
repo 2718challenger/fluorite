@@ -93,6 +93,7 @@ export const FluoriteMarkdown = {
         const m = /^\[\^([^\]\s]+)\]/.exec(cx.slice(pos, cx.end));
         if (!m) return -1;
         const end = pos + m[0].length;
+        if (cx.char(end) == 40) return -1;                   // [^위^](주소) 는 위첨자를 품은 링크
         const def = cx.char(end) == 58 && (pos == cx.offset || cx.slice(pos - 1, pos) === '\n');
         return cx.addElement(cx.elt(def ? 'FootnoteLabel' : 'FootnoteRef', pos, end));
       }
@@ -139,7 +140,7 @@ export const FluoriteMarkdown = {
       before: 'Emphasis',
       parse(cx, next, pos) {
         if (next != 123 || cx.char(pos + 1) == 123) return -1;
-        const m = /^\{((?:\$[^$\n]+\$|`[^`\n]+`|[^{}|\n])+)\|((?:\$[^$\n]+\$|`[^`\n]+`|[^{}\n])+)\}/.exec(cx.slice(pos, cx.end));
+        const m = /^\{((?:==\{[^{}\s]{1,20}\}|\$[^$\n]+\$|`[^`\n]+`|[^{}|\n])+)\|((?:==\{[^{}\s]{1,20}\}|\$[^$\n]+\$|`[^`\n]+`|[^{}\n])+)\}/.exec(cx.slice(pos, cx.end));
         if (!m || !m[1].trim() || !rubyOk(m[2])) return -1;
         const end = pos + m[0].length, bar = pos + 1 + m[1].length;
         return cx.addElement(cx.elt('Ruby', pos, end, [
@@ -167,8 +168,8 @@ export const FluoriteMarkdown = {
         if (next != 35) return -1;
         // 공백·줄 처음 뒤, 또는 그 뒤의 서식 기호·여는 괄호 뒤 (**#태그**) – js/syntax.js 의 tagStart
         let i = pos - 1;
-        while (i >= cx.offset && /[*_=+~(（「『"'“‘]/.test(cx.slice(i, i + 1))) i--;
-        if (i >= cx.offset && !/\s/.test(cx.slice(i, i + 1))) return -1;
+        while (i >= cx.offset && /[*_=+~^(（「『"'“‘]/.test(cx.slice(i, i + 1))) i--;
+        if (i >= cx.offset && !/\s/.test(cx.slice(i, i + 1)) && !(i < pos - 1 && CJK.test(cx.slice(i, i + 1)))) return -1;
         const m = /^#([\p{L}\p{N}_\/-]+)/u.exec(cx.slice(pos, cx.end));
         if (!m || /^\d+$/.test(m[1])) return -1;
         return cx.addElement(cx.elt('Tag', pos, pos + m[0].length));

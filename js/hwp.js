@@ -661,9 +661,16 @@
       else if (tag === 'A') g = this.fmtWith(f, { color: '#1D4ED8', u: 1 });
       if (tag === 'RT' || tag === 'RP') return;
       if (tag === 'RUBY') {
-        var rt = Array.prototype.filter.call(el.children, function (x) { return x.tagName === 'RT'; }).map(function (x) { return x.textContent; }).join(' ');
-        Array.prototype.forEach.call(el.childNodes, function (c) { if (c.nodeType === 3 || (c.tagName !== 'RT' && c.tagName !== 'RP')) self.inline(c, ctx, g); });
-        if (rt) this.buf.push({ t: 'text', s: '(' + rt + ')', f: g });
+        // 바탕(읽기) – 위아래 루비({東京|とう|きょう||Tō|kyō})는 안쪽 루비마다 아래 읽기를 바로 붙인다: 東(とう)(Tō)京(きょう)(kyō)
+        var rest = [], prevRuby = false;
+        Array.prototype.forEach.call(el.childNodes, function (c) {
+          if (c.tagName === 'RP') return;
+          if (c.tagName === 'RT') { if (prevRuby) self.buf.push({ t: 'text', s: '(' + c.textContent + ')', f: g }); else rest.push(c.textContent); prevRuby = false; return; }
+          self.inline(c, ctx, g);
+          prevRuby = c.tagName === 'RUBY';
+        });
+        // 글자마다 읽기는 이어 붙인다 (螢石(형석)), 로마자는 띄운다 (Tō kyō)
+        if (rest.length) this.buf.push({ t: 'text', s: '(' + rest.join(rest.every(function (x) { return /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+$/.test(x); }) ? '' : ' ') + ')', f: g });
         return;
       }
       Array.prototype.forEach.call(el.childNodes, function (c) {

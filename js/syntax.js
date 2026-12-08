@@ -216,6 +216,13 @@
     out.forEach(function (t) { if (t.type === 'html_inline') t.type = 'text'; });
     return out;
   }
+  // 링크 안에 다시 링크가 생기지 않게: 태그는 글자로, 링크 여닫이는 뺀다
+  function noLinks(tokens) {
+    return tokens.filter(function (t) { return t.type !== 'link_open' && t.type !== 'link_close'; }).map(function (t) {
+      if (t.type === 'fl_tag') { t.type = 'text'; t.content = '#' + t.content; }
+      return t;
+    });
+  }
   // 토큰들의 글자만 (목차·내보내기용)
   function plainText(tokens) {
     return (tokens || []).map(function (t) {
@@ -240,6 +247,10 @@
     for (var i = pos + 1; i < max; i++) {
       var c = src.charCodeAt(i);
       if (c === 0x5C) { i++; continue; }
+      if (c === 0x7B && src.charCodeAt(i - 1) === 0x3D && src.charCodeAt(i - 2) === 0x3D) {    // =={red}빨강== 의 {색}
+        var hc = HL_PREFIX.exec(src.slice(i, max));
+        if (hc) { i += hc[0].length - 1; continue; }
+      }
       if (c === 0x0A || c === 0x7B) return null;
       if (c === 0x60 || (c === 0x24 && src.charCodeAt(i + 1) !== 0x24)) {      // `코드` · $수식$
         var close = src.indexOf(src[i], i + 1);
@@ -341,7 +352,7 @@
       if (!silent) {
         var token = state.push('fl_wikilink', 'a', 0);
         token.meta = { target: target, alias: alias };
-        if (alias) token.children = inlineTokens(state, alias);     // 별칭 안의 서식 [[노트|**굵게**]]
+        if (alias) token.children = noLinks(inlineTokens(state, alias));     // 별칭 안의 서식 [[노트|**굵게**]] (링크·태그는 글자로)
         token.markup = '[[]]';
       }
       state.pos = close + 2;
@@ -629,10 +640,12 @@
   var TAG_RE = /^#([\p{L}\p{N}_\/-]+)/u;
   // 태그는 공백·줄 처음 뒤에서, 또는 그 뒤의 서식 기호·여는 괄호 뒤에서 (**#태그** ==#태그== (#태그) 「#태그」)
   //   a#b, h*#ref 처럼 글자에 붙은 # 는 태그가 아니다
+  //   서식 기호 앞이 한중일 글자여도 된다 (앞**#태그**뒤). 서식 기호 없이 글자에 바로 붙은 가#나 는 태그가 아니다
   function tagStart(src, pos) {
     var i = pos - 1;
-    while (i >= 0 && /[*_=+~(（「『"'“‘]/.test(src[i])) i--;
-    return i < 0 || /\s/.test(src[i]);
+    while (i >= 0 && /[*_=+~^(（「『"'“‘]/.test(src[i])) i--;
+    if (i < 0 || /\s/.test(src[i])) return true;
+    return i < pos - 1 && isCJK(src.charCodeAt(i));
   }
   function tags(md) {
     md.inline.ruler.before('emphasis', 'fl_tag', function (state, silent) {
@@ -839,12 +852,17 @@
       var f = /^\s*(?:>\s*)*(`{3,}|~{3,})/.exec(line);
       if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
       if (f) { fence = f[1]; return line; }
-      if (line.indexOf('|') < 0 || !/[$\[{]/.test(line) || /^ {4,}/.test(line)) return line;
+      if (line.indexOf('|') < 0 || !/[$\[{`]/.test(line) || /^ {4,}/.test(line)) return line;
       var out = '', i = 0, n = line.length;
       while (i < n) {
         var c = line[i];
         if (c === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
-        if (c === '`') { var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length); if (close < 0) { out += line.slice(i); break; } out += line.slice(i, close + tick.length); i = close + tick.length; continue; }
+        if (c === '`') {
+          // `a|b` – 코드 안의 | (와 GFM 식 \|) 도 칸 나눔이 아니다
+          var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length);
+          if (close < 0) { out += line.slice(i); break; }
+          out += tick + line.slice(i + tick.length, close).replace(/\\?\|/g, BAR) + tick; i = close + tick.length; continue;
+        }
         if (c === '$') {
           var d = line[i + 1] === '$' ? 2 : 1, start = i + d, end = -1;
           if (d === 1 && /[\s$]/.test(line[start] || ' ')) { out += c; i++; continue; }

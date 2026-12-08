@@ -161,6 +161,13 @@ for (const [src, want] of [
   ['**#태그**는', '<strong><a href="#" class="tag" data-tag="태그">#태그</a></strong>는'],
   ['(#태그)', '(<a href="#" class="tag"'],
 ]) { assert.ok(md2.renderInline(src).startsWith(want) || md2.renderInline(src).includes(want), src + ' → ' + md2.renderInline(src)); n++; }
+// 겹쳐 쓰기 시험에서 찾아 고친 것
+assert.ok(r('앞**#태그**뒤').includes('<strong><a href="#" class="tag" data-tag="태그">#태그</a></strong>')); n++;   // 한글 뒤 서식 기호 안의 태그
+assert.strictEqual(r('가#나'), '가#나'); n++;                                                                       // 글자에 바로 붙은 # 는 아님
+assert.ok(!/<a[^>]*>[^]*<a /.test(r('[[노트|#태그 별칭]]')) && r('[[노트|#태그 별칭]]').includes('>#태그 별칭</a>')); n++;   // 링크 안에 링크(태그)가 생기지 않음
+assert.ok(r('{=={red}빨강==|읽기}').startsWith('<ruby><mark class="hl-red">빨강</mark>')); n++;                   // 루비 안의 형광펜 색
+const tb3 = md2.render('| a | `x|y` |\n|---|---|\n| `p\\|q` | ``a|`b`` |');
+assert.ok(tb3.includes('<th><code>x|y</code></th>') && tb3.includes('<td><code>p|q</code></td>') && tb3.includes('<td><code>a|`b</code></td>'), tb3); n++;   // 표 안 코드의 |
 // 영어·밑줄(_)은 CommonMark 그대로
 for (const [src, want] of [['snake_case_name', 'snake_case_name'], ['가_나_다', '가_나_다'], ['a**"b"**c', 'a**&quot;b&quot;**c'], ['h*#ref', 'h*#ref'], ['a#b', 'a#b'], ['2^10 그리고 3^5', '2^10 그리고 3^5']]) {
   assert.strictEqual(r(src), want, src); n++;
