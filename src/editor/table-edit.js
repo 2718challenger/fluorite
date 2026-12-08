@@ -7,7 +7,7 @@ const DELIM_CELL = /^\s*:?-+:?\s*$/;
 
 // 한 줄 → { prefix(인용 기호), cells[], pos[] (칸 경계 | 의 문서 위치) }
 //   `코드`·$수식$ 안의 | 와 \| 는 칸 나눔이 아니다. 바깥 | 는 없어도 된다
-function splitRow(text, from) {
+export function splitRow(text, from) {
   const pm = /^(\s{0,3}(?:>[ \t]?)*)/.exec(text);
   const prefix = pm[0];
   const bars = [];
@@ -105,11 +105,29 @@ export function formatTable(t) {
   return { text, cellPos };
 }
 
+/** pos 의 표를 fn(t) 으로 고쳐 정리된 원문으로 바꾼다. fn 이 false 를 돌려주면 그대로 둔다 */
+export function editTable(view, pos, fn) {
+  const t = tableAt(view.state, pos);
+  if (!t) return false;
+  if (fn(t) === false) return false;
+  const f = formatTable(t);
+  if (view.state.sliceDoc(t.from, t.to) === f.text) return true;
+  view.dispatch({ changes: { from: t.from, to: t.to, insert: f.text }, userEvent: 'input.table' });
+  return true;
+}
+
 /** 표 편집 – op: rowAbove rowBelow colLeft colRight delRow delCol rowUp rowDown colPrev colNext alignLeft alignCenter alignRight format */
 export function tableOp(view, op) {
   const state = view.state;
   const t = tableAt(state, state.selection.main.head);
   if (!t) return false;
+  if (op === 'done') {
+    // 커서를 표 다음 줄로 – 다시 격자로 보인다
+    const pos = t.to < state.doc.length ? t.to + 1 : t.to;
+    view.dispatch({ changes: t.to < state.doc.length ? undefined : { from: t.to, insert: '\n' }, selection: { anchor: t.to < state.doc.length ? pos : t.to + 1 }, scrollIntoView: true });
+    view.focus();
+    return true;
+  }
   let { row, col } = t;
   if (row === 1) row = t.body.length ? 2 : 0;              // 구분 줄에 있으면 첫 몸통 행처럼
   const bi = row - 2;                                      // 몸통 행 번호 (머리 행이면 -1)
@@ -179,7 +197,9 @@ const TOOLS = [
   ['|'],
   ['alignLeft', '왼', '열 왼쪽 정렬'], ['alignCenter', '가운데', '열 가운데 정렬'], ['alignRight', '오른', '열 오른쪽 정렬'],
   ['|'],
-  ['format', '정리', '칸 너비 맞추기']
+  ['format', '정리', '칸 너비 맞추기'],
+  ['|'],
+  ['done', '완료', '표로 보기 (커서를 표 아래로)']
 ];
 export class TableToolbar extends WidgetType {
   eq() { return true; }

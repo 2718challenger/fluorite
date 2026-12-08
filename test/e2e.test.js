@@ -421,6 +421,94 @@ const url = require('url');
   assert.strictEqual(await content('옮김/가리키는 노트.md'), '[원본](../링크/하위/새%20이름.md) 과 [제목](../링크/하위/새%20이름.md#제목) 그리고 [밖](https://x.org/원본.md)\n');
   ok('이름 바꾸기·옮기기 때 [글](노트.md) 링크의 상대 경로 고치기 (%인코딩, <>, #조각, 외부 주소는 그대로)');
 
+  // 표 격자 편집 (Obsidian 식): 칸을 눌러 바로 고치기, Tab·Enter·화살표, 손잡이 메뉴·끌기, + 로 더하기, 붙여 넣기, 되돌리기
+  await p.evaluate(async () => {
+    await fluorite.createFile('표 격자.md', '위 글\n\n| 이름 | 값 |\n|---|---|\n| 나 | 2 |\n| 가 | 10 |\n| 다 | 1 |\n\n아래 글\n');
+    fluorite.open('표 격자.md'); fluorite.runCommand('view:edit');
+  });
+  await p.waitForTimeout(300);
+  const gsrc = () => p.evaluate(() => fluorite.editor.getText());
+  const actCell = () => p.evaluate(() => { const a = document.activeElement; return a.classList.contains('cm-fl-tcell') ? a.dataset.r + ',' + a.dataset.c : a.className; });
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid td').length), 6, '격자');
+  await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]');
+  assert.strictEqual(await actCell(), '1,0');
+  await p.keyboard.press('End'); await p.keyboard.type('라');
+  assert.strictEqual(await gsrc(), '위 글\n\n| 이름 | 값 |\n|---|---|\n| 나라 | 2 |\n| 가 | 10 |\n| 다 | 1 |\n\n아래 글\n', '칸 안 입력은 그 칸만');
+  await p.keyboard.press('Tab'); assert.strictEqual(await actCell(), '1,1');
+  await p.keyboard.press('Shift+Tab'); assert.strictEqual(await actCell(), '1,0');
+  await p.keyboard.press('Enter'); assert.strictEqual(await actCell(), '2,0', 'Enter → 아래 칸');
+  await p.keyboard.press('ArrowUp'); assert.strictEqual(await actCell(), '1,0');
+  await p.keyboard.type('a|b');                                    // 칸 안의 | 는 \| 로
+  assert.ok((await gsrc()).includes('| 나라a\\|b | 2 |'), await gsrc());
+  await p.keyboard.press('Control+z');
+  assert.ok(!(await gsrc()).includes('a\\|b'), '되돌리기: ' + await gsrc());
+  assert.strictEqual(await actCell(), '1,0', '되돌린 뒤에도 칸 편집');
+  // 한글 조합 입력 (IME)
+  const gcdp = await p.context().newCDPSession(p);
+  await p.click('.cm-fl-tcell[data-r="3"][data-c="1"]');
+  for (const t of ['ㅅ', '수', '숫']) await gcdp.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
+  await gcdp.send('Input.insertText', { text: '숫' });
+  assert.ok((await gsrc()).includes('| 다 | 1숫 |'), '한글 조합: ' + await gsrc());
+  await p.keyboard.press('Backspace');
+  // 마지막 칸 Tab → 새 행
+  await p.keyboard.press('Tab'); await p.waitForTimeout(50);
+  assert.strictEqual(await actCell(), '4,0', '마지막 칸 Tab → 새 행');
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid tbody tr').length), 4);
+  await p.keyboard.press('Control+z'); await p.waitForTimeout(50);
+  // 열 손잡이 → 메뉴 → 오름차순 정렬 (숫자는 크기대로)
+  await p.hover('.cm-fl-tcell[data-r="1"][data-c="1"]');
+  let gb = await (await p.$('.cm-fl-tgrip.is-col')).boundingBox();
+  await p.mouse.click(gb.x + gb.width / 2, gb.y + gb.height / 2); await p.waitForTimeout(120);
+  const colMenu = await p.$$eval('#menu .menu-item', (l) => l.map((x) => x.textContent));
+  assert.ok(['왼쪽에 열 넣기', '열 복제', '가운데 정렬', '오름차순 정렬 (가→하, 1→9)', '열 지우기'].every((t) => colMenu.includes(t)), colMenu.join('/'));
+  await p.click('#menu .menu-item:has-text("오름차순")'); await p.waitForTimeout(120);
+  assert.deepStrictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-fl-tgrid tbody tr td:nth-child(2)')).map((x) => x.textContent)), ['1', '2', '10']);
+  // 행 손잡이 끌기: 마지막 행을 맨 위로
+  await p.hover('.cm-fl-tcell[data-r="3"][data-c="0"]');
+  gb = await (await p.$('.cm-fl-tgrip.is-row')).boundingBox();
+  const top = await (await p.$('.cm-fl-tcell[data-r="1"][data-c="0"]')).boundingBox();
+  await p.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2); await p.mouse.down();
+  await p.mouse.move(gb.x + 4, top.y + 2, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(120);
+  assert.deepStrictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-fl-tgrid tbody tr td:nth-child(2)')).map((x) => x.textContent)), ['10', '1', '2'], '행 끌어 옮기기');
+  // 오른쪽 + 로 열 더하기 → 머리 칸에 바로 입력
+  await p.hover('.cm-fl-tcell[data-r="1"][data-c="0"]');
+  await p.click('.cm-fl-tadd.is-col'); await p.keyboard.type('메모');
+  assert.strictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-fl-tgrid thead th')).map((x) => x.textContent).join(',')), '이름,값,메모');
+  // 엑셀·한글 표 붙여 넣기 (탭으로 나뉜 줄)
+  await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]');
+  await p.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', 'A\tB\nC\tD\n'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); });
+  await p.waitForTimeout(80);
+  assert.deepStrictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-fl-tgrid tbody tr')).slice(0, 2).map((r) => Array.from(r.children).slice(0, 2).map((x) => x.textContent).join(''))), ['AB', 'CD'], '붙여 넣기');
+  // 오른쪽 클릭 → 행 지우기
+  await p.click('.cm-fl-tcell[data-r="2"][data-c="0"]', { button: 'right' }); await p.waitForTimeout(100);
+  await p.click('#menu .menu-item:has-text("행 지우기")'); await p.waitForTimeout(100);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid tbody tr').length), 2, '행 지우기');
+  // Esc → 표 아래 줄, ↑ → 다시 표의 마지막 행
+  await p.click('.cm-fl-tcell[data-r="1"][data-c="1"]');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(80);
+  assert.ok(await p.evaluate(() => fluorite.editor.view.hasFocus), 'Esc → 편집기');
+  await p.keyboard.press('ArrowUp'); await p.waitForTimeout(50);
+  assert.strictEqual(await actCell(), '2,0', '↑ 로 표에 들어감');
+  // 메뉴의 "마크다운 원문으로 고치기" → 원문과 도구 막대, "완료" → 다시 격자
+  await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]', { button: 'right' }); await p.waitForTimeout(100);
+  await p.click('#menu .menu-item:has-text("원문")'); await p.waitForTimeout(150);
+  assert.deepStrictEqual(await p.evaluate(() => [document.querySelectorAll('.cm-fl-tgrid').length, document.querySelectorAll('.cm-fl-table-tools').length]), [0, 1], '원문 보기');
+  await p.click('.cm-fl-table-tools button[data-op="done"]'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid').length), 1, '완료 → 격자');
+  // 설정에서 끄면 예전처럼 (커서를 넣을 때 원문)
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="input"]');
+  const tg = await p.$('.toggle[data-key="tableGrid"]');
+  assert.ok(tg, '설정: 표 칸에서 바로 고치기');
+  if (await tg.evaluate((x) => x.classList.contains('is-on'))) await tg.click();
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid').length), 0, '격자 끔');
+  await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
+  await p.click('.settings-nav-item[data-section="input"]');
+  await p.click('.toggle[data-key="tableGrid"]');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  ok('표 격자 편집(Obsidian 식): 칸 바로 고치기 · Tab/Enter/↑ · | 이스케이프 · 되돌리기 · 한글 조합 · 손잡이 메뉴 정렬 · 끌어 옮기기 · + 열 · 붙여 넣기 · 오른쪽 클릭 · Esc/↑ · 원문 보기 · 설정');
+
   // 표와 각주 – 라이브 프리뷰와 읽기 보기
   await p.evaluate(async () => {
     await fluorite.createFile('표 각주.md', '머리말\n\n| 광물 | 굳기 |\n|---|:-:|\n| 형석 | ==4== |\n| 석영 | 7 |\n\n본문에 각주[^1] 와 이름 각주[^메모].\n\n[^1]: 첫 각주 **굵게**\n[^메모]: 이름 붙인 각주\n');
