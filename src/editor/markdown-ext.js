@@ -1,6 +1,7 @@
 // Fluorite 문법을 Lezer 마크다운 파서(CodeMirror 편집기)에 알려 주는 확장.
 // 규칙은 js/syntax.js (markdown-it, 읽기 보기용)와 같게 맞춘다.
 import { tags as t } from '@lezer/highlight';
+import { parser as baseParser, Strikethrough } from '@lezer/markdown';
 
 const ws = (s) => /\s|^$/.test(s);
 
@@ -27,6 +28,33 @@ function restOfLine(cx, pos) {
 
 const mark = (cx, from, to) => cx.elt('FlMark', from, to);
 
+// 한중일 글자 옆의 **강조** · ~~취소선~~ – js/syntax.js 의 cjkFlanking 과 같은 규칙
+//   (`**"인용"**은`, `**$x$**의` 처럼 닫는 기호 앞이 문장부호이고 뒤에 조사가 붙어도 닫힌다. _ 는 그대로)
+const CJK = /[\u1100-\u11FF\u2E80-\u2FDF\u3040-\u30FF\u3100-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFF00-\uFFEF]/;
+let Punct = /[!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~\xA1\u2010-\u2027]/;
+try { Punct = new RegExp('[\\p{S}|\\p{P}]', 'u'); } catch (e) { /* 옛 브라우저 */ }
+function cjkFriendly(name, orig, under) {
+  return {
+    name,
+    parse(cx, next, start) {
+      const r = orig(cx, next, start);
+      if (r < 0) return r;
+      const d = cx.parts[cx.parts.length - 1];
+      if (!d || d.from !== start || d.side == null) return r;
+      const before = cx.slice(start - 1, start), after = cx.slice(d.to, d.to + 1);
+      if (!CJK.test(before) && !CJK.test(after)) return r;
+      const pB = Punct.test(before), pA = Punct.test(after), sB = /\s|^$/.test(before), sA = /\s|^$/.test(after);
+      const left = !sA && (!pA || sB || pB || CJK.test(before));
+      const right = !sB && (!pB || sA || pA || CJK.test(after));
+      const isUnder = under && next == 95;
+      const open = left && (!isUnder || !right || pB), close = right && (!isUnder || !left || pA);
+      d.side = (open ? 1 : 0) | (close ? 2 : 0);
+      return r;
+    }
+  };
+}
+const inlineOf = (name) => baseParser.inlineParsers[baseParser.inlineNames.indexOf(name)];
+
 export const FluoriteMarkdown = {
   defineNodes: [
     { name: 'Highlight', style: { 'Highlight/...': t.special(t.content) } },
@@ -40,6 +68,7 @@ export const FluoriteMarkdown = {
     { name: 'Ruby' }, { name: 'RubyBase' }, { name: 'RubyText' },
     { name: 'Kbd' },
     { name: 'Superscript' }, { name: 'Subscript' },
+    { name: 'SuperscriptMark', style: t.processingInstruction }, { name: 'SubscriptMark', style: t.processingInstruction },
     { name: 'Unicode', style: t.escape },
     { name: 'Tag', style: t.labelName },
     { name: 'BlockId', style: t.meta },
@@ -53,6 +82,8 @@ export const FluoriteMarkdown = {
     { name: 'Frontmatter', block: true, style: t.meta }
   ],
   parseInline: [
+    cjkFriendly('Emphasis', inlineOf('Emphasis'), true),
+    cjkFriendly('Strikethrough', Strikethrough.parseInline[0].parse, false),
     {
       // 각주 [^1] (줄 맨 앞에서 : 가 붙으면 정의 [^1]: …)
       name: 'Footnote',
@@ -108,8 +139,8 @@ export const FluoriteMarkdown = {
       before: 'Emphasis',
       parse(cx, next, pos) {
         if (next != 123 || cx.char(pos + 1) == 123) return -1;
-        const m = /^\{([^{}|\n]+)\|([^{}\n]+)\}/.exec(cx.slice(pos, cx.end));
-        if (!m || !m[1].trim() || m[2].split('|').some((r) => !r.trim())) return -1;
+        const m = /^\{((?:\$[^$\n]+\$|`[^`\n]+`|[^{}|\n])+)\|((?:\$[^$\n]+\$|`[^`\n]+`|[^{}\n])+)\}/.exec(cx.slice(pos, cx.end));
+        if (!m || !m[1].trim() || !rubyOk(m[2])) return -1;
         const end = pos + m[0].length, bar = pos + 1 + m[1].length;
         return cx.addElement(cx.elt('Ruby', pos, end, [
           mark(cx, pos, pos + 1), cx.elt('RubyBase', pos + 1, bar), mark(cx, bar, bar + 1),
@@ -133,7 +164,11 @@ export const FluoriteMarkdown = {
       name: 'Tag',
       before: 'Emphasis',
       parse(cx, next, pos) {
-        if (next != 35 || (pos > cx.offset && !/\s/.test(cx.slice(pos - 1, pos)))) return -1;
+        if (next != 35) return -1;
+        // 공백·줄 처음 뒤, 또는 그 뒤의 서식 기호·여는 괄호 뒤 (**#태그**) – js/syntax.js 의 tagStart
+        let i = pos - 1;
+        while (i >= cx.offset && /[*_=+~(（「『"'“‘]/.test(cx.slice(i, i + 1))) i--;
+        if (i >= cx.offset && !/\s/.test(cx.slice(i, i + 1))) return -1;
         const m = /^#([\p{L}\p{N}_\/-]+)/u.exec(cx.slice(pos, cx.end));
         if (!m || /^\d+$/.test(m[1])) return -1;
         return cx.addElement(cx.elt('Tag', pos, pos + m[0].length));
@@ -201,13 +236,37 @@ export const FluoriteMarkdown = {
   ]
 };
 
+// 루비 읽기 부분: 위 읽기들 [|| 아래 읽기들] – 빈 칸은 || 한 번만 (js/syntax.js 의 rubyParts 와 같게)
+function rubyOk(text) {
+  const parts = text.split(/\|(?![^$]*\$)/).map((x) => x.trim());
+  const gap = parts.indexOf('');
+  if (gap < 0) return true;
+  const rest = parts.slice(gap + 1);
+  return rest.length > 0 && rest.every((x) => x) && parts.slice(0, gap).every((x) => x);
+}
+// $수식$ · `코드` · [[링크]] 를 건너뛴 끝 (아니면 i) – js/syntax.js 의 skipSpan
+function skipSpan(text, i) {
+  const c = text[i];
+  let close;
+  if (c === '$' && text[i + 1] !== '$' && !/\s/.test(text[i + 1] || ' ')) close = text.indexOf('$', i + 1);
+  else if (c === '`') close = text.indexOf('`', i + 1);
+  else if (c === '[' && text[i + 1] === '[') { close = text.indexOf(']]', i + 2); if (close >= 0) close++; }
+  else return i;
+  if (close < 0 || text.slice(i, close).includes('\n')) return i;
+  return close;
+}
 // ^위첨자^, ~아래첨자~  – 안에 공백이 없을 때만
 function script(name, code) {
+  // 여는 기호에서 닫는 자리를 찾아 두고 (cx 마다), 닫는 자리에 오면 닫는 구분자를 놓는다 → 안쪽은 다른 규칙이 읽는다
+  const delim = { resolve: name, mark: name + 'Mark' };
+  const closes = new WeakMap();
   return {
     name,
     after: 'Emphasis',
     parse(cx, next, pos) {
       if (next != code) return -1;
+      const set = closes.get(cx);
+      if (set && set.has(pos)) { set.delete(pos); return cx.addDelimiter(delim, pos, pos + 1, false, true); }
       if (code == 126 && (cx.char(pos + 1) == 126 || cx.char(pos - 1) == 126)) return -1;
       const text = cx.slice(pos, cx.end);
       for (let i = 1; i < text.length; i++) {
@@ -215,9 +274,12 @@ function script(name, code) {
         if (c == 92) { i++; continue; }
         if (c == code) {
           if (i == 1 || (code == 126 && text.charCodeAt(i + 1) == 126)) return -1;
-          const end = pos + i + 1;
-          return cx.addElement(cx.elt(name, pos, end, [mark(cx, pos, pos + 1), mark(cx, end - 1, end)]));
+          if (!closes.has(cx)) closes.set(cx, new Set());
+          closes.get(cx).add(pos + i);
+          return cx.addDelimiter(delim, pos, pos + 1, true, false);
         }
+        const sk = skipSpan(text, i);
+        if (sk > i) { i = sk; continue; }
         if (c == 32 || c == 9 || c == 10) return -1;
       }
       return -1;

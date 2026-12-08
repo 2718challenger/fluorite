@@ -62,7 +62,13 @@
           case 'link_close': out += '}'; break;
           case 'code_inline': out += '\\texttt{' + esc(t.content) + '}'; break;
           case 'fl_kbd': out += t.content.split('+').map(function (k) { return '\\fbox{\\texttt{' + esc(k.trim()) + '}}'; }).join('+'); break;
-          case 'fl_ruby': out += esc(t.meta.base) + '(' + esc((t.meta.readings || []).join('')) + ')'; break;
+          case 'fl_ruby': {
+            var rd = function (list) { return (list || []).map(function (x) { return inline(x, fenv); }).join(' '); };
+            var base = t.children && t.children.length ? inline(t.children, fenv) : esc(t.meta.base);
+            var top = t.meta.over ? rd(t.meta.over) : esc((t.meta.readings || []).join(''));
+            out += base + (top ? '(' + top + ')' : '') + (t.meta.below && t.meta.below.length ? '(' + rd(t.meta.below) + ')' : '');
+            break;
+          }
           case 'fl_tag': out += '\\#' + esc(t.content); break;
           case 'fl_comment': break;
           case 'fl_math':
@@ -71,7 +77,7 @@
             break;
           case 'fl_wikilink': {
             var tg = t.meta.target, al = t.meta.alias;
-            out += esc(al || tg.replace(/#\^?/, ' › '));
+            out += al && t.children && t.children.length ? inline(t.children, fenv) : esc(al || tg.replace(/#\^?/, ' › '));
             break;
           }
           case 'link_open': {

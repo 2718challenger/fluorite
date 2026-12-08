@@ -337,10 +337,12 @@ const url = require('url');
   assert.ok(await p.$eval('#settings', (x) => !x.hidden));
   await p.click('[data-section="editor"]');
   await p.click('.toggle[data-key="lineNumbers"]');
+  await p.click('[data-section="input"]');
   await p.click('.toggle[data-key="autocomplete"]');
   await p.click('[data-section="appearance"]');
   await p.click('.swatch[title="형석 보라"]');
   assert.strictEqual(await p.evaluate(() => document.documentElement.style.getPropertyValue('--accent-h')), '262');
+  await p.click('[data-section="fonts"]');
   await p.$eval('input[data-key="fontSize"]', (r) => { r.value = 20; r.dispatchEvent(new Event('input')); });
   assert.strictEqual(await p.evaluate(() => document.documentElement.style.getPropertyValue('--font-size')), '20px');
   await p.click('[data-section="files"]');
@@ -454,12 +456,12 @@ const url = require('url');
 
   // 표 끄기
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
-  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.settings-nav-item[data-section="input"]');
   await p.click('.toggle[data-key="tables"]'); await p.waitForTimeout(200);
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   assert.strictEqual(await p.evaluate(() => document.querySelectorAll('#preview table').length), 0, '표 끔');
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
-  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.settings-nav-item[data-section="input"]');
   await p.click('.toggle[data-key="tables"]'); await p.waitForTimeout(200);
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   assert.strictEqual(await p.evaluate(() => document.querySelectorAll('#preview table').length), 1, '표 다시 켬');
@@ -794,8 +796,9 @@ const url = require('url');
 
   // 더 다양한 설정: 읽기 폭, 줄 바꿈, 제목 숨기기, 코드 이름표, 수식 크기, 자동 저장 간격
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
-  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.settings-nav-item[data-section="reading"]');
   await p.evaluate(() => { const r = document.querySelector('input[data-key="readableWidth"]'); r.value = 900; r.dispatchEvent(new Event('input')); });
+  await p.click('.settings-nav-item[data-section="editor"]');
   await p.click('.toggle[data-key="showTitle"]'); await p.click('.toggle[data-key="codeLabel"]'); await p.click('.toggle[data-key="wrap"]'); await p.click('.toggle[data-key="activeLine"]');
   await p.selectOption('select[data-key="autosaveMs"]', '1500');
   await p.click('.settings-nav-item[data-section="latex"]');
@@ -811,8 +814,9 @@ const url = require('url');
   assert.ok(/pre/.test(cfg.wrap) && !/wrap/.test(cfg.wrap) || cfg.wrap === 'pre', '줄 바꿈 끔: ' + cfg.wrap);
   assert.ok(cfg.active, '현재 줄 강조');
   // 되돌리기
-  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.settings-nav-item[data-section="reading"]');
   await p.evaluate(() => { const r = document.querySelector('input[data-key="readableWidth"]'); r.value = 700; r.dispatchEvent(new Event('input')); });
+  await p.click('.settings-nav-item[data-section="editor"]');
   for (const k of ['showTitle', 'codeLabel', 'wrap', 'activeLine']) await p.click('.toggle[data-key="' + k + '"]');
   await p.selectOption('select[data-key="autosaveMs"]', '450');
   await p.click('.settings-nav-item[data-section="latex"]');
@@ -917,8 +921,9 @@ const url = require('url');
   await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(150);
   assert.strictEqual(await p.$$eval('#preview p br', (b) => b.length), 0, '기본은 CommonMark (줄바꿈 없음)');
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
-  await p.click('.settings-nav-item[data-section="editor"]');
+  await p.click('.settings-nav-item[data-section="reading"]');
   await p.click('.toggle[data-key="breaks"]'); await p.click('.toggle[data-key="headingNumbers"]');
+  await p.click('.settings-nav-item[data-section="appearance"]');
   await p.click('.toggle[data-key="statusReading"]');
   await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   const rv2 = await p.evaluate(() => ({
@@ -942,6 +947,7 @@ const url = require('url');
   await p.click('.settings-nav-item[data-section="files"]');
   await p.fill('input[data-key="newNoteName"]', '{{YYYY}} 메모'); await p.waitForTimeout(400);
   assert.strictEqual(await p.$eval('.setting-preview', (e) => e.textContent), new Date().getFullYear() + ' 메모');
+  await p.click('.settings-nav-item[data-section="links"]');
   await p.fill('textarea[data-key="excluded"]', '광물 노트'); await p.waitForTimeout(500);
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   await p.evaluate(() => fluorite.runCommand('note:new')); await p.waitForTimeout(300);
@@ -1150,7 +1156,7 @@ const url = require('url');
 
   // 템플릿
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
-  await p.click('.settings-nav-item[data-section="files"]'); await p.click('.settings-body button:has-text("예시 템플릿 만들기")'); await p.waitForTimeout(300);
+  await p.click('.settings-nav-item[data-section="templates"]'); await p.click('.settings-body button:has-text("예시 템플릿 만들기")'); await p.waitForTimeout(300);
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   await p.evaluate(async () => { await fluorite.createFile('새 회의.md', '---\ntags: [기존]\n---\n'); fluorite.open('새 회의.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
   await p.evaluate(() => fluorite.runCommand('template:insert')); await p.waitForTimeout(150);
@@ -1255,7 +1261,7 @@ const url = require('url');
   await p.click('.toggle[data-key="showStatus"]'); await p.waitForTimeout(100);
   assert.strictEqual(await p.$eval('.status-bar', (e) => getComputedStyle(e).display), 'none', '상태 표시줄 숨기기');
   await p.click('.toggle[data-key="showStatus"]');
-  await p.click('.settings-nav-item[data-section="files"]'); await p.waitForTimeout(100);
+  await p.click('.settings-nav-item[data-section="links"]'); await p.waitForTimeout(100);
   await p.selectOption('select[data-key="fileSort"]', 'name-desc'); await p.waitForTimeout(150);
   const names = await p.$$eval('#tree > .tree-item.is-file .name', (x) => x.map((e) => e.textContent));
   assert.deepStrictEqual(names, names.slice().sort((x, y) => y.localeCompare(x, 'ko', { numeric: true, sensitivity: 'base' })), '이름 역순 정렬');
@@ -1513,6 +1519,27 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector('#editor-pane')).display), 'none', '인쇄할 때 편집기는 숨김 (두 번 찍히지 않게)');
   await p.emulateMedia({ media: 'screen' });
   ok('화면 나누기(옆 창 편집 · 같은 노트는 읽기만), 빠른 메모(Ctrl+Alt+N → 오늘의 노트), 잠금 노트(암호문만 저장 · 잠금 화면 · 비밀번호) / 확대 · 축소(Ctrl+휠 글자 크기, 그림 크게 보기) / 휴대폰 키보드 조합 입력에서 LaTeX Suite(x1 · alpha · a/b · mk) / dm 블록(글 아래 줄 · 글 뒤), 수식 계산($2^{10}=$ → 1024), LaTeX 내보내기 / 노트 지우기: 목록에서 Delete · Alt+Delete (묻고 지움, 편집기 Delete 는 글자만) / 이름 바꾸기([[폴더/노트]] · <꺾쇠> · 코드 안 제외), 태그(하위 태그 · 코드 제외), 제목 북마크, 번호 목록 Tab, 한글 콜아웃 · 그림 크기, 인쇄에 편집기 숨김');
+
+  // 문법 겹쳐 쓰기 · 아래 루비 – 편집기(라이브 프리뷰)와 읽기 보기
+  await p.evaluate(async () => {
+    await fluorite.createFile('겹쳐 쓰기.md', '**"인용"**은 ~~==둘==~~는 x^**2**^ **#태그** [[겹쳐 쓰기|**굵은** 별칭]]\n\n{漢字||かんじ} {漢字|かんじ||kanji}\n\n끝');
+    fluorite.open('겹쳐 쓰기.md'); fluorite.runCommand('view:split');
+    const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } });
+  });
+  await p.waitForTimeout(500);
+  const nest = await p.evaluate(() => ({
+    strong: Array.from(document.querySelectorAll('.cm-content .cm-fl-strong')).map((e) => e.textContent),
+    supStrong: !!document.querySelector('.cm-content .cm-fl-sup .cm-fl-strong, .cm-content .cm-fl-strong .cm-fl-sup'),
+    strikeMark: !!document.querySelector('.cm-content .cm-fl-strike .cm-fl-mark, .cm-content .cm-fl-mark .cm-fl-strike'),
+    tag: !!document.querySelector('.cm-content .cm-fl-strong .cm-fl-tag, .cm-content .cm-fl-tag'),
+    aliasWidget: !!document.querySelector('.cm-content .cm-fl-wikilink-widget a.internal-link strong'),
+    rubyUnder: document.querySelectorAll('.cm-content ruby.ruby-under').length,
+    pv: { strong: !!document.querySelector('#preview strong + *, #preview strong'), under: document.querySelectorAll('#preview ruby.ruby-under').length, both: document.querySelectorAll('#preview ruby.ruby-both > ruby').length }
+  }));
+  assert.ok(nest.strong.some((t) => t.includes('"인용"')) && nest.supStrong && nest.strikeMark && nest.tag && nest.aliasWidget && nest.rubyUnder === 2 && nest.pv.under === 2 && nest.pv.both === 1, JSON.stringify(nest));
+  await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n漢字' }, selection: { anchor: v.state.doc.length + 2, head: v.state.doc.length + 4 } }); fluorite.runCommand('fmt:ruby-under'); });
+  assert.ok((await p.evaluate(() => fluorite.editor.getText())).endsWith('{漢字||}'), 'Alt+Shift+R: 아래 읽기 표기 넣기');
+  ok('문법 겹쳐 쓰기(조사 붙은 굵게 · 취소선 안 형광펜 · 첨자 안 굵게 · 굵게 안 태그 · 별칭 서식)와 아래 · 위아래 루비가 편집기와 읽기 보기에서, 아래 읽기 표기 명령');
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

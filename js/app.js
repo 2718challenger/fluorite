@@ -1745,7 +1745,7 @@
     open(path, { heading, newTab: inNewTab });
   }
 
-  // 설정 → 파일과 링크 → 제외할 폴더 (한 줄에 하나). 파일 목록에는 보이지만 검색·빠른 전환·그래프·링크 후보에서 뺀다
+  // 설정 → 링크 · 파일 목록 → 검색에서 뺄 폴더 (한 줄에 하나). 파일 목록에는 보이지만 검색·빠른 전환·그래프·링크 후보에서 뺀다
   function isExcluded(p) {
     const list = String(settings.excluded || '').split(/\r?\n/).map((x) => x.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
     return list.some((f) => p === f || p.startsWith(f + '/') || (/\.(md|markdown)$/i.test(f) && p === f));
@@ -1793,7 +1793,7 @@
     if (!path || embedDepth > 1) {
       return '<span class="embed is-unresolved" data-href="' + escAttr(target) + '">' + esc(target) + '</span>';
     }
-    if (isLockedNote(path) && !unlocked.has(path)) return '<div class="markdown-embed is-locked" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) + '</div><div class="markdown-embed-content">🔒 잠긴 노트입니다.</div></div>';
+    if (isLockedNote(path) && !unlocked.has(path)) return '<div class="markdown-embed is-locked" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) + '</div><div class="markdown-embed-content locked-msg">' + flIcon('lock', 15) + '<span>잠긴 노트입니다.</span></div></div>';
     let text = noteText(path);
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     embedDepth++;
@@ -2012,7 +2012,7 @@
       if (t.type === 'heading_open' && t.map) {
         const inl = tokens[i + 1];
         const txt = (inl.children || []).filter((c) => /text|code_inline|fl_ruby|fl_wikilink/.test(c.type))
-          .map((c) => c.type === 'fl_ruby' ? c.meta.base : c.type === 'fl_wikilink' ? (c.meta.alias || c.meta.target) : c.content).join('');
+          .map((c) => c.type === 'fl_ruby' ? (c.meta.text || c.meta.base) : c.type === 'fl_wikilink' ? (c.meta.alias || c.meta.target) : c.content).join('');
         outline.push({ level: +t.tag.slice(1), text: txt.trim() || inl.content, line: t.map[0] });
       }
     }
@@ -2366,7 +2366,7 @@
     const tagged = pq.tags.map((t) => new Set(notesWithTag(t)));     // 태그마다 한 번만 센다
     for (const p of order) {
       const text = files.get(p).content;
-      if (window.FluoriteLock && FluoriteLock.isLocked(text)) { if (pq.terms.length && pq.terms.every((t) => baseName(p).toLowerCase().includes(t)) && !pq.re && !pq.tags.length) hits.push({ path: p, line: null, text: '🔒 잠긴 노트' }); continue; }
+      if (window.FluoriteLock && FluoriteLock.isLocked(text)) { if (pq.terms.length && pq.terms.every((t) => baseName(p).toLowerCase().includes(t)) && !pq.re && !pq.tags.length) hits.push({ path: p, line: null, text: '잠긴 노트 (내용은 찾지 않습니다)', locked: true }); continue; }
       const low = (baseName(p) + '\n' + text).toLowerCase();
       if (pq.paths.some((x) => !p.toLowerCase().includes(x))) continue;
       if (tagged.some((set) => !set.has(p))) continue;
@@ -2411,7 +2411,7 @@
         return hits.map((h) => ({
           html: esc(baseName(h.path)) + (folderOf(h.path) ? ' <span class="s-group">' + esc(folderOf(h.path)) + '</span>' : ''),
           note: (h.line != null ? '<span class="s-line">' + (h.line + 1) + '</span> ' : '') + snippetHtml(h.text, h.pq) + (h.more ? ' <span class="s-group">… ' + h.more + '줄 더</span>' : ''),
-          icon: 'file',
+          icon: h.locked ? 'lock' : 'file',
           run: (e) => open(h.path, { line: h.line, newTab: !!(e && (e.ctrlKey || e.metaKey)) })
         }));
       }
@@ -2723,7 +2723,7 @@
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
         html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
-          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">🔒</span>' : '') + '</div>';
+          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">' + flIcon('lock', 12) + '</span>' : '') + '</div>';
       });
       return html;
     };
@@ -3235,7 +3235,8 @@
     C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
     C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
     C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
-    C('fmt:ruby', '서식', '읽기 표기 넣기  {漢字|한자}', () => run('insertRuby'), { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading' }),
+    C('fmt:ruby', '서식', '읽기 표기 넣기 (위)  {漢字|한자}', () => run('insertRuby'), { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading 루비 위' }),
+    C('fmt:ruby-under', '서식', '읽기 표기 넣기 (아래)  {漢字||한자}', () => run('insertRubyUnder'), { hotkey: 'Alt+Shift+KeyR', when: hasEditor, keywords: 'ruby under below reading 루비 아래 밑' }),
     C('fmt:link', '서식', '링크 넣기', () => run('insertLink'), { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url' }),
     C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { when: hasEditor, keywords: 'wikilink internal link' }),
     C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
@@ -3279,10 +3280,10 @@
     C('pane:side-current', '보기', '지금 노트를 옆 창에서 읽기', () => openSide(current, 'read'), { icon: 'columns', when: () => !!current, keywords: 'split side 화면 나누기 옆 창' }),
     C('pane:side-swap', '보기', '옆 창과 주 창 바꾸기', () => swapSide(), { icon: 'columns', when: () => !!sideState && !!current, keywords: 'split swap 화면 나누기 바꾸기' }),
     C('pane:side-close', '보기', '옆 창 닫기', () => closeSide(), { icon: 'x', when: () => !!sideState, keywords: 'split close 화면 나누기 닫기' }),
-    C('note:lock', '노트', '노트 잠그기 (비밀번호)', () => lockNote(), { icon: 'vault', when: () => !!current && !!window.FluoriteLock && !isLockedNote(current), keywords: 'lock encrypt password 잠금 암호 비밀번호 잠그기 일기' }),
-    C('note:unlock', '노트', '잠금 풀기 (비밀번호 없애기)', () => unlockForever(), { icon: 'vault', when: () => !!current && unlocked.has(current), keywords: 'unlock decrypt 잠금 풀기 해제' }),
-    C('note:lock-password', '노트', '잠긴 노트 비밀번호 바꾸기', () => changeLockPassword(), { icon: 'vault', when: () => !!current && unlocked.has(current), keywords: 'lock password change 비밀번호 바꾸기' }),
-    C('note:relock', '노트', '잠금 노트 모두 다시 잠그기', () => relockAll(), { icon: 'vault', when: () => unlocked.size > 0, keywords: 'lock again relock 다시 잠그기' }),
+    C('note:lock', '노트', '노트 잠그기 (비밀번호)', () => lockNote(), { icon: 'lock', when: () => !!current && !!window.FluoriteLock && !isLockedNote(current), keywords: 'lock encrypt password 잠금 암호 비밀번호 잠그기 일기' }),
+    C('note:unlock', '노트', '잠금 풀기 (비밀번호 없애기)', () => unlockForever(), { icon: 'unlock', when: () => !!current && unlocked.has(current), keywords: 'unlock decrypt 잠금 풀기 해제' }),
+    C('note:lock-password', '노트', '잠긴 노트 비밀번호 바꾸기', () => changeLockPassword(), { icon: 'key', when: () => !!current && unlocked.has(current), keywords: 'lock password change 비밀번호 바꾸기' }),
+    C('note:relock', '노트', '잠금 노트 모두 다시 잠그기', () => relockAll(), { icon: 'lock', when: () => unlocked.size > 0, keywords: 'lock again relock 다시 잠그기' }),
     C('sync:now', '동기화', '지금 동기화 (GitHub)', () => syncNow(), { icon: 'refresh', keywords: 'sync github 동기화 맞추기 백업 다른 기기' }),
     C('sync:settings', '동기화', '동기화 설정 열기', () => openSettings('sync'), { icon: 'settings', keywords: 'sync settings github 동기화 설정' }),
     C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
@@ -3468,7 +3469,7 @@
     if (!current) return;
     const list = templatePaths();
     if (!list.length) {
-      notice('템플릿 폴더 “' + (templateFolder() || '(정하지 않음)') + '” 에 노트가 없습니다. 설정 → 파일과 링크 → 템플릿에서 폴더를 정하거나 “예시 템플릿 만들기”를 누르세요.', 7000);
+      notice('템플릿 폴더 “' + (templateFolder() || '(정하지 않음)') + '” 에 노트가 없습니다. 설정 → 템플릿에서 폴더를 정하거나 “예시 템플릿 만들기”를 누르세요.', 7000);
       return;
     }
     modal.open({
@@ -3541,7 +3542,7 @@
     const note = hash < 0 ? target : target.slice(0, hash);
     const path = note.trim() ? resolve(note) : current;
     if (!path) return { title: note, path: null, html: '<div class="hover-empty">아직 없는 노트입니다. 누르면 새로 만듭니다.</div>' };
-    if (isLockedNote(path) && !unlocked.has(path)) return { title: baseName(path), path, html: '<div class="hover-empty">🔒 잠긴 노트입니다.</div>' };
+    if (isLockedNote(path) && !unlocked.has(path)) return { title: baseName(path), path, html: '<div class="hover-empty locked-msg">' + flIcon('lock', 15) + '<span>잠긴 노트입니다.</span></div>' };
     let text = noteText(path);
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     if (text.length > 30000) text = text.slice(0, 30000);
@@ -4376,9 +4377,9 @@
     });
     t.content.querySelectorAll('details').forEach((d) => { d.setAttribute('open', ''); });
     // Word 변환기가 모르는 요소들은 글자로 바꾼다
-    t.content.querySelectorAll('ruby').forEach((r) => {
-      const rt = Array.from(r.querySelectorAll('rt')).map((x) => x.textContent).join('');
-      r.querySelectorAll('rt, rp').forEach((x) => x.remove());
+    Array.from(t.content.querySelectorAll('ruby')).reverse().forEach((r) => {      // 안쪽(위 읽기)부터 → 漢字(かんじ)(kanji)
+      const rt = Array.from(r.querySelectorAll(':scope > rt')).map((x) => x.textContent).join(' ');
+      r.querySelectorAll(':scope > rt, :scope > rp').forEach((x) => x.remove());
       r.replaceWith(document.createTextNode(r.textContent + (rt ? '(' + rt + ')' : '')));
     });
     t.content.querySelectorAll('kbd').forEach((k) => {
@@ -4624,7 +4625,8 @@
     mb.title = sideState.mode === 'edit' ? '읽기 보기로' : '편집 보기로';
     mb.disabled = same || locked;
     const note = sideEl.querySelector('.side-note');
-    note.textContent = locked ? '🔒 잠긴 노트입니다. 주 창에서 열어 비밀번호를 넣으세요.' : same ? '주 창과 같은 노트라 여기서는 읽기만 합니다.' : '';
+    note.innerHTML = locked ? flIcon('lock', 14) + '<span>잠긴 노트입니다. 주 창에서 열어 비밀번호를 넣으세요.</span>' : same ? '<span>주 창과 같은 노트라 여기서는 읽기만 합니다.</span>' : '';
+    note.classList.toggle('locked-msg', !!locked);
     note.hidden = !note.textContent;
     const host = sideEl.querySelector('.side-editor'), pv = sideEl.querySelector('.side-preview');
     if (mode === 'edit') {
@@ -4699,7 +4701,7 @@
     return new Promise((resolve) => {
       const box = document.createElement('div');
       box.className = 'lock-dialog-wrap';
-      box.innerHTML = '<form class="lock-dialog" role="dialog" aria-label="' + escAttr(title) + '"><h3>' + flIcon('vault', 18) + ' ' + esc(title) + '</h3>' +
+      box.innerHTML = '<form class="lock-dialog" role="dialog" aria-label="' + escAttr(title) + '"><h3><span class="lock-dialog-icon">' + flIcon('lock', 16) + '</span>' + esc(title) + '</h3>' +
         (text ? '<p class="lock-dialog-text">' + text + '</p>' : '') +
         '<input type="password" class="text-input" name="p1" autocomplete="new-password" placeholder="비밀번호" required>' +
         (confirm ? '<input type="password" class="text-input" name="p2" autocomplete="new-password" placeholder="비밀번호 한 번 더" required>' : '') +
@@ -4782,7 +4784,7 @@
     if (!lockEl) {
       lockEl = document.createElement('div');
       lockEl.className = 'lock-screen';
-      lockEl.innerHTML = '<form class="lock-card"><div class="lock-icon">' + flIcon('vault', 34) + '</div><h2 class="lock-name"></h2><p class="lock-sub">잠긴 노트입니다. 비밀번호를 넣으세요.</p>' +
+      lockEl.innerHTML = '<form class="lock-card"><div class="lock-icon">' + flIcon('lock', 30) + '</div><h2 class="lock-name"></h2><p class="lock-sub">잠긴 노트입니다. 비밀번호를 넣으세요.</p>' +
         '<input type="password" class="text-input lock-input" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">' +
         '<p class="lock-err" role="alert"></p><button type="submit" class="mod-button mod-cta">열기</button></form>';
       el.view.appendChild(lockEl);
@@ -5094,11 +5096,27 @@
   const button = (label, fn, cls) => h('button', { class: 'mod-button' + (cls ? ' ' + cls : ''), onclick: fn }, label);
   const heading = (text) => h('div', { class: 'setting-heading' }, text);
 
+  // [id, 이름, 아이콘, 묶음, 한 줄 설명]
   const SECTIONS = [
-    ['general', '일반', 'settings'], ['editor', '편집기', 'pencil'], ['latex', '수식 · LaTeX', 'sigma'], ['appearance', '모양', 'sun'],
-    ['files', '파일과 링크', 'folder-open'], ['daily', '오늘의 노트', 'calendar'], ['sync', '동기화', 'refresh'], ['features', '핵심 기능', 'check-square'], ['hotkeys', '단축키', 'command'], ['about', '정보', 'info']
+    ['general', '일반', 'settings', '기본', '보관함 · 업데이트 · 설정 백업'],
+    ['appearance', '모양', 'sun', '기본', '테마 · 강조색 · 사이드바 · 상태 표시줄 · 내 CSS'],
+    ['fonts', '글꼴 · 글자 크기', 'type', '기본', '본문 · 코드 글꼴, 글자 크기, 줄 간격, 화면 크기'],
+    ['editor', '편집 화면', 'pencil', '쓰기', '보기 방식 · 라이브 프리뷰 · 줄 번호 · 집중 모드 · 자동 저장'],
+    ['input', '입력 · 자동 완성', 'keyboard', '쓰기', '자동 완성 · / 명령 · 괄호 짝 · 들여쓰기 · 표'],
+    ['latex', '수식 · LaTeX', 'sigma', '쓰기', 'LaTeX Suite · 스니펫 · 수식 계산 · 수식 미리보기'],
+    ['reading', '읽기 보기', 'book', '보기', '읽기 폭 · 줄바꿈 · 제목 번호 · 속성 · 링크 미리보기'],
+    ['files', '새 노트 · 첨부', 'file-plus', '노트와 파일', '새 노트를 만들 곳과 이름, 그림을 넣을 곳'],
+    ['links', '링크 · 파일 목록', 'link', '노트와 파일', '링크 고치기 · 새 탭 · 정렬 · 검색에서 뺄 폴더'],
+    ['history', '휴지통 · 노트 기록', 'history', '노트와 파일', '지우기 전 확인 · 휴지통 · 이전 판'],
+    ['templates', '템플릿', 'template', '노트와 파일', '템플릿 폴더와 날짜 · 시간 형식'],
+    ['daily', '오늘의 노트 · 빠른 메모', 'calendar', '노트와 파일', '날짜 형식 · 폴더 · 빠른 메모'],
+    ['sync', '동기화', 'refresh', '연결 · 기능', 'GitHub 로 여러 기기 맞추기'],
+    ['features', '핵심 기능', 'check-square', '연결 · 기능', '쓰지 않는 기능 끄기'],
+    ['hotkeys', '단축키', 'command', '연결 · 기능', '모든 명령의 단축키 바꾸기'],
+    ['about', '정보', 'info', '연결 · 기능', '']
   ];
-  const sectionFn = () => ({ general, editor: editorSection, latex: latexSection, appearance, files: filesSection, daily, sync: syncSection, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
+  const sectionFn = () => ({ general, appearance, fonts: fontsSection, editor: editorSection, input: inputSection, latex: latexSection, reading: readingSection,
+    files: filesSection, links: linksSection, history: historySection, templates: templatesSection, daily, sync: syncSection, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
   let settingsQuery = '';
   function renderSettings() {
     sEl.nav.innerHTML = '';
@@ -5108,10 +5126,14 @@
     let st = 0;
     search.addEventListener('input', () => { clearTimeout(st); st = setTimeout(() => { settingsQuery = search.value; renderSettings(); }, 120); });
     sEl.nav.append(search);
-    SECTIONS.forEach(([id, name, icon]) => sEl.nav.append(h('button', {
+    let group = null;
+    SECTIONS.forEach(([id, name, icon, grp]) => {
+      if (grp !== group) { group = grp; sEl.nav.append(h('div', { class: 'settings-nav-group' }, grp)); }
+      sEl.nav.append(h('button', {
       class: 'settings-nav-item' + (id === settingsTab && !settingsQuery.trim() ? ' is-active' : ''), 'data-section': id,
       onclick: () => { settingsTab = id; settingsQuery = ''; recording = null; renderSettings(); }
-    }, h('span', { class: 'settings-nav-icon', html: flIcon(icon, 16) }), name)));
+    }, h('span', { class: 'settings-nav-icon', html: flIcon(icon, 16) }), name));
+    });
     const body = sEl.body;
     body.innerHTML = '';
     body.scrollTop = 0;
@@ -5125,7 +5147,8 @@
         sectionFn()[id](tmp);
         const hits = Array.from(tmp.querySelectorAll('.setting-item, .hotkey-row')).filter((it) => it.textContent.toLowerCase().includes(q) || (fuzzy(settingsQuery.trim(), (it.querySelector('.setting-name, .hotkey-name') || it).textContent) || {}).score > 0);
         if (!hits.length) continue;
-        body.append(heading(name));
+        const sec = SECTIONS.find((x) => x[0] === id);
+        body.append(h('button', { class: 'setting-heading settings-hit-head', onclick: () => { settingsTab = id; settingsQuery = ''; renderSettings(); } }, sec[3] + ' › ' + name));
         hits.forEach((it) => body.append(it));
         n += hits.length;
       }
@@ -5133,8 +5156,9 @@
       requestAnimationFrame(() => { const s = sEl.nav.querySelector('.settings-search'); if (s && document.activeElement !== s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } });
       return;
     }
-    const title = SECTIONS.find((s) => s[0] === settingsTab)[1];
-    body.append(h('h2', { class: 'settings-title' }, title));
+    const sec = SECTIONS.find((s) => s[0] === settingsTab) || SECTIONS[0];
+    body.append(h('div', { class: 'settings-crumb' }, sec[3]), h('h2', { class: 'settings-title' }, sec[1]));
+    if (sec[4]) body.append(h('p', { class: 'settings-sub' }, sec[4]));
     sectionFn()[settingsTab](body);
   }
 
@@ -5285,50 +5309,56 @@
       item('보기 방식', '노트를 보여 주는 방식입니다. <code>Ctrl+E</code> 로 편집과 읽기를 오갑니다.', dropdown('mode', [['edit', '편집'], ['split', '분할 (편집 + 미리보기)'], ['read', '읽기']], 'split', () => setMode(settings.mode))),
       item('라이브 프리뷰', '편집하면서 서식을 바로 그립니다. 끄면 마크다운 원문만 보이는 소스 모드가 됩니다.',
         toggle('livePreview', true, () => { editor.setLivePreview(settings.livePreview); renderStatus(); })),
-      item('읽기 폭 제한', '글 줄이 너무 길어지지 않게 가운데 좁게 보여 줍니다.', toggle('readable', true, renderView)),
-      heading('화면'),
+      heading('편집기 모양'),
       item('줄 번호', '편집기 왼쪽에 줄 번호를 보여 줍니다.', toggle('lineNumbers', false)),
       item('긴 줄 바꿈', '화면보다 긴 줄을 다음 줄로 넘겨 보여 줍니다. 끄면 옆으로 스크롤합니다.', toggle('wrap', true)),
       item('현재 줄 강조', '커서가 있는 줄의 바탕을 살짝 밝게 합니다.', toggle('activeLine', false)),
       item('노트 제목 보이기', '본문 위에 노트 제목(파일 이름)을 크게 보여 줍니다. 끄면 이름은 상단 경로에서 바꿉니다.', toggle('showTitle', true, () => renderView())),
-      item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
       item('코드 블록 언어 이름', '코드 블록 오른쪽 위에 언어 이름(Python, C++ …)을 붙입니다.', toggle('codeLabel', true)),
+      item('접기 화살표', '편집기 왼쪽에 제목·목록·코드 블록을 접는 화살표를 보입니다. <code>Ctrl+Shift+[</code> 접기, <code>Ctrl+Shift+]</code> 펼치기, <code>Ctrl+Alt+[</code> 모두 접기.', toggle('foldGutter', true)),
+      heading('쓰는 동안'),
       item('집중 모드', '커서가 있는 문단만 또렷하게 보이고 나머지는 흐려집니다 (iA Writer · Typora). 명령 팔레트에서도 켜고 끕니다.', toggle('focusMode', false)),
       item('타자기 스크롤', '글을 칠 때 커서 줄이 늘 화면 가운데에 오도록 스크롤합니다. 마우스로 누를 때는 움직이지 않습니다.', toggle('typewriter', false)),
       item('자동 저장 간격', '글을 고친 뒤 파일로 저장하기까지 기다리는 시간입니다. 앱을 닫거나 다른 앱으로 가면 바로 저장합니다.',
         dropdown('autosaveMs', [['200', '빠르게 (0.2초)'], ['450', '보통 (0.45초)'], ['1500', '느리게 (1.5초)'], ['4000', '아주 느리게 (4초)']], '450', () => { settings.autosaveMs = +settings.autosaveMs; saveSettings(); })),
-      mobile ? item('편집 도구 막대', '키보드 위에 서식 단추(굵게·형광펜·수식 …)를 보입니다.', toggle('mobileToolbar', true)) : null,
-      heading('입력'),
+      mobile ? item('편집 도구 막대', '키보드 위에 서식 단추(굵게·형광펜·수식 …)를 보입니다.', toggle('mobileToolbar', true)) : null
+    ].filter(Boolean));
+  }
+
+  function inputSection(b) {
+    b.append(...[
       item('자동완성', '<code>[[</code> 노트, <code>#</code> 태그, <code>> [!</code> 콜아웃, <code>```</code> 언어, 수식의 <code>\\</code> 명령 후보를 띄웁니다.', toggle('autocomplete', true)),
+      item('/ 명령', '줄 처음이나 띄어쓰기 뒤에서 <code>/</code> 를 치면 표·콜아웃·제목·템플릿 같은 명령 목록이 뜹니다 (Obsidian 의 슬래시 명령).', toggle('slash', true)),
       item('괄호·기호 짝 맞추기', '괄호를 자동으로 닫고, 글자를 고른 채 <code>*</code> <code>=</code> 등을 치면 감쌉니다.',
         toggle('autoPair', true, () => editor.setAutoPair(settings.autoPair))),
-      item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
-        dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
+      item('주소를 붙여 넣으면 링크로', '글자를 고른 채 <code>https://…</code> 주소를 붙여 넣으면 <code>[고른 글](주소)</code> 링크가 됩니다.', toggle('pasteLink', true)),
+      item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false)),
+      heading('들여쓰기'),
       item('들여쓰기', '<code>Tab</code> 키로 넣는 들여쓰기입니다.', dropdown('indent', [['tab', '탭 문자'], ['2', '공백 2칸'], ['4', '공백 4칸']], 'tab')),
       item('탭 너비', '탭 문자 하나를 몇 칸 너비로 보여 줄지 정합니다 (편집기·미리보기의 코드).', dropdown('tabSize', [['2', '2칸'], ['4', '4칸'], ['8', '8칸']], '4')),
-      item('주소를 붙여 넣으면 링크로', '글자를 고른 채 <code>https://…</code> 주소를 붙여 넣으면 <code>[고른 글](주소)</code> 링크가 됩니다.', toggle('pasteLink', true)),
+      heading('서식'),
+      item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
+        dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
       item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
-        toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
-      item('맞춤법 검사', '입력하는 글의 맞춤법을 밑줄로 표시합니다 (운영체제 사전 사용).', toggle('spellcheck', false)),
-      heading('접기 · 명령'),
-      item('접기 화살표', '편집기 왼쪽에 제목·목록·코드 블록을 접는 화살표를 보입니다. <code>Ctrl+Shift+[</code> 접기, <code>Ctrl+Shift+]</code> 펼치기, <code>Ctrl+Alt+[</code> 모두 접기.', toggle('foldGutter', true)),
-      item('읽기 보기 제목 접기', '읽기 보기에서 제목 앞의 화살표를 누르면 그 아래를 접습니다.', toggle('foldHeadings', true, () => renderPreview())),
-      item('/ 명령', '줄 처음이나 띄어쓰기 뒤에서 <code>/</code> 를 치면 표·콜아웃·제목·템플릿 같은 명령 목록이 뜹니다 (Obsidian 의 슬래시 명령).', toggle('slash', true)),
-      heading('페이지 미리보기'),
-      item('링크 미리보기', '<code>[[링크]]</code> 에 마우스를 올리면 그 노트를 작은 창으로 보여 줍니다 (Obsidian 의 페이지 미리보기).', toggle('hoverPreview', true)),
-      item('편집기에서는 Ctrl 누른 채', '편집 중에는 <code>Ctrl</code>(⌘)을 누른 채 링크에 올렸을 때만 띄웁니다. 끄면 그냥 올려도 뜹니다.', toggle('hoverEditorMod', true)),
-      heading('속성'),
-      item('속성 보기', '노트 맨 앞의 <code>---</code> 사이 YAML 속성(<code>tags</code>, <code>aliases</code> …)을 어떻게 보일지 정합니다. <code>aliases</code> 에 적은 별칭으로도 <code>[[링크]]</code> 할 수 있고, <code>tags</code> 는 태그 목록·검색에 들어갑니다.',
-        dropdown('propertiesView', [['visible', '표로 보이기'], ['hidden', '숨기기'], ['source', '원문(YAML) 그대로']], 'visible', () => { memoMap.clear(); renderPreview(); editor.refresh(); })),
-      heading('읽기 보기 · 미리보기'),
+        toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); }))
+    ].filter(Boolean));
+  }
+
+  function readingSection(b) {
+    b.append(...[
+      item('읽기 폭 제한', '글 줄이 너무 길어지지 않게 가운데 좁게 보여 줍니다.', toggle('readable', true, renderView)),
+      item('읽기 폭', '“읽기 폭 제한”이 켜져 있을 때 글이 차지하는 가로 길이입니다.', slider('readableWidth', 500, 1100, 20, 700, (v) => v + 'px', () => renderView())),
       item('줄바꿈 그대로 보이기', '엔터 한 번으로 바꾼 줄도 미리보기에서 줄을 바꿔 보여 줍니다. 끄면 CommonMark 규칙대로 빈 줄이 있어야 문단이 나뉩니다 (Obsidian 의 “엄격한 줄바꿈”을 끈 것과 같음).',
         toggle('breaks', false, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
       item('제목 번호 매기기', '미리보기의 <code>##</code> 제목부터 1, 1.1, 1.1.1 처럼 번호를 붙여 보여 줍니다. 파일 내용은 바뀌지 않습니다 (Typora).', toggle('headingNumbers', false)),
       item('문단 간격', '미리보기에서 문단·목록 사이의 간격입니다.', slider('paragraphSpacing', 0.4, 2, 0.1, 1, (v) => (+v).toFixed(1) + '줄')),
-      heading('상태 표시줄'),
-      item('단어 수', '아래 상태 표시줄에 단어 수를 보여 줍니다. 글자를 고르면 고른 부분만 셉니다.', toggle('statusWords', true, renderStatus)),
-      item('글자 수', '공백을 뺀 글자 수입니다.', toggle('statusChars', true, renderStatus)),
-      item('읽는 시간', '한글 1분 500자, 영어 1분 230낱말을 기준으로 어림합니다.', toggle('statusReading', false, renderStatus))
+      item('읽기 보기 제목 접기', '읽기 보기에서 제목 앞의 화살표를 누르면 그 아래를 접습니다.', toggle('foldHeadings', true, () => renderPreview())),
+      heading('속성'),
+      item('속성 보기', '노트 맨 앞의 <code>---</code> 사이 YAML 속성(<code>tags</code>, <code>aliases</code> …)을 어떻게 보일지 정합니다. <code>aliases</code> 에 적은 별칭으로도 <code>[[링크]]</code> 할 수 있고, <code>tags</code> 는 태그 목록·검색에 들어갑니다.',
+        dropdown('propertiesView', [['visible', '표로 보이기'], ['hidden', '숨기기'], ['source', '원문(YAML) 그대로']], 'visible', () => { memoMap.clear(); renderPreview(); editor.refresh(); })),
+      heading('페이지 미리보기'),
+      item('링크 미리보기', '<code>[[링크]]</code> 에 마우스를 올리면 그 노트를 작은 창으로 보여 줍니다 (Obsidian 의 페이지 미리보기).', toggle('hoverPreview', true)),
+      item('편집기에서는 Ctrl 누른 채', '편집 중에는 <code>Ctrl</code>(⌘)을 누른 채 링크에 올렸을 때만 띄웁니다. 끄면 그냥 올려도 뜹니다.', toggle('hoverEditorMod', true))
     ].filter(Boolean));
   }
 
@@ -5518,30 +5548,38 @@
       accentRow.querySelectorAll('.swatch').forEach((s) => s.classList.remove('is-active'));
     });
     accentRow.append(picker);
-    const fonts = h('datalist', { id: 'font-list' }, ['Pretendard', '맑은 고딕', '나눔고딕', '나눔명조', '바탕', 'Noto Sans KR', 'Noto Serif KR', 'Segoe UI', 'Arial', 'Georgia'].map((f) => h('option', { value: f })));
-    const monos = h('datalist', { id: 'mono-list' }, ['D2Coding', 'Consolas', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', '나눔고딕코딩'].map((f) => h('option', { value: f })));
-    b.append(fonts, monos,
+    b.append(
       item('테마', '시스템을 고르면 Windows 의 다크/라이트 설정을 따릅니다.',
         dropdown('theme', [['null', '시스템 설정 따르기'], ['dark', '다크'], ['light', '라이트']], 'null', applyTheme)),
       item('강조색', '체크박스·링크·태그·활성 탭 등에 쓰는 색입니다. 기본은 형석 그린입니다.', accentRow),
       item('애니메이션', '창·메뉴·사이드바·콜아웃을 열고 닫을 때 짧게(0.1~0.2초) 움직입니다. 끄면 바로 나타나고 사라집니다. 운영체제에서 “동작 줄이기”를 켜 두면 저절로 꺼집니다.', toggle('animations', true)),
       heading('인터페이스'),
-      item('인터페이스 글자 크기', '사이드바·메뉴·설정 같은 화면 글자 크기입니다 (본문은 아래 “글자 크기”).', slider('uiFontSize', 11, 17, 1, 13, (v) => v + 'px')),
       item('왼쪽 사이드바 너비', '', slider('leftWidth', 180, 420, 10, 260, (v) => v + 'px')),
       item('오른쪽 사이드바 너비', '', slider('rightWidth', 180, 420, 10, 260, (v) => v + 'px')),
       item('리본 보이기', '맨 왼쪽의 아이콘 줄입니다. 끄면 명령 팔레트(<code>Ctrl+P</code>)로 씁니다.', toggle('showRibbon', true)),
       item('탭 막대 보이기', '끄면 탭 막대를 숨기고 노트 하나만 보입니다 (탭은 그대로, <code>Ctrl+Tab</code> 으로 오갑니다).', toggle('showTabs', true)),
       item('상태 표시줄 보이기', '오른쪽 아래의 단어 수 · 저장 상태 줄입니다.', toggle('showStatus', true)),
-      heading('글꼴'),
+      heading('상태 표시줄'),
+      item('단어 수', '아래 상태 표시줄에 단어 수를 보여 줍니다. 글자를 고르면 고른 부분만 셉니다.', toggle('statusWords', true, renderStatus)),
+      item('글자 수', '공백을 뺀 글자 수입니다.', toggle('statusChars', true, renderStatus)),
+      item('읽는 시간', '한글 1분 500자, 영어 1분 230낱말을 기준으로 어림합니다.', toggle('statusReading', false, renderStatus)),
+      heading('내 CSS'),
+      item('내 CSS 쓰기', 'Obsidian 의 CSS 스니펫처럼, 아래에 적은 CSS 를 앱 전체에 덧붙입니다. 끄면 지우지 않고 잠시 멈춥니다.', toggle('userCssOn', true)),
+      h('div', { class: 'setting-item setting-wide' }, textArea('userCss', '/* 예: 미리보기 제목 색 */\n.markdown-preview h2 { color: hsl(200 70% 55%); }\n/* 편집기 글꼴 크기 */\n.cm-content { font-size: 17px; }', null, 8))
+    );
+  }
+
+  function fontsSection(b) {
+    const fonts = h('datalist', { id: 'font-list' }, ['Pretendard', '맑은 고딕', '나눔고딕', '나눔명조', '바탕', 'Noto Sans KR', 'Noto Serif KR', 'Segoe UI', 'Arial', 'Georgia'].map((f) => h('option', { value: f })));
+    const monos = h('datalist', { id: 'mono-list' }, ['D2Coding', 'Consolas', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', '나눔고딕코딩'].map((f) => h('option', { value: f })));
+    b.append(...[fonts, monos,
       item('글자 크기', '본문 글자 크기입니다. <code>Ctrl+=</code> <code>Ctrl+-</code>, <code>Ctrl</code>+마우스 휠, 트랙패드·터치 화면에서 두 손가락을 벌리거나 모아도 바뀝니다.', slider('fontSize', FONT_MIN, FONT_MAX, 1, 16, (v) => v + 'px')),
       native && native.zoom ? item('화면 크기', '메뉴·사이드바까지 화면 전체를 키우거나 줄입니다. <code>Ctrl+Shift+=</code> <code>Ctrl+Shift+-</code> <code>Ctrl+Shift+0</code>.', dropdown('uiZoom', UI_ZOOMS.map((z) => [String(z), Math.round(z * 100) + '%']), '1', () => applyUiZoom())) : null,
       item('줄 간격', '', slider('lineHeight', 1.2, 2.2, 0.05, 1.5, (v) => (+v).toFixed(2))),
       item('본문 글꼴', '비워 두면 기본 글꼴(Segoe UI · 맑은 고딕)을 씁니다. 쉼표로 여러 개를 적을 수 있습니다.', textInput('fontText', '기본', null, 'font-list')),
       item('코드 글꼴', '코드 블록과 <code>인라인 코드</code> 에 씁니다.', textInput('fontMono', '기본', null, 'mono-list')),
-      heading('내 CSS'),
-      item('내 CSS 쓰기', 'Obsidian 의 CSS 스니펫처럼, 아래에 적은 CSS 를 앱 전체에 덧붙입니다. 끄면 지우지 않고 잠시 멈춥니다.', toggle('userCssOn', true)),
-      h('div', { class: 'setting-item setting-wide' }, textArea('userCss', '/* 예: 미리보기 제목 색 */\n.markdown-preview h2 { color: hsl(200 70% 55%); }\n/* 편집기 글꼴 크기 */\n.cm-content { font-size: 17px; }', null, 8))
-    );
+      item('인터페이스 글자 크기', '사이드바·메뉴·설정 같은 화면 글자 크기입니다 (본문은 위 “글자 크기”).', slider('uiFontSize', 11, 17, 1, 13, (v) => v + 'px'))
+    ].filter(Boolean));
   }
 
   function filesSection(b) {
@@ -5564,23 +5602,37 @@
       item('붙여 넣은 그림 줄이기', '화면 캡처·사진을 붙여 넣으면 긴 변을 이 크기로 줄여 저장합니다. 노트가 가벼워지고 내보내기도 빨라집니다. 끌어다 놓은 파일은 원본 그대로 둡니다.',
         dropdown('pasteMaxSize', [['0', '줄이지 않기'], ['2560', '2560px'], ['1920', '1920px'], ['1280', '1280px'], ['1024', '1024px']], '1920')),
       item('붙여 넣은 그림 이름', '이름 없이 붙여 넣은 그림의 파일 이름입니다. 같은 이름이 있으면 뒤에 번호를 붙입니다.',
-        dropdown('pasteName', [['date', '붙여넣은 그림 20261206-143005'], ['note', '노트 이름 + 그림 (예: 단진동 정리 그림 1)']], 'date')),
+        dropdown('pasteName', [['date', '붙여넣은 그림 20261206-143005'], ['note', '노트 이름 + 그림 (예: 단진동 정리 그림 1)']], 'date'))
+    );
+  }
+
+  function linksSection(b) {
+    b.append(
       item('링크 자동 고치기', '노트 이름을 바꾸면 다른 노트의 <code>[[링크]]</code> 도 새 이름으로 고칩니다.', toggle('updateLinks', true)),
       item('링크를 누르면 새 탭에서', '켜면 <code>[[링크]]</code> 를 누를 때마다 새 탭에서 엽니다. 끄면 지금 탭에서 열고 <code>Ctrl+클릭</code> 으로 새 탭.', toggle('linkNewTab', false)),
+      heading('파일 목록 · 검색'),
       item('파일 목록 정렬', '왼쪽 파일 목록에서 노트를 늘어놓는 순서입니다 (폴더는 늘 이름순).', dropdown('fileSort', [['name', '이름 (가 → 하)'], ['name-desc', '이름 (하 → 가)'], ['mtime', '고친 날 (최근 먼저)'], ['mtime-asc', '고친 날 (오래된 먼저)']], 'name', () => renderTree())),
+      item('검색에서 뺄 폴더', '한 줄에 폴더(또는 노트) 경로 하나. 파일 목록에는 그대로 보이지만 전체 검색 · 빠른 전환 · 그래프 · <code>[[</code> 링크 후보에서 빠집니다 (Obsidian 의 “제외된 파일”).',
+        textArea('excluded', '보관소\n템플릿', null, 3))
+    );
+  }
+
+  function historySection(b) {
+    b.append(
       item('삭제 전에 묻기', '노트를 지우기 전에 확인합니다.', toggle('confirmDelete', true)),
-      heading('휴지통 · 노트 기록'),
       item('휴지통', '지운 노트는 ' + TRASH_DAYS + '일 동안 앱의 휴지통에 남아 되살릴 수 있습니다.' + (native ? ' 파일은 Windows 휴지통으로도 갑니다.' : ''), button('휴지통 열기', () => { closeSettings(); openTrash(); })),
+      heading('노트 기록'),
       item('노트 기록 남기기', '노트를 고치기 시작할 때의 내용과 그 뒤 몇 분마다의 내용을 이 기기에 남깁니다. <code>Ctrl+P</code> → “노트 기록 보기”에서 이전 판과 비교하고 되돌립니다.', toggle('history', true)),
-      item('기록 간격', '고치는 동안 몇 분마다 판을 남길지 정합니다. 노트마다 ' + HISTORY_KEEP + '개까지 남기고 오래된 것부터 지웁니다.', dropdown('historyMinutes', [['1', '1분'], ['5', '5분'], ['15', '15분'], ['30', '30분']], '5')),
-      heading('템플릿'),
+      item('기록 간격', '고치는 동안 몇 분마다 판을 남길지 정합니다. 노트마다 ' + HISTORY_KEEP + '개까지 남기고 오래된 것부터 지웁니다.', dropdown('historyMinutes', [['1', '1분'], ['5', '5분'], ['15', '15분'], ['30', '30분']], '5'))
+    );
+  }
+
+  function templatesSection(b) {
+    b.append(
       item('템플릿 폴더', '이 폴더의 노트를 “템플릿 넣기” 명령으로 커서 자리에 넣습니다. <code>{{title}}</code> 노트 이름, <code>{{date}}</code> <code>{{time}}</code> 지금 날짜·시각, <code>{{date:YYYY년 M월 D일}}</code> 처럼 형식도 씁니다. 템플릿의 속성은 노트에 없는 키만 합칩니다.',
         h('div', { class: 'control-col' }, textInput('templateFolder', '템플릿'), button('예시 템플릿 만들기', () => { makeSampleTemplates(); }))),
       item('템플릿 날짜 형식', '<code>{{date}}</code> 에 쓰는 형식입니다.', textInput('templateDateFormat', 'YYYY-MM-DD')),
-      item('템플릿 시간 형식', '<code>{{time}}</code> 에 쓰는 형식입니다.', textInput('templateTimeFormat', 'HH:mm')),
-      heading('제외할 폴더'),
-      item('검색에서 뺄 폴더', '한 줄에 폴더(또는 노트) 경로 하나. 파일 목록에는 그대로 보이지만 전체 검색 · 빠른 전환 · 그래프 · <code>[[</code> 링크 후보에서 빠집니다 (Obsidian 의 “제외된 파일”).',
-        textArea('excluded', '보관소\n템플릿', null, 3))
+      item('템플릿 시간 형식', '<code>{{time}}</code> 에 쓰는 형식입니다.', textInput('templateTimeFormat', 'HH:mm'))
     );
   }
 

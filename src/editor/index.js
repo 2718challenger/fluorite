@@ -334,6 +334,11 @@ function buildLivePreview(state, opts, range) {
             add(from + 2, to - 2, markCls('cm-fl-wikilink-src'));
             return false;
           }
+          // 별칭에 서식이 있으면 ([[노트|**굵게**]]) 읽기 보기처럼 그려 넣는다
+          if (bar >= 0 && /[*_=+~$`{^%]/.test(inner.slice(bar + 1))) {
+            add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderInline(text(from, to)), 'cm-fl-inline-widget cm-fl-wikilink-widget') }), true);
+            return false;
+          }
           const attrs = { 'data-fl-href': target };
           if (bar >= 0) { hideMark(from, from + 2 + bar + 1); }
           else hideMark(from, from + 2);
@@ -1010,11 +1015,13 @@ const commands = {
     if (/^(https?:\/\/|www\.)\S+$/.test(sel)) commands.insert(view, '[](' + sel + ')', 1);
     else commands.insert(view, '[' + sel + ']()', sel.length + 3);
   },
-  insertRuby(view) {
+  insertRuby(view, under) {
     const { from, to } = view.state.selection.main;
     const sel = view.state.sliceDoc(from, to);
-    commands.insert(view, '{' + sel + '|}', sel ? sel.length + 2 : 1);
+    const bar = under ? '||' : '|';
+    commands.insert(view, '{' + sel + bar + '}', sel ? sel.length + 1 + bar.length : 1);
   },
+  insertRubyUnder(view) { commands.insertRuby(view, true); },
   insertCodeBlock(view) {
     const { from, to } = view.state.selection.main;
     const sel = view.state.sliceDoc(from, to);

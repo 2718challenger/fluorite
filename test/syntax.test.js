@@ -142,4 +142,37 @@ const TX = require('../js/tex.js');
 const tenv = {}; const tres = TX.toLatex(md2.parse('# 제목\n\n**a** $x$ 50% ![[그림.png|300]]\n\n각주[^1]\n\n[^1]: 각주 내용', tenv), tenv, { title: '노트' });
 for (const w of ['\\section{제목}', '\\textbf{a} $x$ 50\\%', '\\includegraphics[width=0.50\\linewidth]{그림.png}', '\\footnote{각주 내용}', '\\title{노트}']) { assert.ok(tres.tex.includes(w), w); n++; }
 assert.deepStrictEqual(tres.images, ['그림.png']); n++;
+// 문법 겹쳐 쓰기 (한국어 조사가 바로 붙어도)
+for (const [src, want] of [
+  ['**"인용"**은', '<strong>&quot;인용&quot;</strong>은'],
+  ['**$x$**의', '<strong><span class="math math-inline">'],
+  ['**[[노트]]**를', '<strong><a class="internal-link'],
+  ['**==형광==**이', '<strong><mark>형광</mark></strong>이'],
+  ['~~**굵게**~~는', '<s><strong>굵게</strong></s>는'],
+  ['**`코드`**를', '<strong><code>코드</code></strong>를'],
+  ['**보임%%숨김%%**은', '<strong>보임</strong>은'],
+  ['{**漢字**|かんじ}', '<ruby><strong>漢字</strong><rp>(</rp><rt>かんじ</rt>'],
+  ['{漢字|*かんじ*}', '<rt><em>かんじ</em></rt>'],
+  ['{$|x|$|절댓값}', '<ruby><span class="math math-inline">'],
+  ['^**2**^', '<sup><strong>2</strong></sup>'],
+  ['x^$n+1$^', 'x<sup><span class="math'],
+  ['^[[노트 이름]]^', '<sup><a class="internal-link'],
+  ['[[노트|**굵게**]]', 'href="#"><strong>굵게</strong></a>'],
+  ['**#태그**는', '<strong><a href="#" class="tag" data-tag="태그">#태그</a></strong>는'],
+  ['(#태그)', '(<a href="#" class="tag"'],
+]) { assert.ok(md2.renderInline(src).startsWith(want) || md2.renderInline(src).includes(want), src + ' → ' + md2.renderInline(src)); n++; }
+// 영어·밑줄(_)은 CommonMark 그대로
+for (const [src, want] of [['snake_case_name', 'snake_case_name'], ['가_나_다', '가_나_다'], ['a**"b"**c', 'a**&quot;b&quot;**c'], ['h*#ref', 'h*#ref'], ['a#b', 'a#b'], ['2^10 그리고 3^5', '2^10 그리고 3^5']]) {
+  assert.strictEqual(r(src), want, src); n++;
+}
+// 루비 아래쪽 {바탕||아래} · 위아래 {바탕|위||아래}
+assert.strictEqual(r('{漢字||かんじ}'), '<ruby class="ruby-under">漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby>'); n++;
+assert.strictEqual(r('{漢字||かん|じ}'), '<ruby class="ruby-under">漢<rp>(</rp><rt>かん</rt><rp>)</rp>字<rp>(</rp><rt>じ</rt><rp>)</rp></ruby>'); n++;
+assert.strictEqual(r('{漢字|かんじ||kanji}'), '<ruby class="ruby-under ruby-both"><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby><rp>(</rp><rt>kanji</rt><rp>)</rp></ruby>'); n++;
+assert.ok(r('{東京|とう|きょう||tō|kyō}').startsWith('<ruby class="ruby-under ruby-both"><ruby>東<rp>(</rp><rt>とう</rt><rp>)</rp></ruby><rp>(</rp><rt>tō</rt>')); n++;
+for (const bad of ['{漢字||}', '{漢字|||x}', '{a|b|}', '{a||b||c}']) { assert.strictEqual(r(bad), bad, bad); n++; }
+// 표 안의 | (루비·위키링크·임베드·수식)
+const tb2 = md2.render('| a | b | c | d |\n|---|---|---|---|\n| {漢字|かんじ} | [[노트|별칭]] | [[노트2\\|별칭2]] | ![[그림.png|100]] |');
+assert.ok(tb2.includes('<td><ruby>漢字') && tb2.includes('>별칭</a></td>') && tb2.includes('>별칭2</a></td>') && tb2.includes('width="100"') && (tb2.match(/<td>/g) || []).length === 4, tb2); n++;
+assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n    {a|b} | c')), '바꿔 둔 글자가 남지 않음'); n++;
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

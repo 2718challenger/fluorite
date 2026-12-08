@@ -661,7 +661,7 @@
       else if (tag === 'A') g = this.fmtWith(f, { color: '#1D4ED8', u: 1 });
       if (tag === 'RT' || tag === 'RP') return;
       if (tag === 'RUBY') {
-        var rt = Array.prototype.map.call(el.querySelectorAll('rt'), function (x) { return x.textContent; }).join('');
+        var rt = Array.prototype.filter.call(el.children, function (x) { return x.tagName === 'RT'; }).map(function (x) { return x.textContent; }).join(' ');
         Array.prototype.forEach.call(el.childNodes, function (c) { if (c.nodeType === 3 || (c.tagName !== 'RT' && c.tagName !== 'RP')) self.inline(c, ctx, g); });
         if (rt) this.buf.push({ t: 'text', s: '(' + rt + ')', f: g });
         return;
