@@ -21,11 +21,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('markdown-it'), require('markdown-it-footnote'), require('./graph.js'));
+    module.exports = factory(require('markdown-it'), require('markdown-it-footnote'), require('./graph.js'), require('./cas.js'));
   } else {
-    root.FluoriteSyntax = factory(root.markdownit, root.markdownitFootnote, root.FluoriteGraph);
+    root.FluoriteSyntax = factory(root.markdownit, root.markdownitFootnote, root.FluoriteGraph, root.FluoriteCas);
   }
-})(typeof self !== 'undefined' ? self : this, function (markdownit, footnote, graph) {
+})(typeof self !== 'undefined' ? self : this, function (markdownit, footnote, graph, cas) {
   'use strict';
 
   /* ------------------------------------------------------------------
@@ -757,6 +757,17 @@
    * 11. 임베드 ![[노트]] ![[그림.png]]   (Obsidian)
    * ------------------------------------------------------------------ */
   var IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+  // 그림 임베드의 | 뒤: 300 · 300x200 은 크기, 그 밖의 글은 그림 아래 설명 (![[그림.png|300|설명]])
+  function imageAlias(alias) {
+    var size = null, caption = '';
+    String(alias || '').split('|').forEach(function (p) {
+      p = p.trim();
+      if (!p) return;
+      if (!size && /^\d+(x\d+)?$/.test(p)) size = p.split('x');
+      else caption = caption ? caption + '|' + p : p;
+    });
+    return { size: size, caption: caption };
+  }
   function embeds(md) {
     md.inline.ruler.before('image', 'fl_embed', function (state, silent) {
       var src = state.src, pos = state.pos;
@@ -782,9 +793,10 @@
         if (html != null) return html;
       }
       if (IMAGE_EXT.test(m.target)) {
-        var size = /^\d+(x\d+)?$/.test(m.alias) ? m.alias.split('x') : null;
-        return '<img src="' + esc(encodeURI(m.target)) + '" alt="' + esc(size ? m.target : (m.alias || m.target)) + '"' +
+        var im = imageAlias(m.alias), size = im.size;
+        var tag = '<img src="' + esc(encodeURI(m.target)) + '" alt="' + esc(im.caption || m.target) + '"' +
           (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
+        return im.caption ? '<span class="fl-figure">' + tag + '<span class="fl-figcaption">' + esc(im.caption) + '</span></span>' : tag;
       }
       if (/\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(m.target)) return '<audio controls src="' + esc(encodeURI(m.target)) + '"></audio>';
       if (/\.(mp4|webm|mov|ogv|m4v)$/i.test(m.target)) return '<video controls src="' + esc(encodeURI(m.target)) + '"></video>';
@@ -799,9 +811,14 @@
   var TEX_MACROS = {};
   var CALC = true;            // $2^{10}=$ 처럼 = 로 끝난 수식에 값을 붙여 보인다 (설정에서 끔)
   function setCalc(on) { CALC = !!on; }
-  // = (또는 \approx) 로 끝난 수식이면 그 앞 식의 값을 TeX 로 (계산할 수 없으면 null)
-  function calcSuffix(tex) {
-    if (!graph || !graph.texValue) return null;
+  // 노트 안의 정의($a = 3$, $f(x) = …$)는 처음 쓸 때 한 번만 모은다
+  function calcScope(src) {
+    var built = null;
+    return { get: function () { if (!built && cas) built = cas.buildScope(src); return built; } };
+  }
+  // = (또는 \approx) 로 끝난 수식이면 답을 TeX 로 (계산할 수 없으면 null)
+  //   수 계산은 graph.texValue, 변수 · 함수 · 미분 · 적분 · 인수분해 · 방정식은 cas.answer
+  function calcSuffix(tex, scope) {
     var m = /(=|\\approx)\s*$/.exec(tex);
     if (!m) return null;
     var body = tex.slice(0, m.index), depth = 0, start = 0;
@@ -813,13 +830,18 @@
       else if ((c === '=' || c === '<' || c === '>') && !depth) start = j + 1;
     }
     var expr = body.slice(start);
-    if (!expr.trim()) return null;
-    return graph.texNumber(graph.texValue(expr));
+    if (expr.trim() && graph && graph.texValue) {
+      var v = graph.texValue(expr);
+      if (v != null) return graph.texNumber(v);
+    }
+    if (!cas) return null;
+    var sc = scope && scope.get ? scope.get() : scope;
+    return cas.answer(body, sc ? sc.at(tex) : {});
   }
-  function renderTex(tex, display, katex) {
+  function renderTex(tex, display, katex, scope) {
     var k = katex || (typeof window !== 'undefined' && window.katex);
     tex = String(tex).replace(/\uE000/g, '|');          // 표 안의 수식에서 잠시 바꿔 둔 | (tableMath 참고)
-    if (CALC) { var val = calcSuffix(tex); if (val != null) tex = tex.replace(/\s+$/, '') + '\\color{#2e9e6e}{' + val + '}'; }
+    if (CALC) { var val = calcSuffix(tex, scope); if (val != null) tex = tex.replace(/\s+$/, '') + '\\color{#2e9e6e}{' + val + '}'; }
     // KaTeX 가 모르는 \label · \ref · \eqref 는 빨간 글자 대신: \label 은 감추고, 참조는 이름을 괄호에 넣어 보인다
     if (/\\(label|eqref|ref|tag)\b/.test(tex)) {
       tex = tex.replace(/\\label\s*\{[^{}]*\}/g, '')
@@ -893,7 +915,9 @@
     }).join('\n');
   }
   function math(md, katex) {
-    function render(tex, display) { return renderTex(tex, display, katex); }
+    function render(tex, display, env) { return renderTex(tex, display, katex, (env && env.__calc) || null); }
+    // 이 노트의 정의를 수식 계산에 쓰도록 (처음 필요할 때 모은다)
+    md.core.ruler.push('fl_calc_scope', function (state) { if (state.env && typeof state.env === 'object') state.env.__calc = calcScope(state.src); });
     md.inline.ruler.after('escape', 'fl_math', function (state, silent) {
       var src = state.src, pos = state.pos, max = state.posMax;
       if (src.charCodeAt(pos) !== 0x24) return false;
@@ -926,10 +950,10 @@
       state.pos = end + (display ? 2 : 1);
       return true;
     });
-    md.renderer.rules.fl_math = function (tokens, idx) {
+    md.renderer.rules.fl_math = function (tokens, idx, options, env) {
       var t = tokens[idx];
-      return t.meta.display ? '<span class="math math-display">' + render(t.content, true) + '</span>'
-                            : '<span class="math math-inline">' + render(t.content, false) + '</span>';
+      return t.meta.display ? '<span class="math math-display">' + render(t.content, true, env) + '</span>'
+                            : '<span class="math math-inline">' + render(t.content, false, env) + '</span>';
     };
 
     md.block.ruler.before('paragraph', 'fl_math_block', function (state, startLine, endLine, silent) {
@@ -967,9 +991,9 @@
       state.line = last + 1;
       return true;
     }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });   // 문단 바로 아래의 $$ 도 수식 블록 (편집기와 같게)
-    md.renderer.rules.fl_math_block = function (tokens, idx) {
+    md.renderer.rules.fl_math_block = function (tokens, idx, options, env) {
       var t = tokens[idx], line = t.attrGet('data-line');
-      return '<div class="math math-block"' + (line != null ? ' data-line="' + line + '"' : '') + '>' + render(t.content, true) + '</div>\n';
+      return '<div class="math math-block"' + (line != null ? ' data-line="' + line + '"' : '') + '>' + render(t.content, true, env) + '</div>\n';
     };
   }
 
@@ -1011,8 +1035,65 @@
       if (lang === 'mermaid') {
         return '<div class="fl-mermaid"' + at + '><pre class="fl-mermaid-src">' + md.utils.escapeHtml(t.content) + '</pre></div>\n';
       }
+      if (TIMETABLE_LANGS[lang]) return timetable(md, t.content, at, env);
       return prev ? prev(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
     };
+  }
+
+  /* ------------------------------------------------------------------
+   *   ```시간표 (```timetable) → 시간표
+   *     요일: 월, 화, 수, 목, 금          (없으면 월~금)
+   *     1교시 09:00: 국어, 수학, [[영어]], 과학, 체육
+   *     점심                              (: 가 없는 줄은 가로로 한 칸)
+   *   같은 과목은 같은 색, 오늘 요일 열은 진하게
+   * ------------------------------------------------------------------ */
+  var TIMETABLE_LANGS = { timetable: 1, '시간표': 1 };
+  var TT_COLORS = ['#e3f2fd', '#fce4ec', '#e8f5e9', '#fff3e0', '#ede7f6', '#e0f7fa', '#f9fbe7', '#fbe9e7', '#e8eaf6', '#f1f8e9'];
+  var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+  var WEEK_EN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  function parseTimetable(src) {
+    var days = null, rows = [];
+    String(src).split('\n').forEach(function (line) {
+      if (!line.trim()) return;
+      var m = /^(.*?)\s*(?:[:：]\s+|[:：]$|\|)\s*(.*)$/.exec(line);
+      if (!m) { rows.push({ label: line.trim(), cells: null }); return; }
+      var label = m[1].trim(), cells = m[2].split(/\s*[,，|]\s*/).map(function (c) { c = c.trim(); return c === '-' ? '' : c; });
+      if (!days && /^(요일|days?)$/i.test(label)) { days = cells.filter(Boolean); return; }
+      rows.push({ label: label, cells: cells });
+    });
+    return { days: days || ['월', '화', '수', '목', '금'], rows: rows };
+  }
+  // 과목 이름 (링크는 보이는 글, 서식 기호는 빼고) – 같은 과목은 같은 색
+  function ttKey(name) {
+    return name.replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, function (m0, a, b) { return b || a; }).replace(/[*_=~`]/g, '').trim();
+  }
+  function timetable(md, src, at, env) {
+    var tt = parseTimetable(src), esc = md.utils.escapeHtml;
+    var now = new Date(), today = -1;
+    if (!(env && env.embedded) && !(env && env.export)) {
+      tt.days.forEach(function (d, i) {
+        var k = d.trim().toLowerCase();
+        if (k === WEEK[now.getDay()] || k === WEEK[now.getDay()] + '요일' || k.slice(0, 3) === WEEK_EN[now.getDay()]) today = i;
+      });
+    }
+    var inl = function (s) { return s ? md.renderInline(s, env) : ''; };
+    // 처음 나온 순서대로 색을 준다 (과목이 10개 이하면 겹치지 않는다)
+    var colors = {}, nColor = 0;
+    var ttColor = function (c) { var k = ttKey(c); if (!colors[k]) colors[k] = TT_COLORS[nColor++ % TT_COLORS.length]; return colors[k]; };
+    var out = '<div class="fl-timetable"' + at + '><table><thead><tr><th></th>';
+    tt.days.forEach(function (d, i) { out += '<th' + (i === today ? ' class="is-today"' : '') + '>' + esc(d) + '</th>'; });
+    out += '</tr></thead><tbody>';
+    tt.rows.forEach(function (r) {
+      if (!r.cells) { out += '<tr class="fl-tt-break"><th></th><td colspan="' + tt.days.length + '">' + inl(r.label) + '</td></tr>'; return; }
+      var lm = /^(.*?)\s*(\d{1,2}:\d{2}(?:\s*[~\-–]\s*\d{1,2}:\d{2})?)$/.exec(r.label);
+      out += '<tr><th>' + (lm ? esc(lm[1]) + '<small>' + esc(lm[2]) + '</small>' : esc(r.label)) + '</th>';
+      for (var i = 0; i < tt.days.length; i++) {
+        var c = r.cells[i] || '';
+        out += '<td' + (c ? ' style="--tt-color:' + ttColor(c) + '"' : '') + (i === today ? ' class="is-today"' : '') + '>' + inl(c) + '</td>';
+      }
+      out += '</tr>';
+    });
+    return out + '</tbody></table></div>\n';
   }
 
   /* ------------------------------------------------------------------
@@ -1226,7 +1307,7 @@
   }
 
   return {
-    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix,
+    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

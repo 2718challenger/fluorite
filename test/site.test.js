@@ -48,7 +48,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.$eval('#demo-out', (e) => !!e.querySelector('mark') && !!e.querySelector('.katex')), '입력하면 바로 바뀜');
   await p.click('[data-ex="table"]');
   assert.ok(await p.$('#demo-out table'), '예시 단추: 표');
-  assert.strictEqual(await p.$$eval('.fm-out .katex', (l) => l.length), 5, '수식 예시 5개');
+  assert.strictEqual(await p.$$eval('.fm-out .katex', (l) => l.length), 6, '수식 예시 6개');
   assert.ok((await p.$eval('.fm-out[data-calc] .katex-html', (e) => e.textContent.replace(/\u200b/g, ''))).endsWith('0.8333333333'), '수식 계산 예시에 값');
   await p.click('[data-ex="calc"]');
   assert.ok((await p.$eval('#demo-out', (e) => e.textContent)).includes('=1024'), '체험 편집기: 계산 예시');

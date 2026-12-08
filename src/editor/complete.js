@@ -118,21 +118,38 @@ export function fluoriteCompletions(o) {
     };
   }
 
-  // ```언어
-  const langOptions = [];
+  // ```언어 – 편집기가 실제로 알아보는 이름만 띄운다 (보일 이름 → findLanguage 로 다시 찾아 같은 언어인지 확인)
+  const findLang = o.findLanguage || (() => true);
+  const SPECIAL_BLOCKS = [
+    ['graph', '함수 그래프'], ['mermaid', '다이어그램 (Mermaid)'], ['timetable', '시간표'], ['text', '글자 그대로 (색 없음)']
+  ];
+  const langOptions = SPECIAL_BLOCKS.map(([label, detail]) => ({ label, detail, type: 'keyword', boost: 1 }));
+  const seen = new Set(langOptions.map((x) => x.label));
   for (const d of languages) {
-    const name = (d.alias[0] || d.name).toLowerCase().replace(/\s+/g, '');
+    // 이름이 짧고 다시 찾았을 때 같은 언어가 나오는 것을 고른다 (mssql 처럼 SQL 로 바뀌는 이름은 빼고 다른 별명을 쓴다)
+    const cands = d.alias.concat([d.name]).map((n) => n.toLowerCase().replace(/\s+/g, '')).filter((n) => /^[\w+#.-]+$/.test(n));
+    const name = cands.find((n) => findLang(n) === d || findLang(n) === true);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
     langOptions.push({ label: name, detail: d.name, type: 'type' });
   }
+  // 한글 이름으로 치면 (```그래, ```시간) 특수 블록을 한글 이름으로
+  const KO_BLOCKS = [['그래프', 'graph'], ['시간표', 'timetable'], ['다이어그램', 'mermaid']];
   function codeLang(ctx) {
-    const m = ctx.matchBefore(/^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]*$/);
+    // 인용문·콜아웃(> ```), 목록 항목(- ```) 안의 코드 블록도
+    const m = ctx.matchBefore(/^\s*(?:>\s?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:`{3,}|~{3,})[\p{L}\w+#.-]*$/u);
     if (!m) return null;
-    const at = m.from + /^\s{0,3}(?:`{3,}|~{3,})/.exec(m.text)[0].length;
+    const fence = /(?:`{3,}|~{3,})/.exec(m.text);
+    const at = m.from + fence.index + fence[0].length;
     // 닫는 펜스 줄(이미 열린 코드 블록 안)에서는 띄우지 않는다
     const line = ctx.state.doc.lineAt(ctx.pos);
-    if (line.number > 1 && inCode(ctx.state, line.from - 1) && !/^\s{0,3}(`{3,}|~{3,})\S/.test(line.text)) {
+    if (line.number > 1 && inCode(ctx.state, line.from - 1) && !/^\s*(?:>\s?)*(`{3,}|~{3,})\S/.test(line.text)) {
       const prev = syntaxTree(ctx.state).resolveInner(line.from - 1, -1);
       if (prev && /Code/.test(prev.name)) return null;
+    }
+    const typed = ctx.state.sliceDoc(at, ctx.pos);
+    if (/[^\x00-\x7f]/.test(typed)) {
+      return { from: at, options: KO_BLOCKS.map(([ko, en]) => ({ label: ko, detail: en, type: 'keyword' })), validFor: /^[\p{L}]*$/u };
     }
     return { from: at, options: langOptions, validFor: /^[\w+#.-]*$/ };
   }

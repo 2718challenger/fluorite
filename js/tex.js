@@ -94,7 +94,13 @@
           }
           case 'fl_embed': {
             var target = t.meta.target;
-            if (IMAGE_EXT.test(target.split('#')[0])) { out += image(target, '', /^\d+/.test(t.meta.alias) ? t.meta.alias.split('x')[0] : null); break; }
+            if (IMAGE_EXT.test(target.split('#')[0])) {
+              // ![[그림.png|300|설명]] – 폭과 그림 아래 설명
+              var iw = null, cap = [];
+              String(t.meta.alias || '').split('|').forEach(function (p) { p = p.trim(); if (!p) return; if (iw == null && /^\d+(x\d+)?$/.test(p)) iw = p.split('x')[0]; else cap.push(p); });
+              out += image(target, cap.join('|'), iw);
+              break;
+            }
             var sub = depth < 2 && opts.embed ? opts.embed(target) : null;
             if (sub) { depth++; out += '\n' + blocks(sub.tokens, sub.env).trim() + '\n'; depth--; }
             else out += esc(target);

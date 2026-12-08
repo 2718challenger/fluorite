@@ -758,6 +758,7 @@
       tb.history.stack = tb.history.stack.map((p) => (p === from ? to : p));
     });
     if (scrollMemo.has(from)) { scrollMemo.set(to, scrollMemo.get(from)); scrollMemo.delete(from); }
+    if (f && !f.folder) studyLog.rename(from, to);
     if (bmList().some((x) => x.path === from)) setBookmarks(bmList().map((x) => (x.path === from ? Object.assign({}, x, { path: to }) : x)));
     if (current === from) current = to;
     editor.rename(from, to);
@@ -1123,6 +1124,110 @@
 
   /* 노트 기록 창 */
   let historyBox = null;
+  /* ------------------------------------------------------------------
+   * 공부 기록 (잔디) – 날마다 글을 쓴 시간(분)과 글자 수를 이 기기에 모아 달력 무늬로 보인다
+   *   fluorite.study = { [보관함]: { 'YYYY-MM-DD': { m: 분, c: 글자, n: { 경로: 글자 } } } }
+   * ------------------------------------------------------------------ */
+  const studyLog = (() => {
+    const KEY = 'fluorite.study';
+    let all = store.get(KEY, {}), dirty = false, lastMin = null, saveT = null;
+    const dayKey = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const days = () => all[vaultKey(vault)] || (all[vaultKey(vault)] = {});
+    function save() { if (!dirty) return; dirty = false; store.set(KEY, all); }
+    function record(path, before, after) {
+      if (settings.studyLog === false) return;
+      const now = new Date(), k = dayKey(now), d = days()[k] || (days()[k] = { m: 0, c: 0, n: {} });
+      const delta = Math.max(1, Math.abs(after.length - before.length));
+      d.c += delta;
+      d.n[path] = (d.n[path] || 0) + delta;
+      // 고친 분(分)마다 1분 – 한 번에 몇 분씩 띄엄띄엄 써도 실제로 쓴 분만 센다
+      const minute = Math.floor(now.getTime() / 60000);
+      if (minute !== lastMin) { d.m++; lastMin = minute; }
+      dirty = true;
+      clearTimeout(saveT); saveT = setTimeout(save, 4000);
+    }
+    function rename(from, to) {
+      Object.values(days()).forEach((d) => { if (d.n && d.n[from] != null) { d.n[to] = (d.n[to] || 0) + d.n[from]; delete d.n[from]; dirty = true; } });
+      save();
+    }
+    window.addEventListener('beforeunload', save);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+    return { record, rename, days, dayKey, save, clear() { all[vaultKey(vault)] = {}; dirty = true; save(); } };
+  })();
+  let studyBox = null;
+  function studyLevel(m) { return !m ? 0 : m < 10 ? 1 : m < 30 ? 2 : m < 60 ? 3 : 4; }
+  function openStudyLog() {
+    studyLog.save();
+    if (!studyBox) {
+      studyBox = document.createElement('div');
+      studyBox.className = 'modal-backdrop study-backdrop';
+      studyBox.hidden = true;
+      studyBox.innerHTML = '<div class="study-modal" role="dialog" aria-modal="true" aria-labelledby="study-title">' +
+        '<div class="history-head"><div class="history-title" id="study-title">공부 기록</div>' +
+        '<button class="icon-btn study-close" title="닫기 (Esc)" aria-label="닫기">' + flIcon('x', 18) + '</button></div>' +
+        '<div class="study-body"></div>' +
+        '<div class="history-foot">노트를 고친 분(分)과 글자 수를 이 기기에만 남깁니다. 설정 → 휴지통 · 노트 기록에서 끌 수 있습니다.</div></div>';
+      document.body.appendChild(studyBox);
+      const close = () => hideNode(studyBox);
+      studyBox.addEventListener('mousedown', (e) => { if (e.target === studyBox) close(); });
+      studyBox.querySelector('.study-close').addEventListener('click', close);
+      studyBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+      studyBox.addEventListener('click', (e) => {
+        const cell = e.target.closest('[data-day]');
+        if (cell) { renderStudy(cell.dataset.day); return; }
+        const note = e.target.closest('[data-note]');
+        if (note && files.has(note.dataset.note)) { hideNode(studyBox); open(note.dataset.note); }
+      });
+    }
+    renderStudy(studyLog.dayKey(new Date()));
+    showNode(studyBox);
+    studyBox.querySelector('.study-close').focus();
+  }
+  function renderStudy(selected) {
+    const data = studyLog.days(), today = new Date(), key = studyLog.dayKey;
+    today.setHours(0, 0, 0, 0);
+    // 53주 전 일요일부터 오늘까지
+    const start = new Date(today); start.setDate(start.getDate() - 52 * 7 - start.getDay());
+    let cells = '', months = '', lastMonth = -1, col = 0, total = 0, active = 0;
+    for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+      const k = key(d), v = data[k], m = v ? v.m : 0;
+      if (d.getDay() === 0) {
+        if (d.getMonth() !== lastMonth) { months += '<span style="grid-column:' + (col + 1) + '">' + (d.getMonth() + 1) + '월</span>'; lastMonth = d.getMonth(); }
+        col++;
+      }
+      if (m) { total += m; active++; }
+      cells += '<button class="study-cell lv' + studyLevel(m) + (k === selected ? ' is-selected' : '') + '" style="grid-column:' + col + ';grid-row:' + (d.getDay() + 1) + '" data-day="' + k + '" title="' +
+        escAttr(k + ' · ' + (v ? v.m + '분 · ' + v.c.toLocaleString() + '자' : '기록 없음')) + '" aria-label="' + escAttr(k + ' ' + (v ? v.m + '분' : '기록 없음')) + '"></button>';
+    }
+    // 연속 일수 (오늘 아직 안 썼으면 어제부터)
+    let streak = 0;
+    const s0 = new Date(today);
+    if (!data[key(s0)]) s0.setDate(s0.getDate() - 1);
+    while (data[key(s0)] && data[key(s0)].m) { streak++; s0.setDate(s0.getDate() - 1); }
+    let best = 0, run = 0;
+    for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) { if (data[key(d)] && data[key(d)].m) { run++; best = Math.max(best, run); } else run = 0; }
+    const t = data[key(today)];
+    const sel = data[selected];
+    const notes = sel ? Object.entries(sel.n || {}).sort((a, b) => b[1] - a[1]).slice(0, 12) : [];
+    const hm = (m) => m >= 60 ? Math.floor(m / 60) + '시간 ' + (m % 60 ? (m % 60) + '분' : '') : m + '분';
+    studyBox.querySelector('.study-body').innerHTML =
+      '<div class="study-stats">' +
+        '<div><b>' + (t ? hm(t.m) : '0분') + '</b><span>오늘</span></div>' +
+        '<div><b>' + streak + '일</b><span>연속</span></div>' +
+        '<div><b>' + best + '일</b><span>가장 길게 연속</span></div>' +
+        '<div><b>' + active + '일 · ' + hm(total) + '</b><span>지난 1년</span></div>' +
+      '</div>' +
+      '<div class="study-graph"><div class="study-months" style="grid-template-columns:repeat(' + col + ',var(--cell))">' + months + '</div>' +
+        '<div class="study-days"><span>일</span><span></span><span>화</span><span></span><span>목</span><span></span><span>토</span></div>' +
+        '<div class="study-grid" style="grid-template-columns:repeat(' + col + ',var(--cell))">' + cells + '</div></div>' +
+      '<div class="study-legend">적게 <i class="study-cell lv0"></i><i class="study-cell lv1"></i><i class="study-cell lv2"></i><i class="study-cell lv3"></i><i class="study-cell lv4"></i> 많이</div>' +
+      '<div class="study-day"><div class="study-day-title">' + esc(selected) + (sel ? ' · ' + hm(sel.m) + ' · ' + sel.c.toLocaleString() + '자' : ' · 기록 없음') + '</div>' +
+        (notes.length ? '<ul>' + notes.map(([p, c]) => '<li><button class="study-note" data-note="' + escAttr(p) + '"' + (files.has(p) ? '' : ' disabled') + '>' + esc(baseName(p)) + '</button><span>' + c.toLocaleString() + '자</span></li>').join('') + '</ul>' : '') +
+      '</div>';
+    const grid = studyBox.querySelector('.study-graph');
+    grid.scrollLeft = grid.scrollWidth;
+  }
+
   function historyDom() {
     if (historyBox) return historyBox;
     const b = document.createElement('div');
@@ -1768,17 +1873,28 @@
   const editorLib = window.FluoriteEditor;
   const codeLabel = (lang) => (editorLib ? editorLib.languageLabel(lang) : lang);
 
-  function renderMath(tex, display) {
+  function renderMath(tex, display, scope) {
     if (!window.katex) return '<code>' + esc(tex) + '</code>';
-    try { return FluoriteSyntax.renderTex(tex, display); }
+    try { return FluoriteSyntax.renderTex(tex, display, undefined, scope || null); }
     catch (e) { return '<code>' + esc(tex) + '</code>'; }
+  }
+  // 편집기 문서 → 그 노트의 정의($a = 3$ …). 문서가 바뀔 때마다 새로 (처음 쓸 때 모은다)
+  const calcScopes = new WeakMap();
+  function calcScopeOf(doc) {
+    if (!doc || !FluoriteSyntax.calcScope) return null;
+    let sc = calcScopes.get(doc);
+    if (!sc) { sc = FluoriteSyntax.calcScope(doc.toString()); calcScopes.set(doc, sc); }
+    return sc;
   }
   let embedDepth = 0;
   function renderEmbed(target, alias) {
     if (FluoriteSyntax.IMAGE_EXT.test(target.split('#')[0])) {
-      const size = /^\d+(x\d+)?$/.test(alias || '') ? alias.split('x') : null;
-      return '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(target) + '" data-asset="' + escAttr(target.split('#')[0]) + '"' +
+      // ![[그림.png|300]] 폭, ![[그림.png|300|설명]] · ![[그림.png|설명]] 그림 아래 설명
+      const im = FluoriteSyntax.imageAlias(alias);
+      const size = im.size;
+      const tag = '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(im.caption || target) + '" data-asset="' + escAttr(target.split('#')[0]) + '"' +
         (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
+      return im.caption && settings.imageCaption !== false ? '<span class="fl-figure">' + tag + '<span class="fl-figcaption">' + esc(im.caption) + '</span></span>' : tag;
     }
     // 소리 · 영상 첨부 – 재생기로
     const media = /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(target.split('#')[0]) ? 'audio' : /\.(mp4|webm|mov|ogv|m4v)$/i.test(target.split('#')[0]) ? 'video' : '';
@@ -1852,7 +1968,12 @@
       const stamp = path && files.get(path) ? files.get(path).mtime : 0;
       return memo('e', target + '|' + alias + '|' + stamp, () => sanitize(renderEmbed(target, alias)));
     },
-    renderMath: (tex, display) => memo(display ? 'M' : 'm', tex, () => renderMath(tex, display)),
+    renderMath: (tex, display, doc) => {
+      // = 로 끝난 수식은 노트의 정의에 따라 답이 달라지므로, 보이는 정의까지 열쇠에 넣는다
+      if (!/(=|\\approx)\s*$/.test(tex)) return memo(display ? 'M' : 'm', tex, () => renderMath(tex, display));
+      const sc = calcScopeOf(doc), built = sc && sc.get();
+      return memo(display ? 'M' : 'm', tex + '\u0001' + (built ? built.key(tex) : ''), () => renderMath(tex, display, sc));
+    },
     renderProperties: (src) => {
       const mode = settings.propertiesView || 'visible';
       if (mode === 'source') return '';
@@ -1883,7 +2004,7 @@
       const f = files.get(path);
       if (!f) return;
       if (unlocked.has(path)) { lockedEdit(path, text); if (path === current) schedulePreview(); if (sideState && sideState.path === path) scheduleSide(); return; }
-      if (f.content !== text) noteHistory.beforeEdit(path, f.content);
+      if (f.content !== text) { noteHistory.beforeEdit(path, f.content); studyLog.record(path, f.content, text); }
       f.content = text;
       f.mtime = Date.now();
       scheduleSave(path);
@@ -3154,6 +3275,8 @@
    * ------------------------------------------------------------------ */
   const hasEditor = () => editorVisible();
   const C = (id, group, name, run, opt = {}) => Object.assign({ id, group, name, run }, opt);
+  // 표 편집: 커서가 표 안에 있어야 한다
+  const tableOp = (op) => { editor.focus(); if (!run('tableOp', op)) notice('커서를 표 안에 두고 실행하세요.', 2200); };
 
   const commands = [
     C('palette:open', '명령 팔레트', '열기', openPalette, { hotkey: 'Mod+KeyP', icon: 'command', keywords: 'command palette' }),
@@ -3164,6 +3287,7 @@
     C('note:add-property', '노트', '속성 추가 (YAML 머리말)', addProperty, { when: () => !!current, icon: 'list', keywords: 'property properties frontmatter yaml metadata 속성 머리말 태그 별칭' }),
     C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', hotkey: IS_MAC ? 'Mod+Alt+Backspace' : 'Alt+Delete', when: () => !!current, keywords: 'delete remove 지우기 삭제' }),
     C('file:pdf', '노트', 'PDF 열기 (형광펜·메모)', () => openPdfPicker(), { icon: 'pdf', keywords: 'pdf open highlight annotate 형광펜 메모 인용 읽기' }),
+    C('study:open', '보관함', '공부 기록 보기 (잔디)', () => openStudyLog(), { icon: 'activity', keywords: 'study log streak heatmap 잔디 공부 기록 연속 통계 시간' }),
     C('note:history', '노트', '노트 기록 보기 (이전 판으로 되돌리기)', () => openHistory(), { icon: 'history', when: () => !!current, keywords: 'history version revision snapshot 버전 되돌리기 이전 판 기록' }),
     C('file:trash', '노트', '휴지통 (지운 노트 되살리기)', openTrash, { icon: 'restore', keywords: 'trash restore deleted undelete 휴지통 되살리기 복구 삭제' }),
     C('note:save', '노트', '지금 저장', () => flushAll().then(() => notice('저장했습니다.')), { hotkey: 'Mod+KeyS', when: () => !!current, keywords: 'save' }),
@@ -3245,6 +3369,20 @@
     C('fmt:numbered', '서식', '번호 목록', () => run('toggleList', 'number'), { when: hasEditor, keywords: 'numbered ordered list 번호' }),
     C('fmt:table', '서식', '표 넣기', () => run('insertTable', 2, 1), { when: hasEditor, keywords: 'table insert 표' }),
     C('fmt:hr', '서식', '가로줄 넣기  ---', () => run('insertRule'), { when: hasEditor, keywords: 'horizontal rule divider 구분선' }),
+    C('table:rowAbove', '표', '표: 위에 행 넣기', () => tableOp('rowAbove'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert above 행 추가' }),
+    C('table:rowBelow', '표', '표: 아래에 행 넣기', () => tableOp('rowBelow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert below 행 추가' }),
+    C('table:delRow', '표', '표: 이 행 지우기', () => tableOp('delRow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row delete remove 행 삭제' }),
+    C('table:colLeft', '표', '표: 왼쪽에 열 넣기', () => tableOp('colLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert left 열 추가' }),
+    C('table:colRight', '표', '표: 오른쪽에 열 넣기', () => tableOp('colRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert right 열 추가' }),
+    C('table:delCol', '표', '표: 이 열 지우기', () => tableOp('delCol'), { when: hasEditor, icon: 'table', keywords: 'table 표 column delete remove 열 삭제' }),
+    C('table:rowUp', '표', '표: 행을 위로 옮기기', () => tableOp('rowUp'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move up 행 이동' }),
+    C('table:rowDown', '표', '표: 행을 아래로 옮기기', () => tableOp('rowDown'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move down 행 이동' }),
+    C('table:colPrev', '표', '표: 열을 왼쪽으로 옮기기', () => tableOp('colPrev'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move left 열 이동' }),
+    C('table:colNext', '표', '표: 열을 오른쪽으로 옮기기', () => tableOp('colNext'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move right 열 이동' }),
+    C('table:alignLeft', '표', '표: 열 왼쪽 정렬', () => tableOp('alignLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 align left 정렬' }),
+    C('table:alignCenter', '표', '표: 열 가운데 정렬', () => tableOp('alignCenter'), { when: hasEditor, icon: 'table', keywords: 'table 표 align center 정렬' }),
+    C('table:alignRight', '표', '표: 열 오른쪽 정렬', () => tableOp('alignRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 align right 정렬' }),
+    C('table:format', '표', '표: 칸 너비 맞추기 (정리)', () => tableOp('format'), { when: hasEditor, icon: 'table', keywords: 'table 표 format tidy align 정리 맞추기' }),
     C('editor:fold-toggle', '편집기', '접기/펼치기 전환', () => run('foldToggle'), { when: hasEditor, keywords: 'fold unfold toggle collapse 접기' }),
     C('editor:fold-all', '편집기', '모두 접기', () => { if (editorVisible()) run('foldAll'); if (previewVisible()) foldAllHeadings(true); }, { when: () => !!current, keywords: 'fold all collapse 접기' }),
     C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (editorVisible()) run('unfoldAll'); if (previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
@@ -5121,7 +5259,7 @@
     ['reading', '읽기 보기', 'book', '보기', '읽기 폭 · 줄바꿈 · 제목 번호 · 속성 · 링크 미리보기'],
     ['files', '새 노트 · 첨부', 'file-plus', '노트와 파일', '새 노트를 만들 곳과 이름, 그림을 넣을 곳'],
     ['links', '링크 · 파일 목록', 'link', '노트와 파일', '링크 고치기 · 새 탭 · 정렬 · 검색에서 뺄 폴더'],
-    ['history', '휴지통 · 노트 기록', 'history', '노트와 파일', '지우기 전 확인 · 휴지통 · 이전 판'],
+    ['history', '휴지통 · 노트 기록', 'history', '노트와 파일', '지우기 전 확인 · 휴지통 · 이전 판 · 공부 기록'],
     ['templates', '템플릿', 'template', '노트와 파일', '템플릿 폴더와 날짜 · 시간 형식'],
     ['daily', '오늘의 노트 · 빠른 메모', 'calendar', '노트와 파일', '날짜 형식 · 폴더 · 빠른 메모'],
     ['sync', '동기화', 'refresh', '연결 · 기능', 'GitHub 로 여러 기기 맞추기'],
@@ -5367,6 +5505,7 @@
       item('제목 번호 매기기', '미리보기의 <code>##</code> 제목부터 1, 1.1, 1.1.1 처럼 번호를 붙여 보여 줍니다. 파일 내용은 바뀌지 않습니다 (Typora).', toggle('headingNumbers', false)),
       item('문단 간격', '미리보기에서 문단·목록 사이의 간격입니다.', slider('paragraphSpacing', 0.4, 2, 0.1, 1, (v) => (+v).toFixed(1) + '줄')),
       item('읽기 보기 제목 접기', '읽기 보기에서 제목 앞의 화살표를 누르면 그 아래를 접습니다.', toggle('foldHeadings', true, () => renderPreview())),
+      item('그림 설명 보이기', '<code>![[그림.png|300|설명]]</code> · <code>![[그림.png|설명]]</code> 처럼 그림 뒤에 적은 글을 그림 아래에 설명으로 보입니다. 끄면 설명은 그림의 대체 글로만 씁니다.', toggle('imageCaption', true, () => { memoMap.clear(); renderPreview(); editor.refresh(); })),
       heading('속성'),
       item('속성 보기', '노트 맨 앞의 <code>---</code> 사이 YAML 속성(<code>tags</code>, <code>aliases</code> …)을 어떻게 보일지 정합니다. <code>aliases</code> 에 적은 별칭으로도 <code>[[링크]]</code> 할 수 있고, <code>tags</code> 는 태그 목록·검색에 들어갑니다.',
         dropdown('propertiesView', [['visible', '표로 보이기'], ['hidden', '숨기기'], ['source', '원문(YAML) 그대로']], 'visible', () => { memoMap.clear(); renderPreview(); editor.refresh(); })),
@@ -5536,7 +5675,7 @@
       settings.latexSuite === false ? null : item('행렬 · cases 단축키', '<code>\\begin{pmatrix}</code>·<code>cases</code>·<code>aligned</code> 안에서 <code>Tab</code> → <code>&</code>, <code>Enter</code> → <code>\\\\</code> 와 줄바꿈.', toggle('latexMatrix', true)),
       settings.latexSuite === false ? null : item('고른 글자 감싸기', '수식 안에서 글자를 고르고 <code>/</code> (분수), <code>U</code> (밑괄호), <code>O</code> (윗괄호), <code>B</code> (상자), <code>S</code> (제곱근) 를 칩니다.', null),
       heading('수식 계산'),
-      item('= 로 끝난 수식의 값', '<code>$2^{10}=$</code> 처럼 <code>=</code> (또는 <code>\\approx</code>) 로 끝난 수식 뒤에 계산한 값을 초록 글자로 보입니다. <code>\\frac</code> · <code>\\sqrt</code> · 삼각함수(<code>30^\\circ</code> 는 도) · <code>\\log</code> · <code>!</code> 를 쓸 수 있고, <code>x</code> 같은 변수가 있으면 계산하지 않습니다. 내보낸 문서에도 값이 들어갑니다.', toggle('mathCalc', true, () => { FluoriteSyntax.setCalc(settings.mathCalc !== false); memoMap.clear(); renderPreview(); editor.refresh(); })),
+      item('= 로 끝난 수식의 값', '<code>$2^{10}=$</code> 처럼 <code>=</code> (또는 <code>\\approx</code>) 로 끝난 수식 뒤에 답을 초록 글자로 보입니다. <code>\\frac</code> · <code>\\sqrt</code> · 삼각함수(<code>30^\\circ</code> 는 도) · <code>\\log</code> · <code>!</code>, 노트에서 정한 값(<code>$a = 3$</code>, <code>$f(x) = x^2$</code>), 미분 <code>\\frac{d}{dx}</code>, 적분 <code>\\int … dx</code>, <code>\\text{인수분해}( )</code> · <code>\\text{전개}( )</code>, 방정식 <code>… = 0 \\Rightarrow x =</code> 를 씁니다. 읽기 보기 · PDF · HTML 에 답이 들어갑니다.', toggle('mathCalc', true, () => { FluoriteSyntax.setCalc(settings.mathCalc !== false); memoMap.clear(); renderPreview(); editor.refresh(); })),
       heading('수식 미리보기'),
       item('말풍선 미리보기', '인라인 수식 <code>$ $</code> 에 커서를 잠시 두면 위에 작게 그려진 결과를 보여 줍니다. ($$ 블록은 아래에 바로 그려집니다)', toggle('mathTip', true)),
       item('말풍선이 뜨기까지', '커서를 두고 기다리는 시간입니다.', slider('mathTipDelay', 150, 1500, 50, 400, (v) => v + 'ms')),
@@ -5637,7 +5776,10 @@
       item('휴지통', '지운 노트는 ' + TRASH_DAYS + '일 동안 앱의 휴지통에 남아 되살릴 수 있습니다.' + (native ? ' 파일은 Windows 휴지통으로도 갑니다.' : ''), button('휴지통 열기', () => { closeSettings(); openTrash(); })),
       heading('노트 기록'),
       item('노트 기록 남기기', '노트를 고치기 시작할 때의 내용과 그 뒤 몇 분마다의 내용을 이 기기에 남깁니다. <code>Ctrl+P</code> → “노트 기록 보기”에서 이전 판과 비교하고 되돌립니다.', toggle('history', true)),
-      item('기록 간격', '고치는 동안 몇 분마다 판을 남길지 정합니다. 노트마다 ' + HISTORY_KEEP + '개까지 남기고 오래된 것부터 지웁니다.', dropdown('historyMinutes', [['1', '1분'], ['5', '5분'], ['15', '15분'], ['30', '30분']], '5'))
+      item('기록 간격', '고치는 동안 몇 분마다 판을 남길지 정합니다. 노트마다 ' + HISTORY_KEEP + '개까지 남기고 오래된 것부터 지웁니다.', dropdown('historyMinutes', [['1', '1분'], ['5', '5분'], ['15', '15분'], ['30', '30분']], '5')),
+      heading('공부 기록'),
+      item('공부 기록 (잔디) 모으기', '노트를 고친 분(分)과 글자 수를 날마다 이 기기에 모아, <code>Ctrl+P</code> → “공부 기록 보기”에서 달력 무늬로 보여 줍니다. 다른 기기와 맞추지는 않습니다. 끄면 더 모으지 않습니다.', toggle('studyLog', true)),
+      item('공부 기록 지우기', '이 보관함의 공부 기록을 모두 지웁니다.', button('지우기', () => { if (confirm('이 보관함의 공부 기록을 모두 지울까요?')) { studyLog.clear(); notice('공부 기록을 지웠습니다.', 2000); } }))
     );
   }
 

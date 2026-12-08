@@ -18,6 +18,7 @@ import { fluoriteCompletions } from './complete.js';
 import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
+import { TableToolbar, tableOp } from './table-edit.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
 
@@ -105,6 +106,57 @@ class HtmlWidget extends WidgetType {
     return el;
   }
   ignoreEvent() { return false; }        // 누르면 커서가 들어가 원문이 보인다
+}
+// ![[그림.png|폭|설명]] – 끌어서 크기 바꾸기
+class ImageEmbedWidget extends HtmlWidget {
+  constructor(html, src) { super(html, 'cm-fl-embed cm-fl-image-embed markdown-preview'); this.src = src; }
+  eq(o) { return o instanceof ImageEmbedWidget && o.html === this.html && o.src === this.src; }
+  toDOM(view) {
+    const el = super.toDOM();
+    const img = el.querySelector('img');
+    if (!img) return el;
+    const handle = document.createElement('span');
+    handle.className = 'cm-fl-img-handle';
+    handle.title = '끌어서 크기 바꾸기';
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-fl-img-wrap';
+    img.replaceWith(wrap);
+    wrap.append(img, handle);
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    handle.addEventListener('mousedown', stop);
+    handle.addEventListener('pointerdown', (e) => {
+      stop(e);
+      const startX = e.clientX, startW = img.getBoundingClientRect().width;
+      const max = Math.max(60, view.contentDOM.clientWidth - 8);
+      let w = Math.round(startW);
+      handle.setPointerCapture && handle.setPointerCapture(e.pointerId);
+      el.classList.add('is-resizing');
+      const move = (ev) => {
+        w = Math.round(Math.max(24, Math.min(max, startW + ev.clientX - startX)));
+        img.style.width = w + 'px'; img.style.height = 'auto';
+        handle.dataset.size = w + 'px';
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        el.classList.remove('is-resizing');
+        if (Math.abs(w - startW) < 2) return;
+        const pos = view.posAtDOM(el);
+        const now = view.state.sliceDoc(pos, pos + this.src.length);
+        if (now !== this.src) return;
+        const inner = this.src.slice(3, -2).split('|');
+        const target = inner.shift();
+        const rest = inner.filter((p) => !/^\s*\d+(x\d+)?\s*$/.test(p));     // 원래 폭은 빼고 설명은 남긴다
+        const next = '![[' + [target, String(w)].concat(rest).join('|') + ']]';
+        view.dispatch({ changes: { from: pos, to: pos + this.src.length, insert: next }, userEvent: 'input.resize' });
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    return el;
+  }
 }
 class CheckboxWidget extends WidgetType {
   constructor(checked, pos) { super(); this.checked = checked; this.pos = pos; }
@@ -219,7 +271,7 @@ function buildLivePreview(state, opts, range) {
   // 고치는 중인 수식을 그 아래에 그려 보여 준다 (Obsidian 처럼)
   const mathPreview = (pos, tex) => {
     if (!tex.trim()) return;
-    deco.push({ from: pos, to: pos, value: Decoration.widget({ widget: new HtmlWidget(opts.renderMath(tex.trim(), true), 'cm-fl-math-block cm-fl-math-preview', 'div'), block: true, side: 1 }), widget: true });
+    deco.push({ from: pos, to: pos, value: Decoration.widget({ widget: new HtmlWidget(opts.renderMath(tex.trim(), true, doc), 'cm-fl-math-block cm-fl-math-preview', 'div'), block: true, side: 1 }), widget: true });
   };
   const hideMark = (from, to) => add(from, to, hide, true);
   const hideWithSpace = (m) => { const end = text(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to; hideMark(m.from, end); };
@@ -361,7 +413,9 @@ function buildLivePreview(state, opts, range) {
           const bar = inner.indexOf('|');
           const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
           const html = opts.renderEmbed(target, bar < 0 ? '' : inner.slice(bar + 1).trim());
-          add(from, to, Decoration.replace({ widget: new HtmlWidget(html, 'cm-fl-embed markdown-preview') }), true);
+          // 그림이면 오른쪽 아래 손잡이를 끌어 크기를 바꾼다 (![[그림.png|300]] 의 300 이 바뀐다)
+          const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target.split('#')[0]) && opts.imageResize !== false;
+          add(from, to, Decoration.replace({ widget: isImage ? new ImageEmbedWidget(html, text(from, to)) : new HtmlWidget(html, 'cm-fl-embed markdown-preview') }), true);
           return false;
         }
         case 'InlineMath': case 'DisplayMath': {
@@ -377,7 +431,7 @@ function buildLivePreview(state, opts, range) {
             if (display) mathPreview(doc.lineAt(to).to, tex);
             return false;
           }
-          add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderMath(tex, display), 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
+          add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderMath(tex, display, doc), 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
           return false;
         }
         case 'Ruby': case 'Kbd': case 'Unicode': {
@@ -420,6 +474,8 @@ function buildLivePreview(state, opts, range) {
           if (n.parent && n.parent.name !== 'Document') return false;
           if (active(first.from, last.to)) {
             for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-table-src'));
+            // 표 편집 도구 막대 (행·열 넣기·지우기·옮기기, 정렬, 너비 맞추기)
+            if (opts.tableTools !== false) deco.push({ from: first.from, to: first.from, value: Decoration.widget({ widget: new TableToolbar(), block: true, side: -1 }), widget: true });
             return false;
           }
           add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-table markdown-preview', 'div') }), true);
@@ -469,7 +525,7 @@ function buildLivePreview(state, opts, range) {
             mathPreview(last.to, tex);
             return false;
           }
-          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true) + (tail && opts.renderInline ? '<p class="cm-fl-math-tail">' + opts.renderInline(tail) + '</p>' : ''), 'cm-fl-math-block', 'div') }), true);
+          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true, doc) + (tail && opts.renderInline ? '<p class="cm-fl-math-tail">' + opts.renderInline(tail) + '</p>' : ''), 'cm-fl-math-block', 'div') }), true);
           return false;
         }
         case 'Escape':
@@ -633,8 +689,8 @@ function buildLivePreview(state, opts, range) {
     const marks = n.getChildren('CodeMark');
     const closed = marks.length >= 2 && last.number > first.number;
     const isActive = active(first.from, last.to) || !closed;
-    // ```graph · ```mermaid 는 커서가 없으면 그림으로 (읽기 보기와 같은 결과)
-    if (!isActive && /^(graph|그래프|plot|mermaid)$/i.test(lang) && (!n.parent || n.parent.name === 'Document')) {
+    // ```graph · ```mermaid · ```시간표 는 커서가 없으면 그림으로 (읽기 보기와 같은 결과)
+    if (!isActive && /^(graph|그래프|plot|mermaid|timetable|시간표)$/i.test(lang) && (!n.parent || n.parent.name === 'Document')) {
       add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-diagram markdown-preview', 'div') }), true);
       return;
     }
@@ -1090,6 +1146,7 @@ const commands = {
       return ind + (kind === 'number' ? (++n) + '. ' : '- ') + rest;
     }));
   },
+  tableOp: (view, op) => tableOp(view, op),
   foldToggle: (view) => toggleFold(view),
   foldAll: (view) => foldAll(view),
   unfoldAll: (view) => unfoldAll(view)
@@ -1138,6 +1195,7 @@ export function create(opts) {
   let currentPath = null;
   let silent = false;
 
+  if (!o.findLanguage) o.findLanguage = findLanguage;
   const completionSources = fluoriteCompletions(o);
 
   // 글자를 고른 채로 * = ~ ` 등을 치면 감싼다 (Obsidian 의 "마크다운 기호 짝 맞추기")
