@@ -19,6 +19,7 @@ import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { TableToolbar, tableOp } from './table-edit.js';
+import { TableGridWidget, enterGrid } from './table-grid.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 import { FluoriteMarkdown } from './markdown-ext.js';
 
@@ -197,6 +198,15 @@ const refresh = StateEffect.define();
 const focusField = StateField.define({
   create: () => false,
   update(v, tr) { for (const e of tr.effects) if (e.is(setFocus)) v = e.value; return v; }
+});
+
+// 포커스 알림이 다른 거래에 밀려 빠지는 경우가 있다 (표 칸 ↔ 편집기를 오갈 때) – 어긋나면 바로잡는다
+const focusSync = ViewPlugin.fromClass(class {
+  update(u) {
+    const view = u.view;
+    if (view.hasFocus === u.state.field(focusField, false)) return;
+    Promise.resolve().then(() => { if (view.dom.isConnected && view.hasFocus !== view.state.field(focusField, false)) view.dispatch({ effects: setFocus.of(view.hasFocus) }); });
+  }
 });
 
 const hide = Decoration.replace({});
@@ -472,7 +482,14 @@ function buildLivePreview(state, opts, range) {
           // 표 – 커서가 없으면 표로 그린다
           const first = doc.lineAt(from), last = doc.lineAt(to);
           if (n.parent && n.parent.name !== 'Document') return false;
-          if (active(first.from, last.to)) {
+          // 격자 편집(기본): 표는 늘 격자로 그리고 칸 안에서 고친다. 커서·고른 글의 끝이 표 안에 들어오면(찾기, 원문 보기) 원문
+          const grid = opts.tableGrid !== false;
+          const inner = grid ? focused && ranges.some((r) => (r.from > first.from && r.from < last.to) || (r.to > first.from && r.to < last.to)) : active(first.from, last.to);
+          if (grid && !inner) {
+            add(first.from, last.to, Decoration.replace({ block: true, widget: new TableGridWidget(text(first.from, last.to), opts) }), true);
+            return false;
+          }
+          if (inner) {
             for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-table-src'));
             // 표 편집 도구 막대 (행·열 넣기·지우기·옮기기, 정렬, 너비 맞추기)
             if (opts.tableTools !== false) deco.push({ from: first.from, to: first.from, value: Decoration.widget({ widget: new TableToolbar(), block: true, side: -1 }), widget: true });
@@ -1121,6 +1138,17 @@ const commands = {
     const rowsText = [head, '|' + ' --- |'.repeat(cols)].concat(Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)));
     const text = pre + rowsText.join('\n' + q) + '\n' + q;
     const at = from + pre.length + 2;
+    if (!q) {
+      // 격자 편집이면 표 아래에 커서를 두고 첫 머리 칸을 연다 (Obsidian 처럼)
+      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: 'input' });
+      const start = from + pre.length;
+      for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) {
+        const st = dom._flGrid;
+        if (st && st.from() === start) { st.startEdit(0, 0, 'all'); return; }
+      }
+      view.dispatch({ selection: { anchor: at, head: at + 3 } });
+      return;
+    }
     view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: at, head: at + 3 }, scrollIntoView: true, userEvent: 'input' });
   },
   insertRule(view) {
@@ -1297,8 +1325,9 @@ export function create(opts) {
     placeholder(o.placeholder || ''),
     focusField,
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
+    focusSync,
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
-    Prec.highest(keymap.of([{ key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
+    Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
       { key: 'Tab', run: orderedIndent(1), shift: orderedIndent(-1) },
       { key: 'Tab', run: indentMore, shift: indentLess },

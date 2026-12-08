@@ -2000,6 +2000,8 @@
     autocomplete: settings.autocomplete !== false,
     spellcheck: !!settings.spellcheck,
     tables: settings.tables !== false,
+    tableGrid: settings.tableGrid !== false,
+    showMenu: (x, y, items) => showMenu(x, y, items),
     onChange(path, text) {
       const f = files.get(path);
       if (!f) return;
@@ -5131,7 +5133,7 @@
   }
   function editorSettings() {
     return { lineNumbers: !!settings.lineNumbers, indent: settings.indent || 'tab', autocomplete: settings.autocomplete !== false,
-      spellcheck: !!settings.spellcheck, tables: settings.tables !== false,
+      spellcheck: !!settings.spellcheck, tables: settings.tables !== false, tableGrid: settings.tableGrid !== false,
       wrap: settings.wrap !== false, activeLine: !!settings.activeLine, latex: latexOptions(),
       focusMode: !!settings.focusMode, typewriter: !!settings.typewriter, pasteLink: settings.pasteLink !== false, tabSize: +settings.tabSize || 4,
       foldGutter: settings.foldGutter !== false, slash: settings.slash !== false };
@@ -5492,7 +5494,9 @@
       item('기본 형광펜 색', '<code>Ctrl+Shift+H</code> 로 칠하는 색입니다. 다른 색은 <code>Ctrl+Alt+H</code> 또는 <code>=={색}글자==</code>.',
         dropdown('highlightColor', [['', '노랑 (기본)']].concat(Object.entries(FluoriteSyntax.HL_COLORS).filter(([k]) => k !== 'yellow').map(([k, c]) => [k, c.ko])), '')),
       item('표', '<code>| 가 | 나 |</code> 와 <code>|---|---|</code> 로 표를 만듭니다 (GitHub 식 표, CommonMark 밖의 확장).',
-        toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); }))
+        toggle('tables', true, () => { makeParsers(); memoMap.clear(); renderPreview(); })),
+      item('표 칸에서 바로 고치기', '편집 보기에서도 표를 격자로 보이고, 칸을 눌러 바로 고칩니다 (Obsidian 처럼). <code>Tab</code> 다음 칸, <code>Enter</code> 아래 칸, 행·열 손잡이를 누르면 메뉴, 끌면 순서 바꾸기. 끄면 커서를 넣을 때 마크다운 원문이 보입니다.',
+        toggle('tableGrid', true, () => { editor.setOptions(editorSettings()); editor.refresh(); }))
     ].filter(Boolean));
   }
 
@@ -6360,6 +6364,8 @@
     for (const c of commands) {
       const hk = hotkeyOf(c);
       if (hk && matchHotkey(e, hk)) {
+        // 표 칸을 고치는 중이면 편집기 명령은 칸이 처리한다 (굵게·되돌리기 등)
+        if (c.when === hasEditor && document.activeElement && document.activeElement.closest && document.activeElement.closest('.cm-fl-tcell')) return;
         if (c.when === hasEditor && !editor.hasFocus()) {
           if (!hasEditor() || document.activeElement === el.title) continue;
           editor.focus();

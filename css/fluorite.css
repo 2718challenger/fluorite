@@ -663,6 +663,49 @@ textarea.inline-title { resize: none; overflow: hidden; }
   background: var(--bg-secondary); color: var(--text-normal); font: var(--font-ui-smaller) var(--font-interface); line-height: 1.4; white-space: nowrap;
 }
 .cm-fl-image-embed:not(.is-resizing) .cm-fl-img-handle[data-size]::after { display: none; }
+/* 표 격자 편집 (Obsidian 식) – 칸을 눌러 바로 고친다 */
+.cm-fl-table.cm-fl-tgrid { position: relative; overflow: visible; padding: 10px 0 22px 0; cursor: default; }
+.cm-fl-tgrid .cm-fl-tscroll { overflow-x: auto; max-width: 100%; }
+.cm-fl-tgrid.markdown-preview table { display: table; margin: 0; overflow: visible; }
+.cm-fl-tgrid th, .cm-fl-tgrid td { position: relative; cursor: text; vertical-align: top; }
+.cm-fl-tgrid :is(th, td).is-active { box-shadow: inset 0 0 0 2px var(--text-accent, hsl(var(--accent-h), var(--accent-s), var(--accent-l))); }
+.cm-fl-tcell { min-height: 1.5em; min-width: 1.5em; outline: none; white-space: pre-wrap; word-break: break-word; }
+.cm-fl-tcell.is-editing { font-family: var(--font-mono); font-size: .92em; caret-color: var(--text-accent, currentColor); }
+.cm-fl-tcell > :first-child { margin-top: 0; }
+.cm-fl-tgrip, .cm-fl-tadd {
+  position: absolute; z-index: 2; display: none; user-select: none; -webkit-user-select: none; touch-action: none;
+  color: var(--text-muted); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-s);
+}
+.cm-fl-tgrid.has-grips .cm-fl-tgrip, .cm-fl-tgrid:hover .cm-fl-tadd { display: block; }
+.cm-fl-tgrid.is-dragging .cm-fl-tadd { display: none; }
+.cm-fl-tgrip { cursor: grab; }
+.cm-fl-tgrip:hover, .cm-fl-tadd:hover { color: var(--text-normal); background: var(--bg-hover); }
+.cm-fl-tgrip.is-row { width: 12px; height: 22px; transform: translate(-50%, -50%); }
+.cm-fl-tgrip.is-col { width: 22px; height: 12px; transform: translate(-50%, -50%); }
+/* 손잡이의 점 여섯 개 */
+.cm-fl-tgrip::before {
+  content: ''; position: absolute; inset: 0; margin: auto; width: 6px; height: 10px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 3px 3.5px;
+}
+.cm-fl-tgrip.is-col::before { width: 10px; height: 6px; background-size: 3.5px 3px; }
+.cm-fl-tadd { font: 600 12px/1 var(--font-interface); text-align: center; cursor: pointer; opacity: .75; }
+.cm-fl-tadd.is-col { width: 14px; }
+.cm-fl-tadd.is-row { height: 14px; }
+.cm-fl-tgrid:hover .cm-fl-tadd { display: flex; align-items: center; justify-content: center; }
+.cm-fl-tgrid.is-dragging { user-select: none; }
+.cm-fl-tgrid .is-drag-src { opacity: .45; }
+.cm-fl-tdrop { position: absolute; z-index: 3; background: var(--text-accent, hsl(var(--accent-h), var(--accent-s), var(--accent-l))); border-radius: 2px; pointer-events: none; }
+@media (pointer: coarse) {
+  .cm-fl-tgrip.is-row { width: 18px; height: 30px; }
+  .cm-fl-tgrip.is-col { width: 30px; height: 18px; }
+  .cm-fl-tgrid .cm-fl-tadd { display: flex; align-items: center; justify-content: center; opacity: .55; }
+  .cm-fl-tadd.is-row { height: 22px; }
+  .cm-fl-tadd.is-col { width: 22px; }
+}
+.cm-fl-tmenu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-m, 6px); box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+.cm-fl-tmenu button { font: var(--font-ui-small, 13px) var(--font-interface); text-align: left; padding: 5px 10px; border: 0; background: none; color: var(--text-normal); border-radius: var(--radius-s); cursor: pointer; }
+.cm-fl-tmenu button:hover { background: var(--bg-hover); }
+.cm-fl-tmenu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 /* 표 편집 도구 막대 – 커서가 표 안에 있을 때 표 위에 */
 .cm-fl-table-tools {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 4px 0 2px; padding: 3px;
