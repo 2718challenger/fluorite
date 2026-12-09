@@ -250,10 +250,14 @@
           }
         }
       };
+      this.folders = new Set();
+      const dirs = async (dir, prefix) => { for await (const [name, h] of dir.entries()) if (h.kind === 'directory' && !name.startsWith('.') && name !== 'node_modules') { this.folders.add(prefix + name); await dirs(h, prefix + name + '/'); } };
       await walk(this.handle, '');
+      await dirs(this.handle, '');
       this.files = files;
       return files;
     }
+    async makeFolder(rel) { let dir = this.handle; for (const part of rel.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, { create: true }); }
     async dirFor(path, create) {
       const parts = path.split('/');
       const name = parts.pop();
@@ -319,10 +323,11 @@
       this.name = root.split(/[\\/]/).filter(Boolean).pop() || root;
     }
     async load() {
-      const { notes, assets } = await native.vault.load(this.root);
+      const { notes, assets, folders } = await native.vault.load(this.root);
       const files = new Map();
       notes.forEach((f) => files.set(f.path, { content: f.content, mtime: f.mtime }));
       this.assets = new Map(assets.map((p) => [p, null]));
+      this.folders = new Set(folders || []);
       this.files = files;
       return files;
     }
@@ -333,6 +338,7 @@
       await native.vault.write(this.root, to, content);
     }
     renameFolder(from, to) { return native.vault.renameDir(this.root, from, to); }
+    makeFolder(rel) { return native.vault.makeDir ? native.vault.makeDir(this.root, rel) : null; }
     async writeBinary(path, data) {
       await native.vault.writeBinary(this.root, path, data);
       this.assets.set(path, null);
@@ -357,6 +363,7 @@
     async load() {
       const files = new Map();
       this.assets = new Map();
+      this.folders = new Set();
       const walk = async (rel) => {
         let list;
         try { list = (await this.fs.readdir(this.opts(rel))).files; } catch (e) { if (!rel) throw e; return; }
@@ -364,7 +371,7 @@
           const name = ent.name;
           if (name.startsWith('.')) continue;
           const p = rel ? rel + '/' + name : name;
-          if (ent.type === 'directory') await walk(p);
+          if (ent.type === 'directory') { this.folders.add(p); await walk(p); }
           else if (/\.(md|markdown)$/i.test(name)) {
             const r = await this.fs.readFile(this.opts(p, { encoding: mobile.Encoding.UTF8 }));
             files.set(p, { content: r.data, mtime: ent.mtime || Date.now() });
@@ -377,6 +384,7 @@
     }
     write(path, content) { return this.fs.writeFile(this.opts(path, { data: content, encoding: mobile.Encoding.UTF8, recursive: true })); }
     remove(path) { return this.fs.deleteFile(this.opts(path)); }
+    async makeFolder(rel) { try { await this.fs.mkdir(this.opts(rel, { recursive: true })); } catch (e) { /* 이미 있음 */ } }
     async ensureDir(rel) {
       if (!rel) return;
       try { await this.fs.mkdir(this.opts(rel, { recursive: true })); } catch (e) { /* 이미 있음 */ }
@@ -757,6 +765,7 @@
     files.set(to, f);
     moveTreeStyle(from, to, false);
     if (folderMap) moveTreeStyle(folderMap.from, folderMap.to, true);   // 폴더째 옮기면 폴더 색 · 아이콘도
+    if (!folderMap) keepFolder(folderOf(from));                          // 노트만 옮기면 원래 폴더는 그대로 남는다
     f.mtime = Date.now();
     settings.recentFiles = settings.recentFiles.map((p) => (p === from ? to : p));
     tabs.forEach((tb) => {
@@ -897,6 +906,7 @@
   async function deletePath(path, { quiet = false } = {}) {
     clearTimeout(pending.get(path)); pending.delete(path);
     moveTreeStyle(path, null, false);
+    keepFolder(folderOf(path));
     const gone = files.get(path);
     let kept = false;
     if (gone) { try { await trash.put(path, gone.content); kept = !!gone.content.trim(); } catch (e) { /* 휴지통을 못 쓰는 환경 – 지우기는 그대로 */ } }
@@ -2837,6 +2847,14 @@
       }
       node.files.push(p);
     }
+    for (const fp of emptyTreeFolders()) {
+      let node = root, acc = '';
+      for (const part of fp.split('/')) {
+        acc = acc ? acc + '/' + part : part;
+        if (!node.folders.has(part)) node.folders.set(part, { path: acc, folders: new Map(), files: [] });
+        node = node.folders.get(part);
+      }
+    }
     const collapsed = new Set(settings.collapsed);
     const cmp = (a, b) => a.localeCompare(b, 'ko', { numeric: true, sensitivity: 'base' });
     const draw = (node, depth) => {
@@ -2860,7 +2878,7 @@
       });
       return html;
     };
-    el.tree.innerHTML = files.size ? draw(root, 0) : '<div class="tree-empty">노트가 없습니다.<br>새 노트를 만들어 보세요.</div>';
+    el.tree.innerHTML = files.size || root.folders.size ? draw(root, 0) : '<div class="tree-empty">노트가 없습니다.<br>새 노트를 만들어 보세요.</div>';
     markTreeTarget();
   }
 
@@ -2967,6 +2985,47 @@
     notice('“' + baseName(u.path) + '” 의 언급을 링크로 바꿨습니다.', 2000);
     renderRight();
     renderStatus();
+  }
+
+  /* 빈 폴더 – 노트가 하나도 없어도 파일 목록에 남긴다
+     디스크 보관함(데스크톱 · 휴대폰 · 폴더 열기)은 실제 폴더를 읽고, 브라우저 보관함은 비게 된 폴더를 설정에 기억한다 */
+  const savedFolders = () => ((settings.emptyFolders || {})[vaultKey(vault)] || []);
+  function knownFolders() {
+    const out = new Set(savedFolders());
+    if (vault.folders) for (const f of vault.folders) out.add(f);
+    return out;
+  }
+  function saveFolders(list) {
+    settings.emptyFolders = Object.assign({}, settings.emptyFolders, { [vaultKey(vault)]: Array.from(new Set(list)).sort() });
+    saveSettings();
+  }
+  // 폴더(와 그 위 폴더들)를 기억한다 – 마지막 노트를 지우거나 옮겨도 폴더가 남게
+  function keepFolder(folder) {
+    if (!folder) return;
+    const chain = [];
+    folder.split('/').reduce((acc, part) => { const p = acc ? acc + '/' + part : part; chain.push(p); return p; }, '');
+    if (vault.folders) chain.forEach((f) => vault.folders.add(f));
+    if (!vault.folders || vault.kind === 'local') saveFolders(savedFolders().concat(chain));
+  }
+  // 폴더 이름 바꾸기 · 옮기기 · 지우기를 따라간다 (to 가 null 이면 지움)
+  function moveKnownFolder(from, to) {
+    const map = (f) => (f === from || f.startsWith(from + '/') ? (to == null ? null : to + f.slice(from.length)) : f);
+    if (vault.folders) vault.folders = new Set(Array.from(vault.folders).map(map).filter(Boolean));
+    const saved = savedFolders();
+    if (saved.length) saveFolders(saved.map(map).filter(Boolean));
+    if (to != null) keepFolder(to);
+  }
+  // 파일 목록에 보일 빈 폴더: 숨은 폴더와, 노트 없이 그림만 든 첨부 폴더는 뺀다
+  function emptyTreeFolders() {
+    const attachName = String(settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder).split('/').filter(Boolean).pop() || '첨부';
+    const out = [];
+    for (const f of knownFolders()) {
+      const parts = f.split('/');
+      if (parts.some((x) => x.startsWith('.'))) continue;
+      if (parts[parts.length - 1] === attachName) continue;
+      out.push(f);
+    }
+    return out;
   }
 
   /* 폴더 · 노트 색과 아이콘 – 보관함마다 따로 { 경로: { c: 색, i: 아이콘 } } (폴더는 "폴더/" 처럼 끝에 /) */
@@ -4487,6 +4546,7 @@
     if (vault.kind === 'local' || rescanning) return;
     rescanning = true;
     try {
+      const foldersBefore = vault.folders ? Array.from(vault.folders).sort().join('\n') : '';
       const fresh = await vault.load();
       let changed = false;
       for (const [p, f] of fresh) {
@@ -4508,7 +4568,7 @@
         rebuildIndex();
         if (current && !files.has(current)) activateTab(activeTab);
         else renderAll();
-      }
+      } else if (vault.folders && Array.from(vault.folders).sort().join('\n') !== foldersBefore) renderTree();   // 바깥에서 만들거나 지운 빈 폴더
     } catch (e) { /* 폴더가 잠시 없을 수 있다 */ }
     rescanning = false;
   }
@@ -6322,7 +6382,7 @@
       return;
     }
     const from = drag.folder, to = (folder ? folder + '/' : '') + from.split('/').pop();
-    if (Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice(where + '에 같은 이름의 폴더가 이미 있습니다.'); return; }
+    if (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice(where + '에 같은 이름의 폴더가 이미 있습니다.'); return; }
     const moving = Array.from(files.keys()).filter((p) => p.startsWith(from + '/'));
     if (vault.renameFolder) {
       // 데스크톱·휴대폰: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
@@ -6330,9 +6390,11 @@
       try { await vault.renameFolder(from, to); } catch (e) { notice('폴더를 옮기지 못했습니다: ' + e.message, 6000); return; }
       for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to } });
     } else {
+      if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
       for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to } });
       if (vault.removeFolder) await vault.removeFolder(from);
     }
+    moveKnownFolder(from, to);
     fixFolderAssetLinks(from, to);
     // 접어 둔 폴더 상태도 새 경로로
     settings.collapsed = settings.collapsed.map((c) => (c === from || c.startsWith(from + '/') ? to + c.slice(from.length) : c));
@@ -6421,18 +6483,22 @@
       const to = (parent ? parent + '/' : '') + name;
       if (to === folder) return;
       const moving = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
+      if (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice('같은 이름의 폴더가 이미 있습니다.'); return; }
       if (vault.renameFolder) {
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
         try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
         for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to } });
         fixFolderAssetLinks(folder, to);
+        moveKnownFolder(folder, to);
         renderAll();
         return;
       }
+      if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
       for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to } });
       fixFolderAssetLinks(folder, to);
       if (vault.removeFolder) await vault.removeFolder(folder);
+      moveKnownFolder(folder, to);
       renderAll();
     });
   }
@@ -6449,11 +6515,13 @@
     const inside = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
     // 그림·PDF 같은 첨부는 휴지통에 들어가지 않으므로 개수를 알린다
     const assets = vault.assets && vault.kind !== 'native' && vault.kind !== 'fs' ? [...vault.assets.keys()].filter((k) => k.startsWith(folder + '/')).length : 0;
-    confirmAsk('“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 첨부 파일 ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? ' (첨부 파일은 되살릴 수 없습니다)' : ''), '모두 삭제', async () => {
+    const question = inside.length || assets ? '“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 첨부 파일 ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? ' (첨부 파일은 되살릴 수 없습니다)' : '') : '빈 폴더 “' + folder + '”를 삭제할까요?';
+    confirmAsk(question, inside.length || assets ? '모두 삭제' : '삭제', async () => {
       for (const p of inside) await deletePath(p, { quiet: true });
       if (inside.length) notice('노트 ' + inside.length + '개를 휴지통으로 옮겼습니다.', 6000, { label: '휴지통 열기', run: openTrash });
       moveTreeStyle(folder, null, true);
       if (vault.removeFolder) await vault.removeFolder(folder);
+      moveKnownFolder(folder, null);
       renderAll();
     });
   }

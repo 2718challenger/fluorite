@@ -180,6 +180,18 @@ const path = require('path');
   assert.ok(fs.existsSync(path.join(root, '끌기 목적지', '끌기 상자', '안.md')) && !fs.existsSync(path.join(root, '끌기 상자')), '폴더가 통째로 옮겨짐');
   ok('파일 목록에서 끌어서 노트·폴더 옮기기 (디스크에도 반영)');
 
+  // 폴더 안의 하나뿐인 노트를 지워도 앱의 폴더가 남는다 (디스크 폴더처럼)
+  await win.evaluate(async () => { await window.fluorite.createFile('외톨이 폴더/하나.md', '하나'); });
+  await win.waitForTimeout(300);
+  await win.evaluate(() => window.fluorite.deletePath('외톨이 폴더/하나.md', { quiet: true }));
+  await win.evaluate(() => window.fluorite.open('Fluorite 문법 안내.md')); await win.waitForTimeout(400);
+  assert.ok(!fs.existsSync(path.join(root, '외톨이 폴더', '하나.md')) && fs.existsSync(path.join(root, '외톨이 폴더')), '디스크: 노트만 지워지고 폴더는 남음');
+  assert.ok(await win.evaluate(() => !!document.querySelector('#tree .tree-item.is-folder[data-folder="외톨이 폴더"]')), '앱: 빈 폴더가 목록에 남음');
+  fs.mkdirSync(path.join(root, '탐색기에서 만든 빈 폴더'));
+  await win.evaluate(() => window.dispatchEvent(new Event('focus'))); await win.waitForTimeout(500);
+  assert.ok(await win.evaluate(() => !!document.querySelector('#tree .tree-item.is-folder[data-folder="탐색기에서 만든 빈 폴더"]')), '탐색기에서 만든 빈 폴더도 보임');
+  ok('하나뿐인 노트를 지워도 폴더가 남음 (디스크 · 앱 목록), 탐색기에서 만든 빈 폴더도 보임');
+
   // 테마 전환 + 스크린샷
   await win.evaluate(() => window.fluorite.runCommand('app:toggle-theme'));
   await win.evaluate(() => window.fluorite.open('Fluorite 문법 안내.md'));
@@ -199,7 +211,8 @@ const path = require('path');
   assert.strictEqual(await win.evaluate(() => window.fluorite.current), 'Fluorite 문법 안내.md');
   assert.deepStrictEqual(await win.evaluate(() => window.fluorite.tabs), ['Fluorite 문법 안내.md', 'Fluorite 문법 안내.md']);
   assert.ok(await win.evaluate(() => window.fluorite.files().has('앱 테스트2.md')));
-  ok('다시 실행하면 같은 보관함·탭·노트로 열림');
+  assert.ok(await win.evaluate(() => !!document.querySelector('#tree .tree-item.is-folder[data-folder="외톨이 폴더"]')), '다시 켜도 빈 폴더가 목록에');
+  ok('다시 실행하면 같은 보관함·탭·노트로 열림 (빈 폴더도)');
   await app.close();
 
   // 예전 판(1.1.0) 안내 노트가 남은 보관함 → 켜면 최신판으로

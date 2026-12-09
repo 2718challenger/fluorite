@@ -350,6 +350,38 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.deepStrictEqual(disk, ['밖.md', '새폴더/그림.png', '새폴더/안.md', '새폴더/자료.pdf'], '그림·PDF 도 새 폴더로');
   assert.deepStrictEqual(await p4.evaluate(() => [fluorite.files().get('새폴더/안.md').content, fluorite.files().get('밖.md').content]), ['![](그림.png)', '![](새폴더/그림.png)'], '상대 링크는 그대로, 바깥 링크는 새 폴더로');
   ok('브라우저 폴더 보관함: 폴더 이름을 바꿔도 첨부(그림·PDF)가 함께 옮겨지고 링크가 맞음');
+  // 빈 폴더: 폴더 안의 마지막 노트를 지워도 파일 목록에 폴더가 남는다 (디스크의 폴더처럼), 처음부터 빈 폴더도 보임
+  {
+    const tree = () => p4.evaluate(() => [...document.querySelectorAll('#tree .tree-item.is-folder')].map((x) => x.dataset.folder).sort());
+    await p4.evaluate(async () => {
+      const v = await (await navigator.storage.getDirectory()).getDirectoryHandle('vault-test');
+      const one = await v.getDirectoryHandle('하나뿐', { create: true });
+      const fh = await one.getFileHandle('유일한 노트.md', { create: true }); const w = await fh.createWritable(); await w.write('# 하나'); await w.close();
+      const e = await v.getDirectoryHandle('처음부터 빈 폴더', { create: true }); await e.getDirectoryHandle('안쪽', { create: true });
+    });
+    await p4.evaluate(() => fluorite.runCommand('vault:open-folder')); await p4.waitForTimeout(800);
+    assert.ok((await tree()).includes('처음부터 빈 폴더') && (await tree()).includes('처음부터 빈 폴더/안쪽'), '빈 폴더(와 그 안의 빈 폴더)가 보임: ' + await tree());
+    await p4.evaluate(() => fluorite.deletePath('하나뿐/유일한 노트.md', { quiet: true })); await p4.evaluate(() => fluorite.open('밖.md')); await p4.waitForTimeout(400);
+    assert.ok((await tree()).includes('하나뿐'), '마지막 노트를 지워도 폴더가 남음: ' + await tree());
+    const onDisk = await p4.evaluate(async () => { const v = await (await navigator.storage.getDirectory()).getDirectoryHandle('vault-test'); try { await v.getDirectoryHandle('하나뿐'); return true; } catch (e) { return false; } });
+    assert.ok(onDisk, '디스크의 폴더도 그대로');
+    // 빈 폴더 이름 바꾸기 → 디스크에서도, 빈 폴더 지우기 → 목록과 디스크에서 사라짐
+    await p4.click('[data-folder="하나뿐"]', { button: 'right' }); await p4.click('text=폴더 이름 바꾸기'); await p4.waitForTimeout(150);
+    await p4.keyboard.press('Control+a'); await p4.keyboard.type('이름 바꾼 빈 폴더'); await p4.keyboard.press('Enter'); await p4.waitForTimeout(800);
+    assert.ok((await tree()).includes('이름 바꾼 빈 폴더') && !(await tree()).includes('하나뿐'), '빈 폴더 이름 바꾸기: ' + await tree());
+    await p4.click('[data-folder="이름 바꾼 빈 폴더"]', { button: 'right' }); await p4.click('text=폴더 삭제'); await p4.waitForTimeout(200);
+    await p4.keyboard.press('Enter'); await p4.waitForTimeout(800);
+    assert.ok(!(await tree()).includes('이름 바꾼 빈 폴더'), '빈 폴더 지우기: ' + await tree());
+    // 브라우저 보관함(폴더가 따로 없는 곳)도: 마지막 노트를 지워도 폴더가 남고, 새로고침해도 남음
+    const p7 = await (await b.newContext()).newPage(); p7.on('pageerror', (e) => errs.push(e.message));
+    await p7.goto(base); await p7.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    await p7.evaluate(async () => { await fluorite.createFile('과제/보고서.md', '# 보고서'); fluorite.open('과제/보고서.md'); await fluorite.deletePath('과제/보고서.md', { quiet: true }); });
+    await p7.waitForTimeout(1200);
+    await p7.reload(); await p7.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0); await p7.waitForTimeout(300);
+    assert.ok(await p7.evaluate(() => !!document.querySelector('#tree .tree-item.is-folder[data-folder="과제"]')), '브라우저 보관함에서도 빈 폴더가 남음 (새로고침 뒤)');
+    await p7.close();
+    ok('빈 폴더: 마지막 노트를 지워도 폴더가 목록에 남음(디스크 폴더도 그대로), 처음부터 빈 폴더 보임, 빈 폴더 이름 바꾸기 · 지우기, 브라우저 보관함은 새로고침 뒤에도');
+  }
 
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
