@@ -383,6 +383,65 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     ok('빈 폴더: 마지막 노트를 지워도 폴더가 목록에 남음(디스크 폴더도 그대로), 처음부터 빈 폴더 보임, 빈 폴더 이름 바꾸기 · 지우기, 브라우저 보관함은 새로고침 뒤에도');
   }
 
+  // 파일 · 폴더 작업 (브라우저 폴더 보관함): 비슷한 이름 폴더 · / 로 하위 폴더 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김
+  {
+    const p8 = await (await b.newContext()).newPage(); p8.on('pageerror', (e) => errs.push(e.message)); p8.on('dialog', (d) => d.accept());
+    await p8.goto(base); await p8.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    await p8.evaluate(async (png) => {
+      const v = await (await navigator.storage.getDirectory()).getDirectoryHandle('files-test', { create: true });
+      const put = async (rel, data) => { const parts = rel.split('/'); const name = parts.pop(); let d = v; for (const x of parts) d = await d.getDirectoryHandle(x, { create: true }); const fh = await d.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(data); await w.close(); };
+      const img = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+      await put('과목/a.md', '[[과목2/b]] ![](그림.png)'); await put('과목/그림.png', img); await put('과목2/b.md', 'b');
+      await put('섞임/n.md', 'n'); await put('섞임/그림.png', img); await put('섞임/보고서.hwp', 'HWP');
+      window.showDirectoryPicker = async () => v;
+      window.__disk = async () => { const out = []; const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') { out.push(pre + n + '/'); await walk(h, pre + n + '/'); } else out.push(pre + n); } }; await walk(v, ''); return out.sort(); };
+    }, PNG);
+    await p8.evaluate(() => fluorite.runCommand('vault:open-folder')); await p8.waitForTimeout(800);
+    const ask = async (t) => { await p8.waitForTimeout(150); await p8.keyboard.press('Control+a'); await p8.keyboard.type(t); await p8.keyboard.press('Enter'); await p8.waitForTimeout(800); };
+    const menu = async (sel, item) => { await p8.click(sel, { button: 'right' }); await p8.waitForTimeout(100); await p8.click('.menu-item:has-text("' + item + '")'); };
+    await p8.click('.tree-item[data-folder="과목"]'); await p8.waitForTimeout(100);                 // 접기
+    await menu('.tree-item[data-folder="과목"]', '폴더 이름 바꾸기'); await ask('학기/과목');
+    let d = await p8.evaluate(() => window.__disk());
+    assert.ok(d.includes('학기/과목/a.md') && d.includes('학기/과목/그림.png') && d.includes('과목2/b.md') && !d.includes('과목/'), '/ 로 하위 폴더, 그림 함께, 과목2 는 그대로: ' + d);
+    assert.strictEqual(await p8.evaluate(() => fluorite.files().get('학기/과목/a.md').content), '[[과목2/b]] ![](그림.png)', '비슷한 이름 폴더의 링크는 그대로');
+    assert.ok(await p8.evaluate(() => !document.querySelector('.tree-item[data-folder="학기/과목"]').classList.contains('is-open')), '접힌 채');
+    await menu('.tree-item[data-folder="학기/과목"]', '폴더 삭제'); await p8.waitForTimeout(200); await p8.keyboard.press('Enter'); await p8.waitForTimeout(900);
+    d = await p8.evaluate(() => window.__disk());
+    assert.ok(!d.some((x) => x.startsWith('학기/과목')) && d.includes('학기/'), '그림이 든 폴더는 통째로 지움, 위 폴더는 남음: ' + d);
+    await menu('.tree-item[data-folder="섞임"]', '폴더 삭제'); await p8.waitForTimeout(200); await p8.keyboard.press('Enter'); await p8.waitForTimeout(900);
+    d = await p8.evaluate(() => window.__disk());
+    assert.deepStrictEqual(d.filter((x) => x.startsWith('섞임')), ['섞임/', '섞임/보고서.hwp'], '다른 파일이 있으면 노트 · 그림만 지우고 폴더는 남김');
+    assert.ok(await p8.evaluate(() => !!document.querySelector('.tree-item[data-folder="섞임"]') && !!document.querySelector('.tree-item[data-folder="학기"]')), '남은 폴더는 목록에도');
+    await p8.close();
+    ok('파일 · 폴더(폴더 보관함): / 로 하위 폴더 · 비슷한 이름 폴더 그대로 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김');
+  }
+  // 파일 · 폴더 작업 (브라우저 보관함): 이름 바꾸기 · 빈 폴더 · 끌기 · 지우기 · 되살리기 · 새로고침
+  {
+    const p9 = await (await b.newContext()).newPage(); p9.on('pageerror', (e) => errs.push(e.message)); p9.on('dialog', (d) => d.accept());
+    await p9.goto(base); await p9.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    const ask = async (t) => { await p9.waitForTimeout(150); await p9.keyboard.press('Control+a'); await p9.keyboard.type(t); await p9.keyboard.press('Enter'); await p9.waitForTimeout(700); };
+    const menu = async (sel, item) => { await p9.click(sel, { button: 'right' }); await p9.waitForTimeout(100); await p9.click('.menu-item:has-text("' + item + '")'); };
+    const tree = async () => { for (let k = 0; k < 30; k++) { const n = await p9.$('#tree .tree-item.is-folder:not(.is-open)'); if (!n) break; await n.click(); await p9.waitForTimeout(40); } return p9.evaluate(() => [...document.querySelectorAll('#tree .tree-item.is-folder')].map((x) => x.dataset.folder).sort()); };
+    const mine = () => p9.evaluate(() => [...fluorite.files().keys()].filter((k) => !/^(Fluorite|광물)/.test(k)).sort());
+    await p9.evaluate(async () => { await fluorite.createFile('과목/수학.md', '# 수학'); await fluorite.createFile('과목/하위/깊은.md', '[[수학]]'); await fluorite.createFile('과목2/b.md', 'b'); fluorite.open('과목/수학.md'); });
+    await p9.waitForTimeout(300);
+    await menu('.tree-item[data-folder="과목"]', '폴더 이름 바꾸기'); await ask('과목들');
+    assert.deepStrictEqual(await mine(), ['과목2/b.md', '과목들/수학.md', '과목들/하위/깊은.md']);
+    await p9.evaluate(() => fluorite.deletePath('과목2/b.md', { quiet: true }));
+    await menu('.tree-item[data-folder="과목2"]', '폴더 이름 바꾸기'); await ask('빈/안');
+    assert.ok((await tree()).includes('빈/안') && !(await tree()).includes('과목2'), '빈 폴더 이름 바꾸기');
+    await p9.locator('.tree-item[data-folder="과목들"]').dragTo(p9.locator('.tree-item[data-folder="빈/안"]')); await p9.waitForTimeout(600);
+    assert.deepStrictEqual(await mine(), ['빈/안/과목들/수학.md', '빈/안/과목들/하위/깊은.md'], '빈 폴더 안으로 끌기');
+    await menu('.tree-item[data-folder="빈"]', '폴더 삭제'); await p9.waitForTimeout(200); await p9.keyboard.press('Enter'); await p9.waitForTimeout(900);
+    assert.ok(!(await mine()).length && !(await tree()).some((x) => x.startsWith('빈')), '폴더 지우기');
+    await p9.evaluate(async () => { const l = await fluorite.trash.list(); await fluorite.trash.restore(l.find((x) => x.path.endsWith('깊은.md'))); });
+    await p9.evaluate(() => fluorite.deletePath('빈/안/과목들/하위/깊은.md', { quiet: true })); await p9.waitForTimeout(1500);
+    await p9.reload(); await p9.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0); await p9.waitForTimeout(300);
+    assert.ok((await tree()).includes('빈/안/과목들/하위'), '되살렸다 다시 지운 노트의 폴더가 새로고침 뒤에도');
+    await p9.close();
+    ok('파일 · 폴더(브라우저 보관함): 폴더 이름 바꾸기 · 빈 폴더 이름 바꾸기 · 끌기 · 지우기 · 되살리기 · 새로고침 뒤 빈 폴더');
+  }
+
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
   fs.rmSync(out, { recursive: true, force: true });

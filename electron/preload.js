@@ -17,7 +17,8 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
     rename: (root, from, to) => ipcRenderer.invoke('vault:rename', root, from, to),
     renameDir: (root, from, to) => ipcRenderer.invoke('vault:renameDir', root, from, to),
     removeDir: (root, rel) => ipcRenderer.invoke('vault:removeDir', root, rel),
-    makeDir: (root, rel) => ipcRenderer.invoke('vault:makeDir', root, rel)
+    makeDir: (root, rel) => ipcRenderer.invoke('vault:makeDir', root, rel),
+    trashDir: (root, rel) => ipcRenderer.invoke('vault:trashDir', root, rel)
   },
   config: { get: () => ipcRenderer.invoke('config:get'), set: (patch) => ipcRenderer.invoke('config:set', patch) },
   // 화면 전체 확대 · 축소 (Chromium 자체 확대라 편집기 위치 계산이 어긋나지 않는다)

@@ -198,6 +198,28 @@ function registerIpc() {
     await fsp.mkdir(full, { recursive: true });
   });
 
+  // 폴더 지우기(앱의 “폴더 삭제”): 노트는 이미 휴지통으로 갔다. 남은 그림 · PDF 도 휴지통으로 보내고,
+  // 그 밖의 파일(문서 등)이 없으면 폴더째 휴지통으로. 있으면 폴더는 남기고 그 개수를 돌려준다
+  ipcMain.handle('vault:trashDir', async (e, root, rel) => {
+    const full = resolveInVault(root, rel);
+    if (full === path.resolve(root)) throw new Error('보관함 폴더 자체는 지울 수 없습니다.');
+    if (!fs.existsSync(full)) return { removed: true, others: 0 };
+    const assets = [], others = [];
+    async function scan(dir) {
+      for (const ent of await fsp.readdir(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) await scan(p);
+        else if (ASSET_RE.test(ent.name) || /\.(md|markdown)$/i.test(ent.name)) assets.push(p);
+        else others.push(p);
+      }
+    }
+    await scan(full);
+    const trash = async (p, dir) => { try { await shell.trashItem(p); } catch (err) { await fsp.rm(p, { recursive: !!dir, force: true }); } };
+    if (!others.length) { await trash(full, true); return { removed: true, others: 0 }; }
+    for (const a of assets) await trash(a, false);
+    return { removed: false, others: others.length };
+  });
+
   ipcMain.handle('vault:removeDir', async (e, root, rel) => {
     const full = resolveInVault(root, rel);
     if (full === path.resolve(root)) throw new Error('보관함 폴더 자체는 지울 수 없습니다.');
