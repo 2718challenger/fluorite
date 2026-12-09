@@ -21,6 +21,17 @@ import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { TableToolbar, tableOp } from './table-edit.js';
 import { TableGridWidget, enterGrid } from './table-grid.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
+
+// 자동완성 목록의 아이콘 – CodeMirror 기본 글자 아이콘 대신 앱의 선 아이콘(window.flIcon), 형광펜 색은 색 동그라미
+function completionIcon(c) {
+  const span = document.createElement('span');
+  span.className = 'cm-fl-cicon';
+  span.setAttribute('aria-hidden', 'true');
+  if (c.flColor) { span.classList.add('is-color'); span.dataset.hl = c.flColor; return span; }
+  const icon = c.flIcon || ({ keyword: 'hash', type: 'code', text: 'file', function: 'sigma', constant: 'sigma', enum: 'callout', property: 'hash', variable: 'image' })[c.type] || 'file';
+  if (typeof window !== 'undefined' && window.flIcon) span.innerHTML = window.flIcon(icon, 14);
+  return span;
+}
 import { FluoriteMarkdown } from './markdown-ext.js';
 
 /* ------------------------------------------------------------------
@@ -1266,7 +1277,7 @@ export function create(opts) {
       }
     }),
     o.typewriter ? typewriter : [],
-    o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: true, maxRenderedOptions: 80, defaultKeymap: true }),
+    o.autocomplete === false ? [] : autocompletion({ override: completionSources, icons: false, addToOptions: [{ render: completionIcon, position: 20 }], maxRenderedOptions: 80, defaultKeymap: true }),
     EditorView.contentAttributes.of({ spellcheck: o.spellcheck ? 'true' : 'false' })
   ];
   const pairing = () => (o.autoPair ? [

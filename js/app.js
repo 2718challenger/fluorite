@@ -3616,6 +3616,15 @@
     C('help:restore', '도움말', '안내 노트 최신판으로 바꾸기', restoreWelcome, { keywords: 'welcome restore update guide' }),
     C('help:about', '도움말', 'Fluorite 버전 보기', showAbout, { icon: 'info', keywords: 'about version' })
   ];
+  // 아이콘을 따로 적지 않은 명령 – 명령 팔레트 · / 명령 목록에 ⌘ 대신 하는 일에 맞는 선 아이콘
+  const CMD_ICONS = {
+    'note:save': 'check', 'editor:toggle-pair': 'brackets', 'editor:complete': 'list', 'fmt:bold': 'bold', 'fmt:italic': 'italic', 'fmt:underline': 'underline',
+    'fmt:strike': 'strike', 'fmt:code': 'code', 'fmt:ruby': 'type', 'fmt:ruby-under': 'type', 'fmt:wikilink': 'link', 'fmt:quote': 'quote', 'fmt:numbered': 'list-ordered',
+    'fmt:table': 'table', 'fmt:hr': 'minus', 'editor:fold-toggle': 'fold', 'editor:fold-all': 'fold', 'editor:unfold-all': 'fold', 'note:merge': 'file-plus',
+    'fmt:codeblock': 'code', 'fmt:h1': 'heading', 'fmt:h2': 'heading', 'fmt:h3': 'heading', 'fmt:h0': 'type', 'fmt:sup': 'superscript', 'fmt:sub': 'subscript',
+    'fmt:kbd': 'keyboard', 'fmt:comment': 'eye-off', 'fmt:math': 'sigma', 'fmt:mathblock': 'sigma', 'export:copy-html': 'copy', 'export:print': 'printer'
+  };
+  commands.forEach((c) => { if (!c.icon && CMD_ICONS[c.id]) c.icon = CMD_ICONS[c.id]; });
   const cmdById = new Map(commands.map((c) => [c.id, c]));
 
   /* 핵심 기능 (Obsidian 의 Core plugins) – 쓰지 않는 기능은 끄면 명령·단추·패널이 사라진다 */

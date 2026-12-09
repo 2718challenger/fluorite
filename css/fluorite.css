@@ -1322,7 +1322,9 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .markdown-preview .is-folded::after { content: ' …'; color: var(--text-faint); font-weight: 400; }
 .fl-fold-hidden { display: none !important; }
 /* 줄 번호가 없을 때 접기 화살표는 글 왼쪽 여백으로 (본문이 제목과 같은 줄에 서게) */
-.cm-editor .cm-gutters:not(:has(.cm-lineNumbers)) { margin-left: -14px; }
+/*   스크롤 영역째 14px 왼쪽으로 옮긴다 – 접기 칸만 옮기면 편집기가 글 앞 14px 를 “가려진 곳”으로 여겨
+     줄 맨 앞에서 시작하는 자동완성(/ 명령 · [[링크 · \수식)이 보이지 않았다 */
+.cm-editor:not(:has(.cm-lineNumbers)) > .cm-scroller:has(> .cm-gutters) { margin-left: -14px; }
 
 /* ---------- 애니메이션 (Obsidian 정도: 열 때 0.15초 안팎, 닫을 때 0.1초) ---------- */
 :root { --anim-fast: 100ms; --anim-mid: 150ms; --anim-slow: 200ms; --anim-ease: cubic-bezier(.2, .8, .2, 1); --anim-ease-in: cubic-bezier(.4, 0, .8, .2); }
@@ -1643,3 +1645,11 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 .ts-icon:hover { background: var(--bg-hover); color: var(--text-normal); }
 .ts-icon.is-on { background: hsla(var(--accent-h), var(--accent-s), var(--accent-l), .15); box-shadow: inset 0 0 0 1px var(--accent); }
 .ts-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 4px 2px; border-top: 1px solid var(--border); }
+
+/* 자동완성 목록 아이콘 (앱의 선 아이콘 · 형광펜은 색 동그라미) */
+.cm-fl-cicon { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; vertical-align: -4px; color: var(--text-faint); flex: none; }
+.cm-tooltip-autocomplete ul li[aria-selected] .cm-fl-cicon { color: currentColor; }
+.cm-fl-cicon.is-color::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: rgba(var(--hl-rgb, 255, 208, 0), .85); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.cm-fl-cicon[data-hl="red"] { --hl-rgb: 251, 70, 76; } .cm-fl-cicon[data-hl="orange"] { --hl-rgb: 233, 151, 63; } .cm-fl-cicon[data-hl="yellow"] { --hl-rgb: 255, 208, 0; }
+.cm-fl-cicon[data-hl="green"] { --hl-rgb: 68, 207, 110; } .cm-fl-cicon[data-hl="cyan"] { --hl-rgb: 83, 223, 221; } .cm-fl-cicon[data-hl="blue"] { --hl-rgb: 2, 122, 255; }
+.cm-fl-cicon[data-hl="purple"] { --hl-rgb: 168, 130, 255; } .cm-fl-cicon[data-hl="pink"] { --hl-rgb: 250, 153, 205; } .cm-fl-cicon[data-hl="gray"] { --hl-rgb: 158, 158, 158; }
