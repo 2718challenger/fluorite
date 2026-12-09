@@ -1653,3 +1653,7 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 .cm-fl-cicon[data-hl="red"] { --hl-rgb: 251, 70, 76; } .cm-fl-cicon[data-hl="orange"] { --hl-rgb: 233, 151, 63; } .cm-fl-cicon[data-hl="yellow"] { --hl-rgb: 255, 208, 0; }
 .cm-fl-cicon[data-hl="green"] { --hl-rgb: 68, 207, 110; } .cm-fl-cicon[data-hl="cyan"] { --hl-rgb: 83, 223, 221; } .cm-fl-cicon[data-hl="blue"] { --hl-rgb: 2, 122, 255; }
 .cm-fl-cicon[data-hl="purple"] { --hl-rgb: 168, 130, 255; } .cm-fl-cicon[data-hl="pink"] { --hl-rgb: 250, 153, 205; } .cm-fl-cicon[data-hl="gray"] { --hl-rgb: 158, 158, 158; }
+
+/* 새로 만든 폴더를 잠깐 밝혀 보인다 */
+.tree-item.is-flash { animation: fl-tree-flash 1.2s ease-out; }
+@keyframes fl-tree-flash { 0%, 30% { background: hsla(var(--accent-h), var(--accent-s), var(--accent-l), .22); } 100% { background: transparent; } }

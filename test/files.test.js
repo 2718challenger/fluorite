@@ -143,6 +143,44 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await same('바깥 변경');
   ok('탐색기에서 폴더 이름을 바꾸거나 만들면 창으로 돌아올 때 반영');
 
+  // 일상적인 흐름 – 화면의 단추 · 제목 칸 · 링크 · 끌기 그대로
+  {
+    await win.evaluate(() => window.fluorite.createFile('일상/시작.md', '[[없던 노트]] [[다른곳/새 노트]]')); await win.waitForTimeout(300);
+    await win.evaluate(() => window.fluorite.open('일상/시작.md')); await win.waitForTimeout(200);
+    // 새 노트 단추 → 제목 → Enter: 지금 노트와 같은 폴더에, 디스크에도 그 이름으로
+    await win.click('[data-cmd="note:new"].icon-btn'); await win.waitForTimeout(300);
+    assert.strictEqual(await win.evaluate(() => document.activeElement.id), 'title', '새 노트는 제목 칸에 커서');
+    await win.keyboard.type('오늘 할 일'); await win.keyboard.press('Enter'); await win.waitForTimeout(600);
+    assert.ok(fs.existsSync(path.join(root, '일상', '오늘 할 일.md')) && !fs.existsSync(path.join(root, '일상', '제목 없음.md')), '새 노트 → 제목: ' + JSON.stringify(disk().filter((x) => x.startsWith('일상'))));
+    // 제목에 / → 하위 폴더로
+    await win.keyboard.press('F2'); await win.waitForTimeout(150); await win.keyboard.press('Control+a'); await win.keyboard.type('할일/오늘'); await win.keyboard.press('Enter'); await win.waitForTimeout(600);
+    assert.ok(fs.existsSync(path.join(root, '일상', '할일', '오늘.md')), '제목의 / 는 하위 폴더로');
+    // 제목을 고치다 바로 다른 노트를 누르면 그 노트가 열린다
+    await win.keyboard.press('F2'); await win.waitForTimeout(150); await win.keyboard.press('Control+a'); await win.keyboard.type('오늘 정리');
+    await win.click('.tree-item[data-path="일상/시작.md"]'); await win.waitForTimeout(600);
+    assert.strictEqual(await win.evaluate(() => window.fluorite.current), '일상/시작.md', '고치던 제목은 저장하고, 누른 노트가 열림');
+    assert.ok(fs.existsSync(path.join(root, '일상', '할일', '오늘 정리.md')), '고치던 제목도 저장');
+    // 새 폴더 단추 → 빈 폴더 (노트를 만들지 않음)
+    await win.click('[data-cmd="folder:new"]'); await win.waitForTimeout(200); await win.keyboard.type('빈 새 폴더'); await win.keyboard.press('Enter'); await win.waitForTimeout(600);
+    assert.ok(fs.existsSync(path.join(root, '빈 새 폴더')) && fs.readdirSync(path.join(root, '빈 새 폴더')).length === 0, '새 폴더는 빈 폴더');
+    assert.ok(await win.evaluate(() => !!document.querySelector('.tree-item.is-folder[data-folder="빈 새 폴더"]')), '목록에도');
+    // 없는 링크를 누르면 지금 노트와 같은 폴더에 (폴더를 적은 링크는 그 경로)
+    await win.evaluate(() => { window.fluorite.open('일상/시작.md'); window.fluorite.runCommand('view:read'); }); await win.waitForTimeout(400);
+    await win.click('#preview a.internal-link[data-href="없던 노트"]'); await win.waitForTimeout(600);
+    assert.ok(fs.existsSync(path.join(root, '일상', '없던 노트.md')), '없는 링크 → 같은 폴더에 새 노트');
+    await win.evaluate(() => { window.fluorite.open('일상/시작.md'); window.fluorite.runCommand('view:read'); }); await win.waitForTimeout(400);
+    await win.click('#preview a.internal-link[data-href="다른곳/새 노트"]'); await win.waitForTimeout(600);
+    assert.ok(fs.existsSync(path.join(root, '다른곳', '새 노트.md')), '[[폴더/노트]] → 그 폴더에');
+    await win.evaluate(() => window.fluorite.runCommand('view:edit'));
+    // 접힌 폴더로 끌어 옮기면 폴더가 펼쳐져 옮긴 노트가 보임
+    await win.click('.tree-item[data-folder="일상"]'); await win.waitForTimeout(150);
+    if (await win.evaluate(() => document.querySelector('.tree-item[data-folder="일상"]').classList.contains('is-open'))) { await win.click('.tree-item[data-folder="일상"]'); await win.waitForTimeout(150); }
+    await win.locator('.tree-item[data-path="다른곳/새 노트.md"]').dragTo(win.locator('.tree-item[data-folder="일상"]')); await win.waitForTimeout(600);
+    assert.ok(await win.evaluate(() => { const n = document.querySelector('.tree-item[data-path="일상/새 노트.md"]'); return !!n && n.offsetParent !== null; }), '접힌 폴더로 옮긴 노트가 보임');
+    await same('일상적인 흐름');
+    ok('일상: 새 노트 단추 → 제목, 제목의 / 는 하위 폴더로, 제목 고치다 다른 노트 누르기, 새 폴더는 빈 폴더, 없는 링크는 같은 폴더에, 접힌 폴더로 옮기면 펼침');
+  }
+
   // 다시 켜도 같은 목록
   await app.close();
   app = await launch(); win = await app.firstWindow(); win.on('pageerror', (e) => errs.push(e.message));
