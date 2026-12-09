@@ -432,6 +432,14 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid td').length), 6, '격자');
   await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]');
   assert.strictEqual(await actCell(), '1,0');
+  // Obsidian 모양: 머리줄 바탕 없음 · 굵기 600 · 왼쪽 정렬 · 칸 4px 8px · 고치는 칸은 본문 글꼴 + 둥근 강조색 테두리 · 손잡이 바탕 투명
+  const look = await p.evaluate(() => {
+    const th = document.querySelector('.cm-fl-tgrid th'), td = document.querySelector('.cm-fl-tgrid td.is-active'), ed = document.querySelector('.cm-fl-tcell.is-editing');
+    const cs = getComputedStyle(th), after = getComputedStyle(td, '::after'), grip = getComputedStyle(document.querySelector('.cm-fl-tgrip.is-row'));
+    return { bg: cs.backgroundColor, w: cs.fontWeight, align: cs.textAlign, pad: getComputedStyle(td).padding, mono: getComputedStyle(ed).fontFamily === getComputedStyle(document.querySelector('.cm-content')).fontFamily,
+      ring: after.borderTopWidth + ' ' + after.borderTopLeftRadius, grip: grip.backgroundColor, svg: !!document.querySelector('.cm-fl-tgrip svg') && !!document.querySelector('.cm-fl-tadd svg') };
+  });
+  assert.deepStrictEqual(look, { bg: 'rgba(0, 0, 0, 0)', w: '600', align: 'start', pad: '4px 8px', mono: true, ring: '2px 4px', grip: look.grip, svg: true }, JSON.stringify(look));
   await p.keyboard.press('End'); await p.keyboard.type('라');
   assert.strictEqual(await gsrc(), '위 글\n\n| 이름 | 값 |\n|---|---|\n| 나라 | 2 |\n| 가 | 10 |\n| 다 | 1 |\n\n아래 글\n', '칸 안 입력은 그 칸만');
   await p.keyboard.press('Tab'); assert.strictEqual(await actCell(), '1,1');

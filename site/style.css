@@ -202,8 +202,8 @@ h1, .hero-title {
 :is(.demo-out, .doc) li.task-list-item { list-style: none; margin-left: -1.3em; }
 :is(.demo-out, .doc) .task-list-item-checkbox { margin: 0 .5em 0 0; accent-color: var(--green-bright); vertical-align: -1px; }
 :is(.demo-out, .doc) table { border-collapse: collapse; margin: .6em 0; font-size: 14px; }
-:is(.demo-out, .doc) th, :is(.demo-out, .doc) td { border: 1px solid var(--rule); padding: 4px 10px; }
-:is(.demo-out, .doc) th { background: var(--code-bg); font-weight: 600; }
+:is(.demo-out, .doc) th, :is(.demo-out, .doc) td { border: 1px solid var(--rule); padding: 4px 8px; line-height: 1.3; vertical-align: top; min-width: 6ch; }
+:is(.demo-out, .doc) th { background: transparent; font-weight: 600; text-align: start; }
 :is(.demo-out, .doc) blockquote { margin: .6em 0; padding: 2px 14px; border-left: 3px solid var(--rule); color: var(--muted); }
 :is(.demo-out, .doc) .callout { margin: .7em 0; padding: 10px 14px; border-radius: 8px; background: color-mix(in srgb, rgb(var(--callout-color, 2, 122, 255)) 11%, transparent); }
 :is(.demo-out, .doc) .callout-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: color-mix(in srgb, rgb(var(--callout-color, 2, 122, 255)) 72%, var(--ink)); }
