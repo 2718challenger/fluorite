@@ -47,7 +47,7 @@ function rememberVault(root) {
 }
 
 const ASSET_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
-async function loadVault(root, assets) {
+async function loadVault(root, assets, folders) {
   const out = [];
   async function walk(dir, prefix) {
     let entries;
@@ -55,7 +55,7 @@ async function loadVault(root, assets) {
     for (const ent of entries) {
       if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
       const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) await walk(full, prefix + ent.name + '/');
+      if (ent.isDirectory()) { if (folders) folders.push(prefix + ent.name); await walk(full, prefix + ent.name + '/'); }
       else if (assets && ent.isFile() && ASSET_RE.test(ent.name)) assets.push(prefix + ent.name);
       else if (ent.isFile() && /\.(md|markdown)$/i.test(ent.name)) {
         const [content, st] = await Promise.all([fsp.readFile(full, 'utf8'), fsp.stat(full)]);
@@ -131,10 +131,10 @@ function registerIpc() {
 
   ipcMain.handle('vault:load', async (e, root) => {
     const r = resolveInVault(root, '');
-    const assets = [];
-    const notes = await loadVault(r, assets);
+    const assets = [], folders = [];
+    const notes = await loadVault(r, assets, folders);
     rememberVault(r);
-    return { notes, assets };
+    return { notes, assets, folders };
   });
 
   ipcMain.handle('vault:write', async (e, root, rel, content) => {
@@ -189,6 +189,13 @@ function registerIpc() {
     const b = resolveInVault(root, to);
     if (a === path.resolve(root)) throw new Error('보관함 폴더 자체는 옮길 수 없습니다.');
     await renameSafe(a, b, '같은 이름의 폴더가 이미 있습니다.');   // 그림 등 다른 파일도 함께 옮겨진다
+  });
+
+  // 빈 폴더 만들기 (빈 폴더의 이름을 바꿀 때)
+  ipcMain.handle('vault:makeDir', async (e, root, rel) => {
+    const full = resolveInVault(root, rel);
+    if (full === path.resolve(root)) return;
+    await fsp.mkdir(full, { recursive: true });
   });
 
   ipcMain.handle('vault:removeDir', async (e, root, rel) => {
