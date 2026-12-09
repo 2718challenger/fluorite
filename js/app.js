@@ -1028,6 +1028,7 @@
     async restore(rec) {
       let target = rec.path;
       if (files.has(target)) target = uniquePath(folderOf(rec.path), baseName(rec.path) + ' (되살림)');
+      expandTo(target);
       await createFile(target, rec.content);
       await this.remove(rec.id);
       rebuildIndex(); renderAll();
@@ -1896,8 +1897,9 @@
       if (!newNote) return;
       const parts = note.split('/').map(cleanName).filter(Boolean);
       const name = parts.pop() || '제목 없음';
-      path = uniquePath(parts.join('/'), name);
-      createFile(path, '').then(() => { open(path, { newTab: inNewTab }); notice(`새 노트 “${name}”을(를) 만들었습니다.`); });
+      path = uniquePath(parts.length ? parts.join('/') : newNoteFolder(), name);
+      expandTo(path);
+      createFile(path, '').then(() => { open(path, { newTab: inNewTab }); notice(`새 노트 “${name}”을(를) 만들었습니다` + (folderOf(path) ? ` (${folderOf(path)} 폴더)` : '') + '.'); });
       return;
     }
     open(path, { heading, newTab: inNewTab });
@@ -4112,11 +4114,24 @@
     });
   }
 
-  function newNote(folder) {
+  // 새 노트를 만들 폴더 (설정 → 새 노트 · 첨부 → 새 노트 위치)
+  function newNoteFolder() {
     const loc = settings.newNoteLocation || 'current';
     const fixed = (settings.newNoteFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
-    const where = folder != null ? folder : loc === 'root' ? '' : loc === 'folder' ? fixed : (current ? folderOf(current) : '');
+    return loc === 'root' ? '' : loc === 'folder' ? fixed : (current ? folderOf(current) : '');
+  }
+  // 파일 목록에서 그 경로가 보이게 위 폴더들을 펼친다 (새로 만들거나 옮긴 노트가 접힌 폴더 속에 숨지 않게)
+  function expandTo(path, { self = false } = {}) {
+    const parts = path.split('/');
+    const upto = self ? parts.length : parts.length - 1;
+    const open = new Set(); for (let i = 1; i <= upto; i++) open.add(parts.slice(0, i).join('/'));
+    const next = settings.collapsed.filter((f) => !open.has(f));
+    if (next.length !== settings.collapsed.length) { settings.collapsed = next; saveSettings(); }
+  }
+  function newNote(folder) {
+    const where = folder != null ? folder : newNoteFolder();
     const path = uniquePath(where, newNoteName());
+    expandTo(path);
     createFile(path, '').then(() => { open(path); focusTitle(); });
   }
   // 새 노트 이름: {{YYYYMMDDHHmm}} 처럼 중괄호 안의 날짜 형식을 지금 시각으로 (Obsidian 의 고유 노트 · Zettelkasten)
@@ -4125,13 +4140,28 @@
     const name = String(settings.newNoteName || '제목 없음').replace(/\{\{([^{}]+)\}\}/g, (m, f) => formatDate(now, f.trim()));
     return cleanName(name) || '제목 없음';
   }
+  // 새 폴더: 빈 폴더를 만든다 (Obsidian 처럼 – 노트는 만들지 않는다)
   function newFolder(parent = '') {
-    ask('새 폴더 이름', '', (name) => {
+    ask('새 폴더 이름', '', async (name) => {
       name = name.split('/').map(cleanName).filter(Boolean).join('/');
       if (!name) return;
       const folder = parent ? parent + '/' + name : name;
-      newNote(folder);
+      if (knownFolders().has(folder) || Array.from(files.keys()).some((p) => p.startsWith(folder + '/'))) { notice('같은 이름의 폴더가 이미 있습니다.'); revealFolder(folder); return; }
+      if (vault.makeFolder) { try { await vault.makeFolder(folder); } catch (e) { notice('폴더를 만들지 못했습니다: ' + e.message, 6000); return; } }
+      keepFolder(folder);
+      expandTo(folder, { self: true });
+      settings.left = true; saveSettings();
+      renderView(); renderTree();
+      revealFolder(folder);
+      notice('폴더 “' + folder + '”를 만들었습니다. 노트를 끌어다 놓거나 오른쪽 클릭 → 이 폴더에 새 노트.', 5000);
     });
+  }
+  function revealFolder(folder) {
+    const n = el.tree.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(folder) + '"]');
+    if (!n) return;
+    treeTarget = { folder }; markTreeTarget();
+    n.scrollIntoView({ block: 'nearest' });
+    n.classList.add('is-flash'); setTimeout(() => n.classList.remove('is-flash'), 1200);
   }
   // 오늘의 노트 경로 (없으면 만든다) → Promise<경로>
   async function dailyPath() {
@@ -4146,7 +4176,7 @@
     const body = tpl ? fillTemplate(files.get(tpl).content.replace(/\{\{date\}\}/g, name), name) : '';
     return createFile(full, body);
   }
-  function dailyNote() { dailyPath().then((p) => { open(p); editor.focus(); }); }
+  function dailyNote() { dailyPath().then((p) => { expandTo(p); open(p); editor.focus(); }); }
 
   /* 빠른 메모 – 쓰던 일을 멈추지 않고 한 줄 적어 오늘의 노트 끝에 “- 시각 내용” 으로 덧붙인다
    *   앱 안: Ctrl+Alt+N. Windows 앱은 앱이 뒤에 있어도 같은 단축키로 작은 창이 뜬다 (electron/quick.html) */
@@ -4204,15 +4234,32 @@
   }
   async function commitTitle() {
     if (!current) return;
-    const name = cleanName(el.title.value);
-    if (!name || name === baseName(current)) { el.title.value = baseName(current); return; }
+    // “과목/국어” 처럼 / 를 쓰면 지금 폴더 아래의 하위 폴더로 옮긴다 (폴더 이름 바꾸기 · 새 폴더와 같게)
+    const parts = el.title.value.split('/').map(cleanName).filter(Boolean);
+    const name = parts.pop() || '';
+    const sub = parts.join('/');
+    if (!name || (name === baseName(current) && !sub)) { el.title.value = baseName(current); return; }
     const folder = folderOf(current);
-    const to = (folder ? folder + '/' : '') + name + '.md';
+    const dir = [folder, sub].filter(Boolean).join('/');
+    const to = (dir ? dir + '/' : '') + name + '.md';
     const from = current;
+    if (sub) expandTo(to);
     const pr = renamePath(from, to, { updateLinks: settings.updateLinks !== false });
-    if (current === to) { el.title.value = name; el.titleRead.textContent = name; sizeTitle(); renderAll(); }
+    if (current === to) { el.title.value = name; el.titleRead.textContent = name; sizeTitle(); afterPointer(renderAll); }
     else el.title.value = baseName(current);
     await pr;
+  }
+  // 마우스 · 손가락을 누르고 있는 동안 목록을 다시 그리면 누른 항목이 바뀌어 그 누름(click)이 사라진다 – 뗀 뒤에 그린다
+  let pointerIsDown = false;
+  document.addEventListener('pointerdown', () => { pointerIsDown = true; }, true);
+  ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => setTimeout(() => { pointerIsDown = false; }, 0), true));
+  function afterPointer(fn) {
+    if (!pointerIsDown) { fn(); return; }
+    let done = false;
+    const go = () => { if (done) return; done = true; document.removeEventListener('pointerup', go, true); document.removeEventListener('pointercancel', go, true); setTimeout(fn, 0); };
+    document.addEventListener('pointerup', go, true);
+    document.addEventListener('pointercancel', go, true);
+    setTimeout(go, 2000);
   }
   function askDelete(path) {
     if (!path) return;
@@ -6423,7 +6470,7 @@
       const to = (folder ? folder + '/' : '') + drag.path.split('/').pop();
       if (files.has(to) || hasPathCI(to, drag.path)) { notice(where + '에 같은 이름의 노트가 이미 있습니다.'); return; }
       await flush(drag.path);
-      if (await renamePath(drag.path, to)) { renderAll(); notice('“' + baseName(to) + '” 노트를 ' + where + '(으)로 옮겼습니다.'); }
+      if (await renamePath(drag.path, to)) { expandTo(to); renderAll(); notice('“' + baseName(to) + '” 노트를 ' + where + '(으)로 옮겼습니다.'); }
       return;
     }
     const from = drag.folder, to = (folder ? folder + '/' : '') + from.split('/').pop();
@@ -6441,9 +6488,10 @@
     }
     moveKnownFolder(from, to);
     fixFolderAssetLinks(from, to);
-    // 접어 둔 폴더 상태도 새 경로로
+    // 접어 둔 폴더 상태도 새 경로로, 옮겨 간 곳은 펼친다
     settings.collapsed = settings.collapsed.map((c) => (c === from || c.startsWith(from + '/') ? to + c.slice(from.length) : c));
     saveSettings();
+    expandTo(to);
     renderAll();
     notice('“' + from.split('/').pop() + '” 폴더를 ' + where + '(으)로 옮겼습니다.');
   }
