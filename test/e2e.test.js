@@ -1701,6 +1701,20 @@ const url = require('url');
   assert.deepStrictEqual(await p.evaluate(() => Array.from(document.querySelectorAll('.cm-content .cm-fl-link-widget a[href], .cm-content .cm-fl-link')).map((a) => a.getAttribute('href') || a.dataset.flUrl)), ['https://a.b', 'https://c.d', 'https://e.f'], '편집기의 링크');
   ok('문법 겹쳐 쓰기(조사 붙은 굵게 · 취소선 안 형광펜 · 첨자 안 굵게 · 굵게 안 태그 · 별칭 서식)와 아래 · 위아래 루비가 편집기와 읽기 보기에서, 아래 읽기 표기 명령');
 
+  // 자동완성: 기본 글자 아이콘(🔑 𝑡 ƒ 𝐶) 대신 앱의 선 아이콘 · 형광펜은 색 동그라미, 줄 맨 앞에서 연 목록도 화면에 보임
+  {
+    await p.evaluate(async () => { await fluorite.createFile('자동완성 아이콘.md', '첫 줄\n\n'); fluorite.open('자동완성 아이콘.md'); fluorite.runCommand('view:edit'); });
+    await p.waitForTimeout(300);
+    const look = [];
+    for (const t of ['```', '/', '[[', '=={', '> [!']) {
+      await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '첫 줄\n\n' }, selection: { anchor: 5 } }); v.focus(); });
+      await p.keyboard.type(t, { delay: 40 }); await p.waitForTimeout(500);
+      look.push(await p.evaluate(() => { const tip = document.querySelector('.cm-tooltip-autocomplete'); return tip && { old: tip.querySelectorAll('.cm-completionIcon').length, mine: tip.querySelectorAll('.cm-fl-cicon svg, .cm-fl-cicon.is-color').length > 0, shown: tip.getBoundingClientRect().top > 0 }; }));
+      await p.keyboard.press('Escape');
+    }
+    assert.ok(look.every((x) => x && x.old === 0 && x.mine && x.shown), JSON.stringify(look));
+    ok('자동완성 목록(```언어 · / 명령 · [[링크 · 형광펜 색 · 콜아웃)이 앱의 선 아이콘으로, 줄 맨 앞에서 연 목록도 화면에 보임');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
