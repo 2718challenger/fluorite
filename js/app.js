@@ -3123,10 +3123,11 @@
   }
 
   function showMenu(x, y, items) {
+    const anyIcon = items.some((it) => it && it.icon);
     el.menu.innerHTML = items.map((it, i) => {
       if (it === '-') return '<div class="menu-sep"></div>';
       if (it.label && !it.run) return '<div class="menu-label">' + esc(it.label) + '</div>';
-      return '<button class="menu-item' + (it.danger ? ' is-danger' : '') + '" data-i="' + i + '">' + (it.icon ? flIcon(it.icon, 15) : '') +
+      return '<button class="menu-item' + (it.danger ? ' is-danger' : '') + '" data-i="' + i + '">' + (it.icon ? flIcon(it.icon, 15) : anyIcon ? '<span class="menu-icon-gap"></span>' : '') +
         '<span>' + esc(it.title) + '</span>' + (it.checked ? '<span class="check">' + flIcon('check', 14) + '</span>' : '') + '</button>';
     }).join('');
     showNode(el.menu);

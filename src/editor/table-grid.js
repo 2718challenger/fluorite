@@ -8,6 +8,11 @@ import { WidgetType, EditorView } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
 import { splitRow, editTable } from './table-edit.js';
 
+// Obsidian 표 편집기의 손잡이 · + 막대 아이콘 (Lucide grip · plus)
+const SVG = (d) => '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const GRIP_V = SVG('<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>');
+const GRIP_H = SVG('<circle cx="5" cy="9" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="19" cy="9" r="1"/><circle cx="5" cy="15" r="1"/><circle cx="12" cy="15" r="1"/><circle cx="19" cy="15" r="1"/>');
+const PLUS = SVG('<path d="M5 12h14M12 5v14"/>');
 const DELIM_CELL = /^\s*:?-+:?\s*$/;
 
 // contenteditable="plaintext-only" 를 쓸 수 있으면 붙여 넣은 서식이 칸에 들어오지 않는다
@@ -125,10 +130,10 @@ class GridState {
     }
     h += '</table></div>';
     if (!this.readOnly) {
-      h += '<div class="cm-fl-tgrip is-row" role="button" aria-label="행 메뉴 (끌어서 옮기기)" title="행: 누르면 메뉴, 끌면 옮기기"></div>' +
-        '<div class="cm-fl-tgrip is-col" role="button" aria-label="열 메뉴 (끌어서 옮기기)" title="열: 누르면 메뉴, 끌면 옮기기"></div>' +
-        '<div class="cm-fl-tadd is-col" role="button" aria-label="열 더하기" title="열 더하기">+</div>' +
-        '<div class="cm-fl-tadd is-row" role="button" aria-label="행 더하기" title="행 더하기">+</div>' +
+      h += '<div class="cm-fl-tgrip is-row" role="button" aria-label="행 메뉴 (끌어서 옮기기)" title="행: 누르면 메뉴, 끌면 옮기기">' + GRIP_V + '</div>' +
+        '<div class="cm-fl-tgrip is-col" role="button" aria-label="열 메뉴 (끌어서 옮기기)" title="열: 누르면 메뉴, 끌면 옮기기">' + GRIP_H + '</div>' +
+        '<div class="cm-fl-tadd is-col" role="button" aria-label="열 더하기" title="열 더하기">' + PLUS + '</div>' +
+        '<div class="cm-fl-tadd is-row" role="button" aria-label="행 더하기" title="행 더하기">' + PLUS + '</div>' +
         '<div class="cm-fl-tdrop" hidden></div>';
     }
     this.dom.innerHTML = h;
@@ -380,29 +385,29 @@ class GridState {
   rowItems(r) {
     const last = this.model.body.length;
     return [
-      r > 0 && { title: '위에 행 넣기', icon: 'plus', run: () => this.insertRow(r) },
-      { title: '아래에 행 넣기', icon: 'plus', run: () => this.insertRow(r + 1) },
-      r > 0 && { title: '행 복제', icon: 'file-plus', run: () => this.dupRow(r) },
-      r > 1 && { title: '행을 위로', run: () => this.moveRow(r, r - 1) },
-      r > 0 && r < last && { title: '행을 아래로', run: () => this.moveRow(r, r + 1) },
+      r > 0 && { title: '위에 행 넣기', icon: 'row-insert-top', run: () => this.insertRow(r) },
+      { title: '아래에 행 넣기', icon: 'row-insert-bottom', run: () => this.insertRow(r + 1) },
+      r > 0 && { title: '행 복제', icon: 'copy', run: () => this.dupRow(r) },
+      r > 1 && { title: '행을 위로', icon: 'arrow-up', run: () => this.moveRow(r, r - 1) },
+      r > 0 && r < last && { title: '행을 아래로', icon: 'arrow-down', run: () => this.moveRow(r, r + 1) },
       r > 0 && { title: '행 지우기', icon: 'trash', danger: true, run: () => this.delRow(r) }
     ];
   }
   colItems(c) {
     const a = this.model.align[c] || '';
     return [
-      { title: '왼쪽에 열 넣기', icon: 'plus', run: () => this.insertCol(c) },
-      { title: '오른쪽에 열 넣기', icon: 'plus', run: () => this.insertCol(c + 1) },
-      { title: '열 복제', icon: 'file-plus', run: () => this.dupCol(c) },
+      { title: '왼쪽에 열 넣기', icon: 'col-insert-left', run: () => this.insertCol(c) },
+      { title: '오른쪽에 열 넣기', icon: 'col-insert-right', run: () => this.insertCol(c + 1) },
+      { title: '열 복제', icon: 'copy', run: () => this.dupCol(c) },
       c > 0 && { title: '열을 왼쪽으로', icon: 'arrow-left', run: () => this.moveCol(c, c - 1) },
       c < this.model.cols - 1 && { title: '열을 오른쪽으로', icon: 'arrow-right', run: () => this.moveCol(c, c + 1) },
       '-',
-      { title: '왼쪽 정렬', checked: a === 'left', run: () => this.alignCol(c, 'left') },
-      { title: '가운데 정렬', checked: a === 'center', run: () => this.alignCol(c, 'center') },
-      { title: '오른쪽 정렬', checked: a === 'right', run: () => this.alignCol(c, 'right') },
+      { title: '왼쪽 정렬', icon: 'align-left', checked: a === 'left', run: () => this.alignCol(c, 'left') },
+      { title: '가운데 정렬', icon: 'align-center', checked: a === 'center', run: () => this.alignCol(c, 'center') },
+      { title: '오른쪽 정렬', icon: 'align-right', checked: a === 'right', run: () => this.alignCol(c, 'right') },
       '-',
-      this.model.body.length > 1 && { title: '오름차순 정렬 (가→하, 1→9)', run: () => this.sortCol(c, 1) },
-      this.model.body.length > 1 && { title: '내림차순 정렬 (하→가, 9→1)', run: () => this.sortCol(c, -1) },
+      this.model.body.length > 1 && { title: '오름차순 정렬 (가→하, 1→9)', icon: 'sort-asc', run: () => this.sortCol(c, 1) },
+      this.model.body.length > 1 && { title: '내림차순 정렬 (하→가, 9→1)', icon: 'sort-desc', run: () => this.sortCol(c, -1) },
       this.model.cols > 1 && { title: '열 지우기', icon: 'trash', danger: true, run: () => this.delCol(c) }
     ];
   }

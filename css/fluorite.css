@@ -663,42 +663,44 @@ textarea.inline-title { resize: none; overflow: hidden; }
   background: var(--bg-secondary); color: var(--text-normal); font: var(--font-ui-smaller) var(--font-interface); line-height: 1.4; white-space: nowrap;
 }
 .cm-fl-image-embed:not(.is-resizing) .cm-fl-img-handle[data-size]::after { display: none; }
-/* 표 격자 편집 (Obsidian 식) – 칸을 눌러 바로 고친다 */
-.cm-fl-table.cm-fl-tgrid { position: relative; overflow: visible; padding: 10px 0 22px 0; cursor: default; }
-.cm-fl-tgrid .cm-fl-tscroll { overflow-x: auto; max-width: 100%; }
+/* 표 격자 편집 – Obsidian 표 편집기 모양 (칸을 눌러 바로 고친다)
+   선택 칸: 강조색 2px 둥근 테두리 · 손잡이: 투명 바탕의 흐린 점 여섯 개 · + 막대: 표 바깥의 얇은 테두리 막대 */
+.cm-fl-table.cm-fl-tgrid { position: relative; overflow: visible; padding: 12px 0 26px 0; cursor: default; }
+.cm-fl-tgrid .cm-fl-tscroll { overflow-x: auto; max-width: 100%; padding: 2px 0 2px 2px; margin-left: -2px; }
 .cm-fl-tgrid.markdown-preview table { display: table; margin: 0; overflow: visible; }
 .cm-fl-tgrid th, .cm-fl-tgrid td { position: relative; cursor: text; vertical-align: top; }
-.cm-fl-tgrid :is(th, td).is-active { box-shadow: inset 0 0 0 2px var(--text-accent, hsl(var(--accent-h), var(--accent-s), var(--accent-l))); }
-.cm-fl-tcell { min-height: 1.5em; min-width: 1.5em; outline: none; white-space: pre-wrap; word-break: break-word; }
-.cm-fl-tcell.is-editing { font-family: var(--font-mono); font-size: .92em; caret-color: var(--text-accent, currentColor); }
+.cm-fl-tgrid :is(th, td).is-active::after {
+  content: ''; position: absolute; inset: -1px; z-index: 1; pointer-events: none;
+  border: 2px solid var(--accent); border-radius: 4px;
+}
+.cm-fl-tcell { min-height: 1.3em; min-width: 1ch; outline: none; white-space: pre-wrap; word-break: break-word; }
+.cm-fl-tcell.is-editing { caret-color: var(--text-normal); }
 .cm-fl-tcell > :first-child { margin-top: 0; }
 .cm-fl-tgrip, .cm-fl-tadd {
-  position: absolute; z-index: 2; display: none; user-select: none; -webkit-user-select: none; touch-action: none;
-  color: var(--text-muted); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-s);
+  position: absolute; z-index: 2; display: none; align-items: center; justify-content: center;
+  user-select: none; -webkit-user-select: none; touch-action: none;
+  color: var(--text-faint); background: var(--bg-primary); border-radius: 4px;
 }
-.cm-fl-tgrid.has-grips .cm-fl-tgrip, .cm-fl-tgrid:hover .cm-fl-tadd { display: block; }
+.cm-fl-tgrip svg, .cm-fl-tadd svg { display: block; pointer-events: none; }
+.cm-fl-tgrid.has-grips .cm-fl-tgrip { display: flex; }
+.cm-fl-tgrid:hover .cm-fl-tadd { display: flex; }
 .cm-fl-tgrid.is-dragging .cm-fl-tadd { display: none; }
 .cm-fl-tgrip { cursor: grab; }
-.cm-fl-tgrip:hover, .cm-fl-tadd:hover { color: var(--text-normal); background: var(--bg-hover); }
-.cm-fl-tgrip.is-row { width: 12px; height: 22px; transform: translate(-50%, -50%); }
-.cm-fl-tgrip.is-col { width: 22px; height: 12px; transform: translate(-50%, -50%); }
-/* 손잡이의 점 여섯 개 */
-.cm-fl-tgrip::before {
-  content: ''; position: absolute; inset: 0; margin: auto; width: 6px; height: 10px;
-  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 3px 3.5px;
-}
-.cm-fl-tgrip.is-col::before { width: 10px; height: 6px; background-size: 3.5px 3px; }
-.cm-fl-tadd { font: 600 12px/1 var(--font-interface); text-align: center; cursor: pointer; opacity: .75; }
-.cm-fl-tadd.is-col { width: 14px; }
-.cm-fl-tadd.is-row { height: 14px; }
-.cm-fl-tgrid:hover .cm-fl-tadd { display: flex; align-items: center; justify-content: center; }
+.cm-fl-tgrip:hover { color: var(--text-muted); background: var(--bg-hover); }
+.cm-fl-tgrip:active, .cm-fl-tgrid.is-dragging .cm-fl-tgrip { cursor: grabbing; color: var(--text-on-accent, #fff); background: var(--accent); }
+.cm-fl-tgrip.is-row { width: 14px; height: 22px; transform: translate(-50%, -50%); }
+.cm-fl-tgrip.is-col { width: 22px; height: 14px; transform: translate(-50%, -50%); }
+.cm-fl-tadd { cursor: pointer; background: transparent; border: 1px solid var(--table-border, var(--border)); }
+.cm-fl-tadd:hover { color: var(--text-muted); background: var(--bg-hover); }
+.cm-fl-tadd.is-col { width: 16px; }
+.cm-fl-tadd.is-row { height: 16px; }
 .cm-fl-tgrid.is-dragging { user-select: none; }
 .cm-fl-tgrid .is-drag-src { opacity: .45; }
-.cm-fl-tdrop { position: absolute; z-index: 3; background: var(--text-accent, hsl(var(--accent-h), var(--accent-s), var(--accent-l))); border-radius: 2px; pointer-events: none; }
+.cm-fl-tdrop { position: absolute; z-index: 3; background: var(--accent); border-radius: 2px; pointer-events: none; }
 @media (pointer: coarse) {
-  .cm-fl-tgrip.is-row { width: 18px; height: 30px; }
-  .cm-fl-tgrip.is-col { width: 30px; height: 18px; }
-  .cm-fl-tgrid .cm-fl-tadd { display: flex; align-items: center; justify-content: center; opacity: .55; }
+  .cm-fl-tgrip.is-row { width: 20px; height: 30px; }
+  .cm-fl-tgrip.is-col { width: 30px; height: 20px; }
+  .cm-fl-tgrid .cm-fl-tadd { display: flex; opacity: .7; }
   .cm-fl-tadd.is-row { height: 22px; }
   .cm-fl-tadd.is-col { width: 22px; }
 }
@@ -1023,6 +1025,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 .menu-item.is-danger { color: var(--red); }
 .menu-item.is-danger .svg-icon { color: currentColor; }
 .menu-item .check { margin-left: auto; color: var(--text-accent); }
+.menu-icon-gap { width: 16px; flex: none; }
 .menu-sep { height: 1px; background: var(--border); margin: 4px -6px; }
 .menu-label { font-size: var(--font-ui-smaller); color: var(--text-muted); padding: 4px 10px; }
 
