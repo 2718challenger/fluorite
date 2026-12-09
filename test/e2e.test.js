@@ -1425,6 +1425,61 @@ const url = require('url');
   await p.evaluate(() => fluorite.runCommand('edit:copy-hwp-eq')); await p.waitForTimeout(100);
   assert.strictEqual(await p.evaluate(() => window.__clip), 'a x ^{2} + b x + c = 0', '커서 아래 수식을 한글 수식으로 복사');
   ok('한글(.hwpx) 내보내기: 제목·목록·표·수식(한글 수식 개체·상자 크기), 못 바꾼 수식은 글자로 남기고 알림, 커서 아래 수식을 한글 수식으로 복사');
+  // 한글(.hwpx) 가져오기: 방금 내보낸 문서를 다시 노트로 (제목 · 수식 · 목록 · 표)
+  {
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => fluorite.runCommand('import:hwpx'))]);
+    await chooser.setFiles({ name: '되가져오기.hwpx', mimeType: 'application/hwp+zip', buffer: hwpx });
+    await p.waitForFunction(() => fluorite.files().has('되가져오기.md') || [...fluorite.files().keys()].some((k) => k.endsWith('/되가져오기.md')), null, { timeout: 5000 });
+    const back = await p.evaluate(() => { const k = [...fluorite.files().keys()].find((x) => /(^|\/)되가져오기\.md$/.test(x)); return { k, md: fluorite.files().get(k).content, cur: fluorite.current }; });
+    for (const want of ['# 근의 공식', '$a x^{2} + b x + c = 0$', '$$\nx = \\frac{- b \\pm \\sqrt{b^{2} - 4 a c}}{2 a}\n$$', '- **굵게** 항목', '| 기호 | 수식 |', '| 합 | $\\sum_{i = 1}^{n} i$ |'])
+      assert.ok(back.md.includes(want), '되가져온 노트에: ' + want + '\n' + back.md);
+    assert.ok(back.cur === back.k, '가져온 노트를 엶');
+    // 한글 프로그램이 만든 것처럼: 개요 스타일 · 글머리 문단 · 합친 칸 · 각주 · 고정폭 · 음영 · 위첨자
+    const md2 = await p.evaluate(() => {
+      const NS = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"';
+      const enc = (x) => new TextEncoder().encode(x);
+      const cp = (id, inner, o) => '<hh:charPr id="' + id + '" height="1000" shadeColor="' + ((o && o.shade) || 'none') + '"><hh:fontRef hangul="' + ((o && o.font) || 0) + '" latin="' + ((o && o.font) || 0) + '"/>' + inner + '<hh:underline type="' + (o && o.u ? 'BOTTOM' : 'NONE') + '"/><hh:strikeout shape="NONE"/></hh:charPr>';
+      const pp = (id, head, level, left) => '<hh:paraPr id="' + id + '"><hh:heading type="' + head + '" level="' + level + '"/><hh:margin><hc:left value="' + (left || 0) + '"/></hh:margin></hh:paraPr>';
+      const header = '<hh:head ' + NS + '><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕"/><hh:font id="1" face="굴림체"/></hh:fontface><hh:fontface lang="LATIN"><hh:font id="0" face="함초롬바탕"/><hh:font id="1" face="Consolas"/></hh:fontface></hh:fontfaces>' +
+        cp(0, '') + cp(1, '<hh:bold/>') + cp(2, '<hh:italic/>', { u: 1 }) + cp(3, '', { font: 1 }) + cp(4, '', { shade: '#FFFF00' }) + cp(5, '<hh:supscript/>') +
+        pp(0, 'NONE', 0) + pp(1, 'OUTLINE', 0) + pp(2, 'BULLET', 0, 1000) + pp(3, 'BULLET', 1, 3000) +
+        '<hh:style id="0" name="바탕글" paraPrIDRef="0"/><hh:style id="1" name="개요 1" engName="Outline 1" paraPrIDRef="1"/><hh:style id="2" name="개요 2" engName="Outline 2" paraPrIDRef="1"/></hh:head>';
+      const run = (c, t) => '<hp:run charPrIDRef="' + c + '"><hp:t>' + t + '</hp:t></hp:run>';
+      const P = (st, pa, r) => '<hp:p paraPrIDRef="' + pa + '" styleIDRef="' + st + '">' + r + '</hp:p>';
+      const tc = (r, c, t, cs) => '<hp:tc><hp:subList>' + P(0, 0, run(0, t)) + '</hp:subList><hp:cellAddr colAddr="' + c + '" rowAddr="' + r + '"/><hp:cellSpan colSpan="' + (cs || 1) + '" rowSpan="1"/></hp:tc>';
+      const sec = '<hs:sec ' + NS + '>' + P(1, 1, run(0, '서론')) + P(2, 1, run(0, '배경')) +
+        P(0, 0, run(1, '굵은 글') + run(0, ', ') + run(2, '기울인 밑줄') + run(0, ', ') + run(3, 'print(x)') + run(0, ', ') + run(4, '형광') + run(0, ' E=mc') + run(5, '2') + run(0, ' *별표*')) +
+        P(0, 2, run(0, '사과')) + P(0, 3, run(0, '작은 사과')) +
+        P(0, 0, '<hp:run charPrIDRef="0"><hp:tbl rowCnt="2" colCnt="3"><hp:tr>' + tc(0, 0, '과목') + tc(0, 1, '점수') + tc(0, 2, 'a | b') + '</hp:tr><hp:tr>' + tc(1, 0, '수학') + tc(1, 1, '95', 2) + '</hp:tr></hp:tbl></hp:run>') +
+        P(0, 0, run(0, '글') + '<hp:run charPrIDRef="0"><hp:ctrl><hp:footNote><hp:subList>' + P(0, 0, run(0, '각주 내용')) + '</hp:subList></hp:footNote></hp:ctrl></hp:run>') + '</hs:sec>';
+      return FluoriteHwpxImport.toMarkdown([{ name: 'mimetype', data: enc('application/hwp+zip') }, { name: 'Contents/header.xml', data: enc(header) }, { name: 'Contents/section0.xml', data: enc(sec) }]).markdown;
+    });
+    assert.strictEqual(md2, '# 서론\n\n## 배경\n\n**굵은 글**, *++기울인 밑줄++*, `print(x)`, ==형광== E=mc^2^ \\*별표\\*\n\n- 사과\n    - 작은 사과\n\n| 과목 | 점수 | a \\| b |\n| --- | --- | --- |\n| 수학 | 95 |   |\n\n글[^1]\n\n[^1]: 각주 내용\n', md2);
+    ok('한글(.hwpx) 가져오기: 내보낸 문서 되가져오기(제목·수식·목록·표), 한글이 만든 문서의 개요·글머리·합친 칸·각주·고정폭·음영·첨자');
+  }
+  // 폴더 · 노트 색과 아이콘: 오른쪽 클릭 → 색 · 아이콘, 탭에도, 이름 바꾸기 · 지우기를 따라감
+  {
+    await p.evaluate(async () => { await fluorite.createFile('과목/수학.md', '수학'); await fluorite.createFile('과목/영어.md', '영어'); fluorite.open('과목/수학.md'); });
+    await p.waitForTimeout(200);
+    await p.click('.tree-item[data-folder="과목"]', { button: 'right' }); await p.click('.menu-item:has-text("색 · 아이콘")');
+    await p.click('.ts-pop .ts-color[data-c="blue"]'); await p.click('.ts-pop .ts-icon[data-i="sigma"]'); await p.keyboard.press('Escape');
+    await p.click('.tree-item[data-path="과목/수학.md"]', { button: 'right' }); await p.click('.menu-item:has-text("색 · 아이콘")');
+    await p.click('.ts-pop .ts-color[data-c="red"]'); await p.click('.ts-pop .ts-icon[data-i="calculator"]'); await p.click('.ts-pop .ts-done');
+    const ts = () => p.evaluate(() => {
+      const f = document.querySelector('.tree-item[data-folder="과목"]'), n = [...document.querySelectorAll('.tree-item.is-file')].find((x) => /수학|산수/.test(x.dataset.path));
+      const tab = document.querySelector('.tab.is-active .tab-icon');
+      return { f: f && f.dataset.tc + ':' + !!f.querySelector('.tree-icon svg'), n: n && n.dataset.path + ':' + n.dataset.tc + ':' + !!n.querySelector('.tree-icon'), color: n && getComputedStyle(n.querySelector('.name')).color, tab: tab && tab.dataset.tc };
+    });
+    let r = await ts();
+    assert.deepStrictEqual([r.f, r.n, r.color, r.tab], ['blue:true', '과목/수학.md:red:true', 'rgb(229, 72, 77)', 'red'], JSON.stringify(r));
+    await p.evaluate(async () => { await fluorite.rename('과목/수학.md', '과목/산수.md'); fluorite.open('과목/산수.md'); }); await p.waitForTimeout(200);
+    r = await ts();
+    assert.strictEqual(r.n, '과목/산수.md:red:true', '이름을 바꿔도 색 · 아이콘 유지: ' + JSON.stringify(r));
+    await p.evaluate(async () => { await fluorite.deletePath('과목/산수.md', { quiet: true }); await fluorite.createFile('과목/산수.md', '새'); fluorite.open('과목/산수.md'); }); await p.waitForTimeout(200);
+    r = await ts();
+    assert.ok(/:undefined:false$/.test(r.n), '지운 노트의 색은 남지 않음: ' + r.n);
+    ok('폴더 · 노트 색과 아이콘: 오른쪽 클릭으로 고르기, 탭 아이콘, 이름 바꾸기를 따라가고 지우면 사라짐');
+  }
 
   // 1.15: 처음 쓰는 분을 위한 사용 설명서, 파일 목록에서 끌어서 옮기기
   assert.ok(await p.evaluate(() => typeof window.FL_MANUAL === 'string' && window.FL_MANUAL.includes('수식(LaTeX) 처음 쓰기')), '사용 설명서 내용');

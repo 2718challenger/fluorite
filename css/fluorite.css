@@ -1622,3 +1622,24 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 .fl-timetable .fl-tt-break td { background: none; color: var(--text-muted); font-size: .85em; letter-spacing: .3em; }
 .fl-timetable td a { color: inherit; text-decoration: underline; }
 :root:not([data-theme="light"]) .fl-timetable td { filter: saturate(.9) brightness(.92); }
+
+/* 폴더 · 노트 색과 아이콘 (파일 목록 · 탭) */
+[data-tc="red"] { --tc: #e5484d; } [data-tc="orange"] { --tc: #e8833a; } [data-tc="yellow"] { --tc: #d4a017; } [data-tc="green"] { --tc: #30a46c; }
+[data-tc="cyan"] { --tc: #12a594; } [data-tc="blue"] { --tc: #3e7bfa; } [data-tc="purple"] { --tc: #8e4ec6; } [data-tc="pink"] { --tc: #d6409f; } [data-tc="gray"] { --tc: #8b8d98; }
+.tree-item[data-tc] > .name, .tree-item[data-tc] > .tree-icon, .tab-icon[data-tc] { color: var(--tc); }
+.tree-item.is-folder[data-tc] > .chev { color: var(--tc); opacity: .8; }
+.tree-icon { display: inline-flex; flex: none; margin-right: 4px; color: var(--text-muted); }
+.tree-item.is-folder .tree-icon { margin-left: 1px; }
+.tree-item.is-file .tree-icon { margin-left: -2px; }
+.ts-pop { width: 300px; padding: 8px; }
+.ts-title { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; font-weight: var(--bold-weight); color: var(--text-normal); border-bottom: 1px solid var(--border); margin-bottom: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ts-colors { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 6px; }
+.ts-color { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; background: var(--tc); display: grid; place-items: center; color: var(--text-muted); }
+.ts-color.is-none { background: transparent; border-color: var(--border); }
+.ts-color.is-on { box-shadow: 0 0 0 2px var(--bg-secondary), 0 0 0 4px var(--accent); }
+.ts-icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 2px 2px 6px; }
+.ts-icon { height: 30px; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text-muted); cursor: pointer; display: grid; place-items: center; }
+.ts-icon[data-tc] { color: var(--tc); }
+.ts-icon:hover { background: var(--bg-hover); color: var(--text-normal); }
+.ts-icon.is-on { background: hsla(var(--accent-h), var(--accent-s), var(--accent-l), .15); box-shadow: inset 0 0 0 1px var(--accent); }
+.ts-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 4px 2px; border-top: 1px solid var(--border); }
