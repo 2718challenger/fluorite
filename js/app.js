@@ -611,16 +611,20 @@
     if (!blob || blob.size >= f.size) return null;
     return { data: new Uint8Array(await blob.arrayBuffer()), w, h: hgt };
   }
+  // 노트 하나의 첨부 폴더 (설정 → 새 노트 · 첨부)
+  function attachDirFor(notePath) {
+    const sub = String(settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder).split('/').map(cleanName).filter(Boolean).join('/');
+    return settings.attachmentLocation === 'note' ? folderOf(notePath)
+      : settings.attachmentLocation === 'noteSub' ? [folderOf(notePath), sub || '첨부'].filter(Boolean).join('/')
+      : sub;
+  }
   async function attachFiles(list, pos, pasted) {
     if (!current) { notice('먼저 노트를 여세요.'); return; }
     if (!vault.writeBinary) {
       notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000);
       return;
     }
-    const sub = String(settings.attachmentFolder == null ? '첨부' : settings.attachmentFolder).split('/').map(cleanName).filter(Boolean).join('/');
-    const where = settings.attachmentLocation === 'note' ? folderOf(current)
-      : settings.attachmentLocation === 'noteSub' ? [folderOf(current), sub || '첨부'].filter(Boolean).join('/')
-      : sub;
+    const where = attachDirFor(current);
     const inserts = [];
     let shrunk = 0;
     for (const f of list) {
@@ -751,6 +755,8 @@
     clearTimeout(pending.get(from)); pending.delete(from);
     files.delete(from);
     files.set(to, f);
+    moveTreeStyle(from, to, false);
+    if (folderMap) moveTreeStyle(folderMap.from, folderMap.to, true);   // 폴더째 옮기면 폴더 색 · 아이콘도
     f.mtime = Date.now();
     settings.recentFiles = settings.recentFiles.map((p) => (p === from ? to : p));
     tabs.forEach((tb) => {
@@ -890,6 +896,7 @@
 
   async function deletePath(path, { quiet = false } = {}) {
     clearTimeout(pending.get(path)); pending.delete(path);
+    moveTreeStyle(path, null, false);
     const gone = files.get(path);
     let kept = false;
     if (gone) { try { await trash.put(path, gone.content); kept = !!gone.content.trim(); } catch (e) { /* 휴지통을 못 쓰는 환경 – 지우기는 그대로 */ } }
@@ -1791,7 +1798,7 @@
   function renderTabs() {
     el.tabBar.innerHTML = tabs.map((tb, i) =>
       '<div class="tab' + (i === activeTab ? ' is-active' : '') + '" data-tab="' + i + '" draggable="true" title="' + escAttr(tb.path || '새 탭') + '">' +
-      '<span class="tab-icon">' + flIcon(tb.path ? 'file' : 'file-plus', 14) + '</span>' +
+      (() => { const st = tb.path ? treeStyleOf(tb.path, false) : null; return '<span class="tab-icon"' + (st && st.c ? ' data-tc="' + st.c + '"' : '') + '>' + flIcon(st && st.i ? st.i : tb.path ? 'file' : 'file-plus', 14) + '</span>'; })() +
       '<span class="tab-title">' + esc(tb.path ? baseName(tb.path) : '새 탭') + '</span>' +
       '<button class="tab-close" data-close="' + i + '" title="탭 닫기">' + flIcon('x', 12) + '</button></div>').join('') +
       '<button class="tab-new icon-btn" data-cmd="tab:new" title="새 탭">' + flIcon('plus', 16) + '</button>';
@@ -2837,16 +2844,19 @@
       Array.from(node.folders.keys()).sort(cmp).forEach((name) => {
         const f = node.folders.get(name);
         const isOpen = !collapsed.has(f.path);
+        const fst = treeStyleOf(f.path, true);
         html += '<div class="tree-item is-folder' + (isOpen ? ' is-open' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
-          '" data-folder="' + escAttr(f.path) + '">' + flIcon('chevron', 14).replace('svg-icon', 'svg-icon chev') +
+          '" data-folder="' + escAttr(f.path) + '"' + (fst && fst.c ? ' data-tc="' + fst.c + '"' : '') + '>' + flIcon('chevron', 14).replace('svg-icon', 'svg-icon chev') +
+          (fst && fst.i ? '<span class="tree-icon">' + flIcon(fst.i, 14) + '</span>' : '') +
           '<span class="name">' + esc(name) + '</span></div>';
         if (isOpen) html += '<div class="tree-children" style="--depth:' + depth + '">' + draw(f, depth + 1) + '</div>';
       });
       const fs = settings.fileSort || 'name';
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
+        const pst = treeStyleOf(p, false);
         html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
-          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"><span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">' + flIcon('lock', 12) + '</span>' : '') + '</div>';
+          '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"' + (pst && pst.c ? ' data-tc="' + pst.c + '"' : '') + '>' + (pst && pst.i ? '<span class="tree-icon">' + flIcon(pst.i, 14) + '</span>' : '') + '<span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">' + flIcon('lock', 12) + '</span>' : '') + '</div>';
       });
       return html;
     };
@@ -2957,6 +2967,74 @@
     notice('“' + baseName(u.path) + '” 의 언급을 링크로 바꿨습니다.', 2000);
     renderRight();
     renderStatus();
+  }
+
+  /* 폴더 · 노트 색과 아이콘 – 보관함마다 따로 { 경로: { c: 색, i: 아이콘 } } (폴더는 "폴더/" 처럼 끝에 /) */
+  const TREE_COLORS = [['red', '빨강'], ['orange', '주황'], ['yellow', '노랑'], ['green', '초록'], ['cyan', '청록'], ['blue', '파랑'], ['purple', '보라'], ['pink', '분홍'], ['gray', '회색']];
+  const TREE_ICONS = ['folder', 'file', 'book', 'bookmark', 'star', 'heart', 'pencil', 'sigma', 'calculator', 'flask', 'atom', 'globe', 'languages', 'music', 'palette',
+    'lightbulb', 'graduation', 'briefcase', 'calendar', 'check-square', 'code', 'image', 'graph', 'table', 'history', 'leaf', 'lock', 'hash'];
+  const tsKey = (path, isFolder) => (isFolder ? path + '/' : path);
+  const treeStyles = () => ((settings.treeStyle || {})[vaultKey(vault)] || {});
+  const treeStyleOf = (path, isFolder) => treeStyles()[tsKey(path, isFolder)] || null;
+  function setTreeStyles(map) {
+    settings.treeStyle = Object.assign({}, settings.treeStyle, { [vaultKey(vault)]: map });
+    saveSettings();
+    renderTree(); renderTabs();
+  }
+  function setTreeStyle(path, isFolder, patch) {
+    const map = Object.assign({}, treeStyles()), k = tsKey(path, isFolder);
+    const next = Object.assign({}, map[k], patch);
+    Object.keys(next).forEach((x) => { if (!next[x]) delete next[x]; });
+    if (Object.keys(next).length) map[k] = next; else delete map[k];
+    setTreeStyles(map);
+  }
+  // 이름 바꾸기 · 옮기기 · 지우기를 따라간다 (폴더면 안의 항목 모두)
+  function moveTreeStyle(from, to, isFolder) {
+    const map = treeStyles();
+    if (!Object.keys(map).length) return;
+    const k = tsKey(from, isFolder), out = {};
+    let changed = false;
+    for (const [key, v] of Object.entries(map)) {
+      if (key === k || (isFolder && key.startsWith(k))) { changed = true; if (to != null) out[tsKey(to, isFolder) + key.slice(k.length)] = v; }
+      else out[key] = v;
+    }
+    if (changed) { settings.treeStyle = Object.assign({}, settings.treeStyle, { [vaultKey(vault)]: out }); saveSettings(); }
+  }
+  // 색 · 아이콘 고르기 (파일 목록 오른쪽 클릭 → “색 · 아이콘”)
+  function pickTreeStyle(path, isFolder, x, y) {
+    document.querySelectorAll('.ts-pop').forEach((n) => n.remove());
+    const pop = document.createElement('div');
+    pop.className = 'ts-pop menu';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', '색 · 아이콘');
+    const draw = () => {
+      const st = treeStyleOf(path, isFolder) || {};
+      pop.innerHTML = '<div class="ts-title">' + flIcon(st.i || (isFolder ? 'folder' : 'file'), 14) + '<span>' + esc(isFolder ? path.split('/').pop() : baseName(path)) + '</span></div>' +
+        '<div class="menu-label">색</div><div class="ts-colors">' +
+        '<button class="ts-color is-none' + (!st.c ? ' is-on' : '') + '" data-c="" title="색 없음" aria-label="색 없음">' + flIcon('x', 12) + '</button>' +
+        TREE_COLORS.map(([c, ko]) => '<button class="ts-color' + (st.c === c ? ' is-on' : '') + '" data-c="' + c + '" data-tc="' + c + '" title="' + ko + '" aria-label="' + ko + '"></button>').join('') + '</div>' +
+        '<div class="menu-label">아이콘</div><div class="ts-icons">' +
+        '<button class="ts-icon' + (!st.i ? ' is-on' : '') + '" data-i="" title="기본" aria-label="기본 아이콘">' + flIcon('x', 14) + '</button>' +
+        TREE_ICONS.map((i) => '<button class="ts-icon' + (st.i === i ? ' is-on' : '') + '" data-i="' + i + '" title="' + i + '" aria-label="' + i + '"' + (st.c ? ' data-tc="' + st.c + '"' : '') + '>' + flIcon(i, 16) + '</button>').join('') + '</div>' +
+        '<div class="ts-foot"><button class="mod-button ts-reset">모두 지우기</button><button class="mod-button mod-cta ts-done">닫기</button></div>';
+    };
+    draw();
+    pop.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-c]'), i = e.target.closest('[data-i]');
+      if (c) { setTreeStyle(path, isFolder, { c: c.dataset.c }); draw(); return; }
+      if (i) { setTreeStyle(path, isFolder, { i: i.dataset.i }); draw(); return; }
+      if (e.target.closest('.ts-reset')) { setTreeStyle(path, isFolder, { c: '', i: '' }); draw(); return; }
+      if (e.target.closest('.ts-done')) close();
+    });
+    const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); };
+    const outside = (e) => { if (!pop.contains(e.target)) close(); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.body.appendChild(pop);
+    const r = pop.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+    pop.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+    setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', onKey, true); }, 0);
+    return pop;
   }
 
   /* 북마크 (Obsidian Bookmarks) – 보관함마다 따로, 노트와 제목 */
@@ -3407,7 +3485,9 @@
     C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
     C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', when: () => !mobile, keywords: 'open folder directory disk vault' }),
     C('vault:backup', '보관함', '보관함 백업하기 (.zip 으로 내려받기)', backupVault, { icon: 'download', when: () => vault.kind === 'local', keywords: 'backup export zip 백업 내보내기 아이폰' }),
-    C('vault:import', '보관함', '백업·노트 가져오기 (.zip / .md)', importVault, { icon: 'upload', when: () => vault.kind === 'local', keywords: 'import restore zip 복원 가져오기 아이폰' }),
+    C('note:style', '노트', '이 노트의 색 · 아이콘 바꾸기', () => { const r = el.tree.querySelector('.tree-item.is-active'); const b = r ? r.getBoundingClientRect() : { right: 300, top: 120 }; pickTreeStyle(current, false, b.right + 4, b.top); }, { icon: 'palette', when: () => !!current, keywords: 'color icon folder style 색 아이콘 색깔 꾸미기 iconize' }),
+    C('import:hwpx', '파일', '한글 문서(.hwpx) 가져오기', importHwpx, { icon: 'upload', when: () => !!window.FluoriteHwpxImport, keywords: 'import hwp hwpx hangul hancom 한글 한컴 아래아 가져오기 변환' }),
+    C('vault:import', '보관함', '백업·노트 가져오기 (.zip / .md / .hwpx)', importVault, { icon: 'upload', when: () => vault.kind === 'local', keywords: 'import restore zip 복원 가져오기 아이폰' }),
     C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && !mobile && vault.kind !== 'local', keywords: 'browser local' }),
     C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
@@ -4260,11 +4340,61 @@
     try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
     catch (e) { try { return new TextDecoder('euc-kr').decode(bytes); } catch (e2) { return new TextDecoder().decode(bytes); } }
   }
+  /* 한글 문서(.hwpx) 가져오기 – 노트 하나로, 그림은 첨부 폴더에 (js/hwpx-import.js) */
+  async function importHwpxFile(f, { quiet = false } = {}) {
+    if (/\.hwp$/i.test(f.name)) { notice('“' + f.name + '”은(는) 옛 한글 형식(.hwp)입니다. 한글에서 “다른 이름으로 저장 → 파일 형식: HWPX”로 저장한 뒤 가져오세요.', 9000); return null; }
+    const ents = await unzip(new Uint8Array(await f.arrayBuffer()));
+    const loc = settings.newNoteLocation || 'current';
+    const fixed = (settings.newNoteFolder || '').split('/').map(cleanName).filter(Boolean).join('/');
+    const where = loc === 'root' ? '' : loc === 'folder' ? fixed : (current ? folderOf(current) : '');
+    const path = uniquePath(where, cleanName(f.name.replace(/\.hwpx$/i, '')) || '가져온 한글 문서');
+    const dir = attachDirFor(path), stem = baseName(path);
+    const canImg = !!vault.writeBinary;
+    const res = FluoriteHwpxImport.toMarkdown(ents, {
+      title: f.name.replace(/\.hwpx$/i, ''),
+      imageName: (i, ext) => {
+        let rel = (dir ? dir + '/' : '') + stem + ' 그림 ' + i + '.' + ext;
+        for (let k = 2; vault.assets && vault.assets.has(rel); k++) rel = (dir ? dir + '/' : '') + stem + ' 그림 ' + i + '-' + k + '.' + ext;
+        return rel;
+      }
+    });
+    let md = res.markdown;
+    if (canImg) {
+      for (const im of res.images) { if (!ATTACH_EXT.test(im.name)) continue; await vault.writeBinary(im.name, im.data); syncMarkDirty(im.name); }
+    } else if (res.images.length) {
+      md = md.replace(/!\[\[([^\]]+)\]\]/g, '[그림: $1]');
+    }
+    await createFile(path, md, { batch: quiet });
+    const s = res.stats, bits = [];
+    if (s.headings) bits.push('제목 ' + s.headings);
+    if (s.tables) bits.push('표 ' + s.tables);
+    if (s.equations) bits.push('수식 ' + s.equations);
+    if (s.images) bits.push('그림 ' + s.images + (canImg ? '' : '(브라우저 보관함이라 넣지 못함)'));
+    if (s.footnotes) bits.push('각주 ' + s.footnotes);
+    notice('한글 문서를 노트로 가져왔습니다: ' + baseName(path) + (bits.length ? ' (' + bits.join(' · ') + ')' : '') + (s.failed.length ? ' · 바꾸지 못한 수식 ' + s.failed.length + '개는 코드로 남김' : ''), 7000);
+    if (!quiet) { rebuildIndex(); renderAll(); open(path); }
+    return path;
+  }
+  function importHwpx() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.hwpx,.hwp,application/hwp+zip';
+    input.addEventListener('change', async () => {
+      let last = null;
+      for (const f of Array.from(input.files || [])) {
+        try { last = (await importHwpxFile(f, { quiet: true })) || last; } catch (e) { notice('“' + f.name + '”을(를) 가져오지 못했습니다: ' + e.message, 7000); }
+      }
+      rebuildIndex(); renderAll();
+      if (last) open(last);
+    });
+    input.click();
+  }
   function importVault() {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = '.zip,.md,.markdown,.txt,application/zip,text/markdown,text/plain';
+    input.accept = '.zip,.md,.markdown,.txt,.hwpx,application/zip,text/markdown,text/plain';
     input.addEventListener('change', async () => {
       const list = Array.from(input.files || []);
       let notes = 0, assets = 0, skipped = 0, last = null;
@@ -4274,6 +4404,7 @@
       };
       for (const f of list) {
         try {
+          if (/\.hwpx?$/i.test(f.name)) { const pth = await importHwpxFile(f, { quiet: true }); if (pth) { last = pth; notes++; } continue; }
           if (/\.zip$/i.test(f.name) || f.type === 'application/zip') {
             const ents = await unzip(new Uint8Array(await f.arrayBuffer()));
             // 모든 항목이 같은 폴더 하나 안에 있으면(“백업/노트.md”) 그 폴더는 벗긴다
@@ -6265,6 +6396,7 @@
         { title: '이름 바꾸기', icon: 'rename', run: () => { open(p); focusTitle(); } },
         { title: '같은 폴더에 새 노트', icon: 'file-plus', run: () => newNote(folderOf(p)) },
         { title: isBookmarked(p) ? '북마크 지우기' : '북마크', icon: 'bookmark', run: () => toggleBookmark(p) },
+        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(p, false, e.clientX, e.clientY) },
         { title: '노트 기록 보기', icon: 'history', run: () => openHistory(p) },
         '-',
         { title: '삭제', icon: 'trash', danger: true, run: () => askDelete(p) }
@@ -6275,6 +6407,7 @@
         { title: '이 폴더에 새 노트', icon: 'file-plus', run: () => newNote(f) },
         { title: '하위 폴더 만들기', icon: 'folder-plus', run: () => newFolder(f) },
         { title: '폴더 이름 바꾸기', icon: 'rename', run: () => renameFolder(f) },
+        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(f, true, e.clientX, e.clientY) },
         '-',
         { title: '폴더 삭제', icon: 'trash', danger: true, run: () => deleteFolder(f) }
       ]);
@@ -6319,6 +6452,7 @@
     confirmAsk('“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 첨부 파일 ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? ' (첨부 파일은 되살릴 수 없습니다)' : ''), '모두 삭제', async () => {
       for (const p of inside) await deletePath(p, { quiet: true });
       if (inside.length) notice('노트 ' + inside.length + '개를 휴지통으로 옮겼습니다.', 6000, { label: '휴지통 열기', run: openTrash });
+      moveTreeStyle(folder, null, true);
       if (vault.removeFolder) await vault.removeFolder(folder);
       renderAll();
     });
