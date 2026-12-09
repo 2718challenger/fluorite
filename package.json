@@ -1,7 +1,7 @@
 {
   "name": "fluorite",
   "productName": "Fluorite",
-  "version": "1.26.1",
+  "version": "1.26.2",
   "description": "Fluorite — Obsidian 감성의 마크다운 노트 앱",
   "author": "Fluorite",
   "license": "MIT",
@@ -20,6 +20,7 @@
     "test:site": "node test/site.test.js",
     "test:web": "node test/web.test.js",
     "test:app": "node test/app.test.js",
+    "test:files": "node test/files.test.js",
     "build:editor": "node tools/build-editor.js",
     "build:mobile": "node tools/build-mobile.js",
     "android:sync": "node tools/build-mobile.js && npx cap sync android",

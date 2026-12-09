@@ -226,6 +226,7 @@
     }
     async removeFolder(folder) {
       for (const k of [...this.assets.keys()]) if (k.startsWith(folder + '/')) await this.removeAsset(k);
+      return { removed: true, others: 0 };
     }
   }
   const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif',
@@ -305,13 +306,25 @@
       await dir.removeEntry(name, { recursive: true });
     }
     // 빈 폴더만 지운다 (그림 같은 다른 파일이 남아 있으면 그대로 둔다)
-    async removeFolder(folder) {
-      try {
-        const { dir, name } = await this.dirFor(folder, false);
-        const target = await dir.getDirectoryHandle(name);
-        const onlyDirs = async (d) => { for await (const [, h] of d.entries()) if (h.kind !== 'directory' || !(await onlyDirs(h))) return false; return true; };
-        if (await onlyDirs(target)) await dir.removeEntry(name, { recursive: true });
-      } catch (e) { /* 이미 없으면 무시 */ }
+    //   deep: 앱의 “폴더 삭제” – 그림 · PDF 도 지우고, 그 밖의 파일이 없으면 폴더도 지운다
+    async removeFolder(folder, { deep = false } = {}) {
+      let target, dir, name;
+      try { ({ dir, name } = await this.dirFor(folder, false)); target = await dir.getDirectoryHandle(name); } catch (e) { return { removed: true, others: 0 }; }
+      let others = 0;
+      const clean = async (d, pre) => {
+        for await (const [n, h] of d.entries()) {
+          if (h.kind === 'directory') await clean(h, pre + n + '/');
+          else if (deep && (ATTACH_RE.test(n) || /\.(md|markdown)$/i.test(n))) {
+            await d.removeEntry(n);
+            const k = folder + '/' + pre + n;
+            if (this.assets.has(k)) { URL.revokeObjectURL(this.assets.get(k)); this.assets.delete(k); }
+          } else others++;
+        }
+      };
+      try { await clean(target, ''); } catch (e) { /* 지우는 도중 바뀜 */ }
+      if (others) return { removed: false, others };
+      try { await dir.removeEntry(name, { recursive: true }); } catch (e) { return { removed: false, others }; }
+      return { removed: true, others: 0 };
     }
   }
 
@@ -343,7 +356,14 @@
       await native.vault.writeBinary(this.root, path, data);
       this.assets.set(path, null);
     }
-    removeFolder(folder) { return native.vault.removeDir(this.root, folder); }
+    async removeFolder(folder, { deep = false } = {}) {
+      if (deep && native.vault.trashDir) {
+        const r = await native.vault.trashDir(this.root, folder);
+        for (const k of [...this.assets.keys()]) if (k.startsWith(folder + '/')) this.assets.delete(k);
+        return r;
+      }
+      return native.vault.removeDir(this.root, folder);
+    }
   }
   // Android 앱: 문서/Fluorite 폴더 (권한이 없으면 앱 전용 저장소)를 보관함으로 쓴다
   const ATTACH_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
@@ -405,7 +425,23 @@
       const r = await this.fs.writeFile(this.opts(path, { data: btoa(bin), recursive: true }));
       this.assets.set(path, r.uri);
     }
-    async removeFolder(folder) { try { await this.fs.rmdir(this.opts(folder, { recursive: true })); } catch (e) { /* 없음 */ } }
+    async removeFolder(folder, { deep = false } = {}) {
+      let others = 0;
+      const clean = async (rel) => {
+        let list;
+        try { list = (await this.fs.readdir(this.opts(rel))).files; } catch (e) { return; }
+        for (const ent of list) {
+          const p = rel + '/' + ent.name;
+          if (ent.type === 'directory') await clean(p);
+          else if (deep && (ATTACH_RE.test(ent.name) || /\.(md|markdown)$/i.test(ent.name))) { try { await this.fs.deleteFile(this.opts(p)); this.assets.delete(p); } catch (e) { others++; } }
+          else others++;
+        }
+      };
+      await clean(folder);
+      if (others) return { removed: false, others };
+      try { await this.fs.rmdir(this.opts(folder, { recursive: true })); } catch (e) { /* 없음 */ }
+      return { removed: true, others: 0 };
+    }
     assetUrl(path) { const u = this.assets.get(path); return u ? mobile.Capacitor.convertFileSrc(u) : ''; }
   }
   // 폴더에 실제로 쓸 수 있는지 파일을 하나 써 보고 지워서 확인한다. 쓸 수 있으면 null, 아니면 오류 글
@@ -6477,13 +6513,20 @@
   });
   function renameFolder(folder) {
     ask('폴더의 새 이름', folder.split('/').pop(), async (name) => {
-      name = cleanName(name);
+      // “위/아래” 처럼 / 를 쓰면 하위 폴더로 (새 폴더 만들기와 같게)
+      name = name.split('/').map(cleanName).filter(Boolean).join('/');
       if (!name) return;
       const parent = folderOf(folder);
       const to = (parent ? parent + '/' : '') + name;
       if (to === folder) return;
+      if (to.startsWith(folder + '/')) { notice('폴더를 자기 안으로 옮길 수 없습니다.'); return; }
       const moving = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
-      if (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice('같은 이름의 폴더가 이미 있습니다.'); return; }
+      const sameCase = to.toLowerCase() === folder.toLowerCase();       // 대소문자만 바꾸기
+      if (!sameCase && (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/')))) { notice('같은 이름의 폴더가 이미 있습니다.'); return; }
+      const keepCollapsed = () => {
+        settings.collapsed = settings.collapsed.map((c) => (c === folder || c.startsWith(folder + '/') ? to + c.slice(folder.length) : c));
+        saveSettings();
+      };
       if (vault.renameFolder) {
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
@@ -6491,6 +6534,7 @@
         for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to } });
         fixFolderAssetLinks(folder, to);
         moveKnownFolder(folder, to);
+        keepCollapsed();
         renderAll();
         return;
       }
@@ -6499,6 +6543,7 @@
       fixFolderAssetLinks(folder, to);
       if (vault.removeFolder) await vault.removeFolder(folder);
       moveKnownFolder(folder, to);
+      keepCollapsed();
       renderAll();
     });
   }
@@ -6513,15 +6558,21 @@
   }
   function deleteFolder(folder) {
     const inside = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
-    // 그림·PDF 같은 첨부는 휴지통에 들어가지 않으므로 개수를 알린다
-    const assets = vault.assets && vault.kind !== 'native' && vault.kind !== 'fs' ? [...vault.assets.keys()].filter((k) => k.startsWith(folder + '/')).length : 0;
-    const question = inside.length || assets ? '“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 첨부 파일 ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? ' (첨부 파일은 되살릴 수 없습니다)' : '') : '빈 폴더 “' + folder + '”를 삭제할까요?';
+    // 폴더 안의 그림 · PDF 도 함께 지운다 – 데스크톱은 Windows 휴지통으로, 그 밖에는 되살릴 수 없다
+    const assets = vault.assets ? [...vault.assets.keys()].filter((k) => k.startsWith(folder + '/')).length : 0;
+    const where = vault.kind === 'native' ? ' (그림 · PDF 는 Windows 휴지통으로)' : ' (그림 · PDF 는 되살릴 수 없습니다)';
+    const question = inside.length || assets ? '“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 그림 · PDF ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? where : '') : '빈 폴더 “' + folder + '”를 삭제할까요?';
     confirmAsk(question, inside.length || assets ? '모두 삭제' : '삭제', async () => {
+      await flushAll();
       for (const p of inside) await deletePath(p, { quiet: true });
-      if (inside.length) notice('노트 ' + inside.length + '개를 휴지통으로 옮겼습니다.', 6000, { label: '휴지통 열기', run: openTrash });
-      moveTreeStyle(folder, null, true);
-      if (vault.removeFolder) await vault.removeFolder(folder);
-      moveKnownFolder(folder, null);
+      let r = null;
+      if (vault.removeFolder) { try { r = await vault.removeFolder(folder, { deep: true }); } catch (e) { notice('폴더를 지우지 못했습니다: ' + e.message, 6000); } }
+      const kept = r && r.removed === false;
+      if (inside.length || assets) notice('노트 ' + inside.length + '개' + (assets ? '와 그림 · PDF ' + assets + '개' : '') + '를 지웠습니다.' + (kept ? ' 다른 파일 ' + r.others + '개가 있어 폴더는 남겼습니다.' : ''), 7000, inside.length ? { label: '휴지통 열기', run: openTrash } : undefined);
+      else if (kept) notice('다른 파일 ' + r.others + '개가 있어 폴더는 남겼습니다.', 6000);
+      if (!kept) { moveTreeStyle(folder, null, true); moveKnownFolder(folder, null); }
+      settings.collapsed = settings.collapsed.filter((c) => c !== folder && !c.startsWith(folder + '/'));
+      memoMap.clear();
       renderAll();
     });
   }
