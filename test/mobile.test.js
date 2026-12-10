@@ -317,13 +317,7 @@ function fakeCapacitor(opts) {
   assert.strictEqual(await fsGet(f.p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md'), '예전', '예전 파일은 건드리지 않음');
   await f.p.evaluate(async () => { await fluorite.createFile('남아야 할 메모.md', '지워지면 안 됨'); }); await f.p.waitForTimeout(150);
   const firstN = (await fInfo()).n;
-  // 앱을 껐다 켜기: 새로고침(reload)은 Chromium 이 직전에 쓴 localStorage(가짜 저장소)를 예전 사본으로 되돌리는 때가 있어 창을 새로 연다
-  const errs0 = f.errs.slice();
-  await f.p.close();
-  f.p = await f.ctx.newPage();
-  f.errs = errs0; f.p.on('pageerror', (e) => f.errs.push(e.message));
-  await f.p.addInitScript(fakeCapacitor, { foreign: true, seed });
-  await f.p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
+  await f.p.reload();
   await f.p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 }); await f.p.waitForTimeout(200);
   fi = await fInfo();
   assert.strictEqual(fi.n, firstN, '다시 켜도 노트 수 그대로 ' + JSON.stringify(fi));
