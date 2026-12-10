@@ -393,7 +393,9 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
       const img = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
       await put('과목/a.md', '[[과목2/b]] ![](그림.png)'); await put('과목/그림.png', img); await put('과목2/b.md', 'b');
       await put('섞임/n.md', 'n'); await put('섞임/그림.png', img); await put('섞임/보고서.hwp', 'HWP');
+      await put('묶음/안/A.md', '[[묶음/안/B]]'); await put('묶음/안/B.md', '[[묶음/안/A]]'); await put('밖.md', '[[묶음/안/없는 노트]] [[묶음/안/A]]');
       window.showDirectoryPicker = async () => v;
+      window.__read = async (rel) => { const parts = rel.split('/'); const name = parts.pop(); let d = v; for (const x of parts) d = await d.getDirectoryHandle(x); return (await (await d.getFileHandle(name)).getFile()).text(); };
       window.__disk = async () => { const out = []; const walk = async (d, pre) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') { out.push(pre + n + '/'); await walk(h, pre + n + '/'); } else out.push(pre + n); } }; await walk(v, ''); return out.sort(); };
     }, PNG);
     await p8.evaluate(() => fluorite.runCommand('vault:open-folder')); await p8.waitForTimeout(800);
@@ -419,8 +421,16 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     d = await p8.evaluate(() => window.__disk());
     assert.ok(d.includes('빈곳2/') && d.includes('빈곳2/안쪽/') && !d.includes('빈곳/'), '빈 폴더 이름 바꾸기: ' + d);
     assert.strictEqual(await p8.evaluate(() => (document.querySelector('.tree-item[data-folder="빈곳2"]') || {}).dataset.tc), 'green', '빈 폴더 색도 따라감');
+    // 서로 가리키는 노트가 든 폴더를 다른 폴더로 끌기 – 안의 링크 고침이 디스크에도 쓰이고, 비게 된 위 폴더는 남고, 없는 노트 링크는 그대로
+    await p8.locator('.tree-item[data-folder="묶음/안"]').dragTo(p8.locator('.tree-item[data-folder="과목2"]')); await p8.waitForTimeout(900);
+    const rd = (r) => p8.evaluate(async (r) => { await fluorite.flushAll(); return window.__read(r); }, r);
+    assert.strictEqual(await rd('과목2/안/A.md'), '[[과목2/안/B]]', '안의 노트끼리 링크 (디스크)');
+    assert.strictEqual(await rd('과목2/안/B.md'), '[[과목2/안/A]]', '안의 노트끼리 링크 (디스크)');
+    assert.strictEqual(await rd('밖.md'), '[[묶음/안/없는 노트]] [[과목2/안/A]]', '없는 노트 링크는 그대로, 있는 노트 링크는 새 경로');
+    d = await p8.evaluate(() => window.__disk());
+    assert.ok(d.includes('묶음/') && await p8.evaluate(() => !!document.querySelector('.tree-item[data-folder="묶음"]')), '비게 된 위 폴더는 디스크에도 목록에도: ' + d);
     await p8.close();
-    ok('파일 · 폴더(폴더 보관함): / 로 하위 폴더 · 비슷한 이름 폴더 그대로 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김 · 빈 폴더 이름 바꾸기(색 그대로)');
+    ok('파일 · 폴더(폴더 보관함): / 로 하위 폴더 · 비슷한 이름 폴더 그대로 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김 · 빈 폴더 이름 바꾸기(색 그대로) · 서로 가리키는 노트가 든 폴더 끌기(링크 디스크에 · 빈 위 폴더 남음)');
   }
   // 파일 · 폴더 작업 (브라우저 보관함): 이름 바꾸기 · 빈 폴더 · 끌기 · 지우기 · 되살리기 · 새로고침
   {

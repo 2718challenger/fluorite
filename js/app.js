@@ -797,6 +797,7 @@
     // Windows · macOS 는 대소문자만 다른 이름을 같은 파일로 본다 (Note.md 가 있으면 note.md 로 바꿀 수 없다)
     if (files.has(to) || hasPathCI(to, from)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
     const f = files.get(from);
+    const hadPending = pending.has(from);      // 아직 디스크에 쓰지 않은 고침 (같이 옮겨진 다른 노트가 이 노트의 링크를 막 고친 경우 등)
     clearTimeout(pending.get(from)); pending.delete(from);
     files.delete(from);
     files.set(to, f);
@@ -858,7 +859,7 @@
         if (vault.rename) await vault.rename(from, to, f.content);
         else { await vault.write(to, f.content); await vault.remove(from); }
       } catch (e) { notice('이름을 바꾸지 못했습니다: ' + e.message, 6000); }
-    }
+    } else if (hadPending) scheduleSave(to, 50);   // 폴더째 옮긴 파일은 옛 내용 그대로 – 고친 내용을 새 경로에 쓴다
     if (tally) tally.links += count;           // 폴더째 옮길 때는 노트마다 알리지 않고 한 번에
     else if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
     saveTabs();
@@ -3054,6 +3055,7 @@
     const saved = savedFolders();
     if (saved.length) saveFolders(saved.map(map).filter(Boolean));
     if (to != null) keepFolder(to);
+    keepFolder(folderOf(from));        // 빠져나간 뒤 비게 된 위 폴더도 디스크에 그대로 있으니 목록에 남긴다
   }
   // 파일 목록에 보일 빈 폴더: 숨은 폴더와, 노트 없이 그림만 든 첨부 폴더는 뺀다
   function emptyTreeFolders() {
@@ -6620,7 +6622,7 @@
     const map = { from, to };
     for (const [p, f] of files) {
       const next = outsideCode(f.content, (part) => rewriteMdLinks(part, folderOf(p), folderOf(p), null, null, () => {}, map)
-        .replace(/(!?\[\[)([^\[\]|#\n]+\/[^\[\]|#\n]+)(?=[\]|#])/g, (m, open, target) => (!/\.(md|markdown)$/i.test(target) && target.startsWith(from + '/') ? open + to + target.slice(from.length) : m)));
+        .replace(/(!?\[\[)([^\[\]|#\n]+\/[^\[\]|#\n]+)(?=[\]|#])/g, (m, open, target) => (/\.[a-z][a-z0-9]{1,4}$/i.test(target.trim()) && !/\.(md|markdown)$/i.test(target.trim()) && target.startsWith(from + '/') ? open + to + target.slice(from.length) : m)));   // 그림 · PDF 등 확장자가 있는 파일만 (확장자 없는 노트 링크는 노트를 옮길 때 고친다 – 휴지통에 있는 노트를 가리키는 링크까지 바꾸면 되살렸을 때 끊어진다)
       if (next !== f.content) setContent(p, next);
     }
   }
