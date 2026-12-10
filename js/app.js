@@ -3055,6 +3055,7 @@
     const saved = savedFolders();
     if (saved.length) saveFolders(saved.map(map).filter(Boolean));
     if (to != null) keepFolder(to);
+    keepFolder(folderOf(from));        // 빠져나간 뒤 비게 된 위 폴더도 디스크에 그대로 있으니 목록에 남긴다
   }
   // 파일 목록에 보일 빈 폴더: 숨은 폴더와, 노트 없이 그림만 든 첨부 폴더는 뺀다
   function emptyTreeFolders() {
