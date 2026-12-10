@@ -812,11 +812,13 @@ const url = require('url');
   assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '바로는 안 뜸');
   await p.waitForSelector('.cm-fl-math-tip .katex', { timeout: 3000 });
   await p.keyboard.type('a');
-  assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '입력하면 사라짐');
+  assert.ok(!!(await p.$('.cm-fl-math-tip')), '입력해도 사라지지 않음 (깜박이지 않게)');
+  await p.waitForTimeout(250);
+  assert.ok(/a/.test(await p.$eval('.cm-fl-math-tip annotation', (e) => e.textContent)), '입력한 대로 바로 바뀜');
   await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 0 } }));
   await p.waitForTimeout(700);
-  assert.strictEqual(await p.$('.cm-fl-math-tip'), null, '수식 밖에서는 안 뜸');
-  ok('인라인 수식에 커서를 잠시 두면 위에 말풍선 미리보기, 입력하거나 벗어나면 사라짐');
+  assert.ok(!(await p.$('.cm-fl-math-tip')), '수식 밖에서는 안 뜸');
+  ok('인라인 수식에 커서를 잠시 두면 말풍선 미리보기, 입력하면 바로 바뀌고 벗어나면 사라짐');
 
   // 설정: LaTeX 항목, 내 스니펫, 끄기
   await p.keyboard.press('Control+Comma'); await p.waitForTimeout(150);
@@ -1768,6 +1770,33 @@ const url = require('url');
     await setDoc('$'); await p.keyboard.type('sin x', { delay: 40 }); await p.waitForTimeout(150);
     assert.strictEqual(await doc(), '$\\sin x', '빈칸은 하나');
     ok('수식: 펼친 이름 뒤 빈칸이 _ ^ ( 앞에서 사라짐, 다른 노트의 \\newcommand · \\si · \\dv 가 처음부터 그려짐');
+  }
+  // 수식 미리보기 말풍선: 첫 줄 수식은 아래로(제목을 덮지 않음) · 치는 동안 사라지지 않고 바뀜 · = 계산 답 · Esc · 표 칸 안
+  {
+    const setDoc = (t, at) => p.evaluate(([t, at]) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: at } }); v.focus(); }, [t, at]);
+    const tipInfo = () => p.evaluate(() => {
+      const t = document.querySelector('.cm-fl-math-tip'); if (!t) return null;
+      const r = t.getBoundingClientRect(), title = document.querySelector('#title').getBoundingClientRect();
+      return { tex: (t.querySelector('annotation') || {}).textContent, text: (t.querySelector('.katex-html') || {}).textContent, overTitle: r.top < title.bottom && r.bottom > title.top, hidden: r.top < -1000 };
+    });
+    await setDoc('$\\frac{a}{b}$ 첫 줄', 3); await p.waitForTimeout(800);
+    let ti = await tipInfo();
+    assert.ok(ti && ti.tex === '\\frac{a}{b}' && !ti.overTitle && !ti.hidden, '첫 줄 수식 말풍선은 보이고 제목을 덮지 않음 ' + JSON.stringify(ti));
+    await p.keyboard.type('+c', { delay: 40 });
+    ti = await tipInfo();
+    assert.ok(ti, '치는 동안 말풍선이 사라지지 않음');
+    await p.waitForTimeout(250);
+    assert.strictEqual((await tipInfo()).tex, '\\f+crac{a}{b}', '치는 대로 바뀜');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+    assert.strictEqual(await tipInfo(), null, 'Esc 로 닫힘');
+    await setDoc('$a = 3$\n\n$a^2 + 1 =$ 끝', 13); await p.waitForTimeout(800);
+    assert.strictEqual((await tipInfo()).text, 'a2+1=10', '= 로 끝난 수식은 노트의 정의로 계산한 답까지');
+    await setDoc('| 식 | 값 |\n| - | - |\n| $x^2$ | 1 |\n\n끝', 0);
+    await p.evaluate(() => fluorite.editor.view.contentDOM.blur()); await p.waitForTimeout(250);
+    await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]'); await p.keyboard.press('End'); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(200);
+    assert.strictEqual((await tipInfo() || {}).tex, 'x^2', '표 칸 안 수식 미리보기');
+    await p.keyboard.press('Escape');
+    ok('수식 미리보기: 첫 줄은 아래로(제목을 덮지 않음), 치는 동안 바로 바뀜, = 계산 답, Esc 로 닫기, 표 칸 안 수식');
   }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

@@ -3,7 +3,7 @@
 import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
-  lineNumbers, highlightActiveLineGutter, highlightActiveLine
+  lineNumbers, highlightActiveLineGutter, highlightActiveLine, tooltips
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, indentMore, indentLess, undo, redo } from '@codemirror/commands';
 import {
@@ -1344,6 +1344,15 @@ export function create(opts) {
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
     focusSync,
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
+    // 말풍선(수식 미리보기 · 자동완성 등)이 놓일 곳은 편집 영역 안 – 창 기준이면 문서 맨 위 수식의 미리보기가 제목 · 탭을 덮는다
+    //  (편집기의 .cm-scroller 는 글 높이만큼이라 짧은 노트에서는 자리가 없다 → 실제로 스크롤되는 바깥 상자를 기준으로)
+    tooltips({ tooltipSpace: (view) => {
+      let el = view.dom.parentElement;
+      while (el && el !== document.body && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+      const r = el && el !== document.body ? el.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      // 위쪽은 글이 시작하는 곳까지 (노트 제목을 덮지 않게 – 첫 줄 수식의 미리보기는 아래로)
+      return { top: Math.max(0, r.top, view.scrollDOM.getBoundingClientRect().top), left: 0, bottom: Math.min(innerHeight, r.bottom), right: innerWidth };
+    } }),
     // 자동완성 목록이 열려 있으면 Tab 도 고르기 (들여쓰기 · 표 칸 옮기기보다 먼저)
     Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
