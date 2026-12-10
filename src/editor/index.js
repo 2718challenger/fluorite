@@ -13,7 +13,7 @@ import {
 import { markdown, commonmarkLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus } from '@codemirror/autocomplete';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion, completionStatus, acceptCompletion } from '@codemirror/autocomplete';
 import { fluoriteCompletions } from './complete.js';
 import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
@@ -495,7 +495,9 @@ function buildLivePreview(state, opts, range) {
           if (n.parent && n.parent.name !== 'Document') return false;
           // 격자 편집(기본): 표는 늘 격자로 그리고 칸 안에서 고친다. 커서·고른 글의 끝이 표 안에 들어오면(찾기, 원문 보기) 원문
           const grid = opts.tableGrid !== false;
-          const inner = grid ? focused && ranges.some((r) => (r.from > first.from && r.from < last.to) || (r.to > first.from && r.to < last.to)) : active(first.from, last.to);
+          // 빈 커서가 표의 맨 끝(마지막 행을 치는 중 – 손으로 표를 쳐 나갈 때)에 붙어 있어도 원문: 격자로 바꾸면 치는 글이 격자에 막혀 사라진다
+          //  (맨 앞은 그대로 격자 – 표로 시작하는 노트를 열면 커서가 맨 앞에 놓인다)
+          const inner = grid ? focused && ranges.some((r) => (r.from > first.from && r.from < last.to) || (r.to > first.from && r.to < last.to) || (r.empty && r.head === last.to && last.to > last.from)) : active(first.from, last.to);
           if (grid && !inner) {
             add(first.from, last.to, Decoration.replace({ block: true, widget: new TableGridWidget(text(first.from, last.to), opts) }), true);
             return false;
@@ -1003,18 +1005,22 @@ function tableEnter(view) {
   const sel = state.selection.main;
   if (!sel.empty || state.selection.ranges.length > 1 || completionStatus(state) === 'active') return false;
   let line = state.doc.lineAt(sel.head);
-  if (sel.head !== line.to) return tableEnterInCell(view, line, sel.head);
   const m = TABLE_ROW.exec(line.text);
-  if (!m) return false;
-  let node = syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
+  let node = m && syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
   while (node && node.name !== 'Table') node = node.parent;
-  if (!node) return false;
-  const cells = tableCells(m[2]);
-  // 내용 없는 행에서 Enter → 그 행을 지우고 표를 끝낸다
-  if (!TABLE_DELIM.test(line.text) && cells.every((c) => !c.trim())) {
-    view.dispatch({ changes: { from: line.from, to: line.to, insert: m[1] }, selection: { anchor: line.from + m[1].length }, userEvent: 'input' });
+  const cells = m ? tableCells(m[2]) : [];
+  // 내용 없는 행에서 Enter → 그 행을 지우고 표를 끝낸다 (커서가 칸 안에 있어도 – Enter 로 새 행을 만들면 커서는 칸 안에 놓인다)
+  if (node && !TABLE_DELIM.test(line.text) && cells.every((c) => !c.trim())) {
+    // 표 바로 아래 줄은 표의 행으로 읽히므로(GFM) 빈 줄을 하나 두고 그다음 줄로 (아래가 이미 빈 줄이면 그대로)
+    //  표 가운데 빈 행이면(아래가 또 표의 행) 그 자리에서 표를 나눈다
+    const next = line.number < state.doc.lines ? state.doc.line(line.number + 1).text : null;
+    const keep = next != null && (!next.replace(/^\s*(?:>[ \t]?)*/, '').trim() || TABLE_ROW.test(next));
+    const insert = keep ? m[1] : m[1] + '\n' + m[1];
+    view.dispatch({ changes: { from: line.from, to: line.to, insert }, selection: { anchor: line.from + insert.length }, userEvent: 'input' });
     return true;
   }
+  if (sel.head !== line.to) return tableEnterInCell(view, line, sel.head);
+  if (!m || !node) return false;
   // 머리 행이면 구분 행 다음에 넣는다
   if (line.number < state.doc.lines && TABLE_DELIM.test(state.doc.line(line.number + 1).text)) line = state.doc.line(line.number + 1);
   const row = m[1] + '|' + cells.map(() => '  ').join('|') + '|';
@@ -1338,6 +1344,8 @@ export function create(opts) {
     EditorView.focusChangeEffect.of((state, focusing) => setFocus.of(focusing)),
     focusSync,
     liveCompartment.of(o.livePreview ? livePreview(o) : []),
+    // 자동완성 목록이 열려 있으면 Tab 도 고르기 (들여쓰기 · 표 칸 옮기기보다 먼저)
+    Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Enter', run: emptyItemEnter }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     keymap.of([
       { key: 'Tab', run: orderedIndent(1), shift: orderedIndent(-1) },

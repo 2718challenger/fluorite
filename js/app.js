@@ -2111,7 +2111,8 @@
     const count = new Map();
     for (const p of files.keys()) { const b = baseName(p).toLowerCase(); count.set(b, (count.get(b) || 0) + 1); }
     const recent = new Map(recentPaths().map((p, i) => [p, i]));
-    const notes = Array.from(files.keys()).sort((a, b) => (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9)).map((p) => ({
+    // 최근에 연 순서, 지금 쓰는 노트 자신은 맨 뒤 (자동완성은 filter:false 라 이 순서 그대로 보인다)
+    const notes = Array.from(files.keys()).sort((a, b) => (a === current) - (b === current) || (recent.get(a) ?? 1e9) - (recent.get(b) ?? 1e9)).map((p) => ({
       label: count.get(baseName(p).toLowerCase()) > 1 ? p.replace(/\.(md|markdown)$/i, '') : baseName(p),
       detail: folderOf(p), type: 'text'
     }));
