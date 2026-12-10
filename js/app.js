@@ -294,13 +294,14 @@
       const copy = async (dir, rel) => {
         for await (const [name, h] of dir.entries()) {
           const r = rel + '/' + name;
-          if (h.kind === 'directory') { await copy(h, r); continue; }
+          if (h.kind === 'directory') { await this.makeFolder(to + r); await copy(h, r); continue; }
           const file = await h.getFile();
           await this.writeBinary(to + r, await file.arrayBuffer());
           if (this.assets.has(from + r)) { URL.revokeObjectURL(this.assets.get(from + r)); this.assets.delete(from + r); }
           else if (!ATTACH_RE.test(name)) { URL.revokeObjectURL(this.assets.get(to + r)); this.assets.delete(to + r); }
         }
       };
+      await this.makeFolder(to);          // 빈 폴더 · 빈 하위 폴더도 새 이름으로 (파일만 복사하면 사라진다)
       await copy(src, '');
       const { dir, name } = await this.dirFor(from, false);
       await dir.removeEntry(name, { recursive: true });
@@ -791,7 +792,7 @@
     scheduleSave(path, 50);
   }
 
-  async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null } = {}) {
+  async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null, tally = null } = {}) {
     if (from === to) return to;
     // Windows · macOS 는 대소문자만 다른 이름을 같은 파일로 본다 (Note.md 가 있으면 note.md 로 바꿀 수 없다)
     if (files.has(to) || hasPathCI(to, from)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
@@ -858,7 +859,8 @@
         else { await vault.write(to, f.content); await vault.remove(from); }
       } catch (e) { notice('이름을 바꾸지 못했습니다: ' + e.message, 6000); }
     }
-    if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
+    if (tally) tally.links += count;           // 폴더째 옮길 때는 노트마다 알리지 않고 한 번에
+    else if (count) notice(`링크 ${count}개를 새 이름으로 바꿨습니다.`);
     saveTabs();
     return to;
   }
@@ -4244,7 +4246,9 @@
     const to = (dir ? dir + '/' : '') + name + '.md';
     const from = current;
     if (sub) expandTo(to);
+    const bad = Array.from(new Set(el.title.value.match(/[\\:*?"<>|#^\[\]]/g) || []));
     const pr = renamePath(from, to, { updateLinks: settings.updateLinks !== false });
+    if (bad.length && current === to) notice('파일 이름에 쓸 수 없는 글자 ' + bad.join(' ') + ' 는 빼고 “' + name + '”(으)로 했습니다.', 5000);
     if (current === to) { el.title.value = name; el.titleRead.textContent = name; sizeTitle(); afterPointer(renderAll); }
     else el.title.value = baseName(current);
     await pr;
@@ -6476,24 +6480,26 @@
     const from = drag.folder, to = (folder ? folder + '/' : '') + from.split('/').pop();
     if (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/'))) { notice(where + '에 같은 이름의 폴더가 이미 있습니다.'); return; }
     const moving = Array.from(files.keys()).filter((p) => p.startsWith(from + '/'));
+    const tally = { links: 0 };
     if (vault.renameFolder) {
       // 데스크톱·휴대폰: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
       await flushAll();
       try { await vault.renameFolder(from, to); } catch (e) { notice('폴더를 옮기지 못했습니다: ' + e.message, 6000); return; }
-      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to } });
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to }, tally });
     } else {
       if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
-      for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to } });
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to }, tally });
       if (vault.removeFolder) await vault.removeFolder(from);
     }
     moveKnownFolder(from, to);
+    moveTreeStyle(from, to, true);
     fixFolderAssetLinks(from, to);
     // 접어 둔 폴더 상태도 새 경로로, 옮겨 간 곳은 펼친다
     settings.collapsed = settings.collapsed.map((c) => (c === from || c.startsWith(from + '/') ? to + c.slice(from.length) : c));
     saveSettings();
     expandTo(to);
     renderAll();
-    notice('“' + from.split('/').pop() + '” 폴더를 ' + where + '(으)로 옮겼습니다.');
+    notice('“' + from.split('/').pop() + '” 폴더를 ' + where + '(으)로 옮겼습니다.' + (tally.links ? ' 링크 ' + tally.links + '개도 새 경로로 고쳤습니다.' : ''));
   }
   // Delete: 파일 목록에서 고른 노트·폴더 지우기 (Windows 탐색기처럼). 글을 고치는 중에는 Delete 가 글자를 지우므로 목록에 포커스가 있을 때만
   el.tree.addEventListener('keydown', (e) => {
@@ -6578,9 +6584,12 @@
       if (to === folder) return;
       if (to.startsWith(folder + '/')) { notice('폴더를 자기 안으로 옮길 수 없습니다.'); return; }
       const moving = Array.from(files.keys()).filter((p) => p.startsWith(folder + '/'));
+      const tally = { links: 0 };
+      const said = () => { if (tally.links) notice('폴더 이름을 바꾸고, 그 안의 노트를 가리키던 링크 ' + tally.links + '개도 새 경로로 고쳤습니다.'); };
       const sameCase = to.toLowerCase() === folder.toLowerCase();       // 대소문자만 바꾸기
       if (!sameCase && (knownFolders().has(to) || Array.from(files.keys()).some((p) => p.startsWith(to + '/')))) { notice('같은 이름의 폴더가 이미 있습니다.'); return; }
       const keepCollapsed = () => {
+        moveTreeStyle(folder, to, true);     // 노트가 없는 빈 폴더도 색 · 아이콘을 그대로
         settings.collapsed = settings.collapsed.map((c) => (c === folder || c.startsWith(folder + '/') ? to + c.slice(folder.length) : c));
         saveSettings();
       };
@@ -6588,20 +6597,22 @@
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
         try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
-        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to } });
+        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to }, tally });
         fixFolderAssetLinks(folder, to);
         moveKnownFolder(folder, to);
         keepCollapsed();
         renderAll();
+        said();
         return;
       }
       if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
-      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to } });
+      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to }, tally });
       fixFolderAssetLinks(folder, to);
       if (vault.removeFolder) await vault.removeFolder(folder);
       moveKnownFolder(folder, to);
       keepCollapsed();
       renderAll();
+      said();
     });
   }
   // 폴더를 옮긴 뒤: 그 폴더 안의 그림·PDF 를 경로로 가리키던 링크 (![](폴더/그림.png), ![[폴더/그림.png]])

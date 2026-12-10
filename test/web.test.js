@@ -412,8 +412,15 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     d = await p8.evaluate(() => window.__disk());
     assert.deepStrictEqual(d.filter((x) => x.startsWith('섞임')), ['섞임/', '섞임/보고서.hwp'], '다른 파일이 있으면 노트 · 그림만 지우고 폴더는 남김');
     assert.ok(await p8.evaluate(() => !!document.querySelector('.tree-item[data-folder="섞임"]') && !!document.querySelector('.tree-item[data-folder="학기"]')), '남은 폴더는 목록에도');
+    // 빈 폴더(빈 하위 폴더 포함)에 색을 칠하고 이름 바꾸기 – 디스크에서 사라지지 않고 색도 따라간다
+    await p8.click('[data-cmd="folder:new"]'); await ask('빈곳/안쪽');
+    await menu('.tree-item[data-folder="빈곳"]', '색 · 아이콘'); await p8.waitForTimeout(150); await p8.click('.ts-pop [data-c="green"]'); await p8.keyboard.press('Escape'); await p8.mouse.click(3, 3); await p8.waitForTimeout(150);
+    await menu('.tree-item[data-folder="빈곳"]', '폴더 이름 바꾸기'); await ask('빈곳2');
+    d = await p8.evaluate(() => window.__disk());
+    assert.ok(d.includes('빈곳2/') && d.includes('빈곳2/안쪽/') && !d.includes('빈곳/'), '빈 폴더 이름 바꾸기: ' + d);
+    assert.strictEqual(await p8.evaluate(() => (document.querySelector('.tree-item[data-folder="빈곳2"]') || {}).dataset.tc), 'green', '빈 폴더 색도 따라감');
     await p8.close();
-    ok('파일 · 폴더(폴더 보관함): / 로 하위 폴더 · 비슷한 이름 폴더 그대로 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김');
+    ok('파일 · 폴더(폴더 보관함): / 로 하위 폴더 · 비슷한 이름 폴더 그대로 · 접힌 채 · 그림이 든 폴더 지우기 · 다른 파일이 든 폴더는 남김 · 빈 폴더 이름 바꾸기(색 그대로)');
   }
   // 파일 · 폴더 작업 (브라우저 보관함): 이름 바꾸기 · 빈 폴더 · 끌기 · 지우기 · 되살리기 · 새로고침
   {
