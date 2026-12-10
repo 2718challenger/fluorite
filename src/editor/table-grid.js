@@ -188,6 +188,7 @@ class GridState {
     return true;
   }
   endCell(el) {
+    this.closeSuggest();
     el.contentEditable = 'false';
     el.removeAttribute('contenteditable');
     el.classList.remove('is-editing');
@@ -483,9 +484,10 @@ class GridState {
       const el = cellOf(e.target);
       if (!el || e.isComposing || this.composing) return;
       this.commit(el);
+      this.suggest(el);
     });
     on('compositionstart', () => { this.composing = true; });
-    on('compositionend', (e) => { this.composing = false; const el = cellOf(e.target); if (el) this.commit(el); });
+    on('compositionend', (e) => { this.composing = false; const el = cellOf(e.target); if (el) { this.commit(el); this.suggest(el); } });
     on('paste', (e) => {
       const el = cellOf(e.target);
       if (!el || !el.classList.contains('is-editing')) return;
@@ -584,6 +586,12 @@ class GridState {
     const cr = this.caret(el) || { start: 0, end: 0 };
     const len = el.textContent.length;
     const k = e.key;
+    if (this.sug && this.sug.el === el && !mod && !e.altKey) {
+      const n = this.sug.list.length;
+      if (k === 'ArrowDown' || k === 'ArrowUp') { stop(); this.sug.i = (this.sug.i + (k === 'ArrowDown' ? 1 : n - 1)) % n; this.drawSuggest(); return; }
+      if ((k === 'Enter' || k === 'Tab') && !e.shiftKey) { stop(); this.acceptSuggest(this.sug.i); return; }
+      if (k === 'Escape') { stop(); this.closeSuggest(); return; }
+    }
     if (k === 'Tab' && !mod && !e.altKey) {
       stop();
       if (!e.shiftKey) {
@@ -634,7 +642,76 @@ class GridState {
     }
     this.commit(el);
   }
-  destroy() { this.drag = null; }
+  destroy() { this.drag = null; this.closeSuggest(); }
+
+  /* ---------- 칸 안 [[링크 자동완성 (칸은 편집기가 아니라 편집기의 자동완성이 닿지 않는다) ---------- */
+  suggest(el) {
+    const o = this.opts;
+    const cr = o.linkTargets && el.classList.contains('is-editing') ? this.caret(el) : null;
+    const m = cr && cr.start === cr.end && /\[\[([^\[\]|#\n]*)$/.exec(el.textContent.slice(0, cr.start));
+    if (!m) { this.closeSuggest(); return; }
+    const q = m[1].trim();
+    const fuzzy = o.fuzzy || ((a, t) => (t.toLowerCase().includes(a.toLowerCase()) ? { score: 1 } : null));
+    let list = o.linkTargets(false);
+    if (q) list = list.map((t) => ({ t, m: fuzzy(q, t.label) })).filter((x) => x.m).sort((a, b) => b.m.score - a.m.score).map((x) => x.t);
+    list = list.slice(0, 12);
+    if (!list.length) { this.closeSuggest(); return; }
+    this.sug = { el, from: m.index + 2, to: cr.start, list, i: 0 };
+    this.drawSuggest();
+  }
+  drawSuggest() {
+    const sg = this.sug;
+    if (!this.sugEl) {
+      const box = document.createElement('div');
+      box.className = 'cm-tooltip cm-tooltip-autocomplete cm-fl-cell-suggest';
+      box.addEventListener('mousedown', (e) => {
+        e.preventDefault();                      // 칸의 초점을 지킨다
+        const li = e.target.closest('li');
+        if (li) this.acceptSuggest(+li.dataset.i);
+      });
+      this.sugEl = box;
+      this.sugClose = () => this.closeSuggest();
+      window.addEventListener('scroll', this.sugClose, true);
+      window.addEventListener('resize', this.sugClose);
+      document.body.appendChild(box);
+    }
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    this.sugEl.innerHTML = '<ul role="listbox">' + sg.list.map((t, i) => '<li role="option" data-i="' + i + '"' + (i === sg.i ? ' aria-selected="true"' : '') + '><span class="cm-completionLabel">' + esc(t.label) + '</span>' +
+      (t.detail ? '<span class="cm-completionDetail">' + esc(t.detail) + '</span>' : '') + '</li>').join('') + '</ul>';
+    // 커서 바로 아래에 (화면 아래가 모자라면 위에)
+    const sel = document.getSelection();
+    let rect = sel && sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+    if (!rect || (!rect.width && !rect.height)) rect = sg.el.getBoundingClientRect();
+    const box = this.sugEl;
+    box.style.position = 'fixed';
+    box.style.zIndex = '200';
+    const h = box.offsetHeight, w = box.offsetWidth;
+    const top = rect.bottom + 4 + h > innerHeight ? Math.max(4, rect.top - 4 - h) : rect.bottom + 4;
+    box.style.top = top + 'px';
+    box.style.left = Math.max(4, Math.min(rect.left, innerWidth - w - 4)) + 'px';
+    const on = box.querySelector('li[aria-selected]');
+    if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+  acceptSuggest(i) {
+    const sg = this.sug;
+    if (!sg) return;
+    const t = sg.list[i];
+    const s0 = sg.el.textContent, after = s0.slice(sg.to);
+    const closed = after.startsWith(']]');
+    sg.el.textContent = s0.slice(0, sg.from) + t.label + (closed ? '' : ']]') + after;
+    const at = sg.from + t.label.length + 2;      // ]] 뒤로
+    this.setCaret(sg.el, at, at);
+    this.closeSuggest();
+    this.commit(sg.el);
+  }
+  closeSuggest() {
+    this.sug = null;
+    if (this.sugEl) {
+      this.sugEl.remove(); this.sugEl = null;
+      window.removeEventListener('scroll', this.sugClose, true);
+      window.removeEventListener('resize', this.sugClose);
+    }
+  }
 }
 
 /** 편집기에서 ↑ ↓ 로 표에 들어가기 – 바로 다음(앞) 줄이 격자 표이면 그 표의 칸을 연다 */

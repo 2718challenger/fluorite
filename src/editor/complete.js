@@ -1,5 +1,5 @@
 // Fluorite 자동완성 – [[링크]], ![[임베드]], #태그, > [!콜아웃], ```언어, 수식 \명령
-import { snippetCompletion } from '@codemirror/autocomplete';
+import { snippetCompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 
@@ -16,6 +16,20 @@ function inMath(state, pos) {
   const line = state.doc.lineAt(pos);
   const before = line.text.slice(0, pos - line.from).replace(/\\\$/g, '');
   return (before.match(/\$/g) || []).length % 2 === 1;
+}
+
+// 고른 글을 넣고 커서를 닫는 괄호(]] · }) 뒤로 – 괄호가 이미 있으면(자동으로 닫힘) 덮지 않고 건너뛴다
+//  (그냥 label 만 넣으면 커서가 ]] 앞에 남아, 이어 쓰는 글이 링크 안으로 들어간다)
+function insertClosed(text, close, closed) {
+  return (view, completion, from, to) => {
+    const insert = text + (closed ? '' : close);
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + text.length + close.length },
+      annotations: pickedCompletion.of(completion),
+      userEvent: 'input.complete'
+    });
+  };
 }
 
 // 점수 순으로 거른다 (opts.fuzzy: 한글 초성까지 맞추는 앱의 검색 함수)
@@ -61,26 +75,26 @@ export function fluoriteCompletions(o) {
     const inner = ctx.state.sliceDoc(start, ctx.pos);
     if (inner.includes('|')) return null;
     const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) === ']]';
-    const close = closed ? '' : ']]';
+    const done = (t) => insertClosed(t, ']]', closed);
     const hash = inner.indexOf('#');
     if (hash >= 0) {
       const note = inner.slice(0, hash);
       const rest = inner.slice(hash + 1);
       if (rest.startsWith('^')) {
-        const blocks = o.noteBlocks(note).map((b) => ({ label: b.id, detail: b.text, apply: b.id + close, type: 'constant', flIcon: 'list' }));
+        const blocks = o.noteBlocks(note).map((b) => ({ label: b.id, detail: b.text, apply: done(b.id), type: 'constant', flIcon: 'list' }));
         return { from: start + hash + 2, options: rank(fuzzy, rest.slice(1), blocks), filter: false };
       }
-      const heads = o.noteHeadings(note).map((h) => ({ label: h.text, detail: 'H' + h.level, apply: h.text + close, type: 'property', flIcon: 'hash' }));
+      const heads = o.noteHeadings(note).map((h) => ({ label: h.text, detail: 'H' + h.level, apply: done(h.text), type: 'property', flIcon: 'hash' }));
       return { from: start + hash + 1, options: rank(fuzzy, rest, heads), filter: false };
     }
     if (!ctx.explicit && !inner && m.text.length < 2) return null;
     const targets = o.linkTargets(embed).map((t) => ({
-      label: t.label, detail: t.detail || '', type: t.type || 'text', apply: t.label + close,
+      label: t.label, detail: t.detail || '', type: t.type || 'text', apply: done(t.label),
       flIcon: t.type === 'variable' ? (/\.pdf$/i.test(t.label) ? 'pdf' : /\.(mp3|wav|ogg|m4a|mp4|webm|mov)$/i.test(t.label) ? 'file' : 'image') : /^별칭/.test(t.detail || '') ? 'link' : 'file'
     }));
     const opts = rank(fuzzy, inner, targets);
     if (inner.trim() && !/^[ㄱ-ㅎ\s]+$/.test(inner) && !targets.some((t) => t.label.toLowerCase() === inner.trim().toLowerCase())) {
-      opts.push({ label: inner.trim(), detail: '새 노트 만들기', apply: inner.trim() + close, boost: -99, type: 'keyword', flIcon: 'file-plus' });
+      opts.push({ label: inner.trim(), detail: '새 노트 만들기', apply: done(inner.trim()), boost: -99, type: 'keyword', flIcon: 'file-plus' });
     }
     return { from: start, options: opts, filter: false };
   }
@@ -107,8 +121,8 @@ export function fluoriteCompletions(o) {
     const korean = /[^\x00-\x7f]/.test(typed);       // 한글로 치면 한글 이름으로 고른다 ([!주 → warning)
     return {
       from: at,
-      options: CALLOUT_TYPES.map(([type, ko]) => ({
-        label: korean ? ko : type, detail: korean ? type : ko, type: 'enum', flIcon: 'callout',
+      options: CALLOUT_TYPES.map(([type, ko], i) => ({
+        label: korean ? ko : type, detail: korean ? type : ko, type: 'enum', flIcon: 'callout', boost: -i,
         // 이미 닫힌 ] 가 있으면 덮어쓰고 커서를 제목 자리로
         apply: (view, c, from, to) => {
           const end = closed ? to + 1 : to;
@@ -125,34 +139,50 @@ export function fluoriteCompletions(o) {
   const SPECIAL_BLOCKS = [
     ['graph', '함수 그래프', 'chart'], ['mermaid', '다이어그램 (Mermaid)', 'graph'], ['timetable', '시간표', 'calendar'], ['text', '글자 그대로 (색 없음)', 'type']
   ];
+  // ```ja → javascript 처럼 자주 쓰는 언어가 jade 같은 드문 언어보다 먼저
+  const COMMON_LANGS = ['python', 'javascript', 'typescript', 'java', 'c', 'cpp', 'c#', 'go', 'rust', 'kotlin', 'swift', 'html', 'css', 'json', 'yaml', 'sql', 'shell', 'bash', 'latex', 'markdown', 'r', 'ruby', 'php', 'matlab', 'xml', 'jsx', 'tsx'];
   const BLOCK_ICON = Object.fromEntries(SPECIAL_BLOCKS.map((b) => [b[0], b[2]]));
   const langOptions = SPECIAL_BLOCKS.map(([label, detail, flIcon]) => ({ label, detail, type: 'keyword', boost: 1, flIcon }));
   const seen = new Set(langOptions.map((x) => x.label));
   for (const d of languages) {
     // 이름이 짧고 다시 찾았을 때 같은 언어가 나오는 것을 고른다 (mssql 처럼 SQL 로 바뀌는 이름은 빼고 다른 별명을 쓴다)
-    const cands = d.alias.concat([d.name]).map((n) => n.toLowerCase().replace(/\s+/g, '')).filter((n) => /^[\w+#.-]+$/.test(n));
+    // 언어 자신의 이름(javascript · json · html)을 먼저 – 별명 목록의 첫째(ecmascript · json5 · xhtml)를 쓰면 ```js 로 찾을 수 없다
+    const cands = [d.name].concat(d.alias).map((n) => n.toLowerCase().replace(/\s+/g, '')).filter((n) => /^[\w+#.-]+$/.test(n));
     const name = cands.find((n) => findLang(n) === d || findLang(n) === true);
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    langOptions.push({ label: name, detail: d.name, type: 'type', flIcon: 'code' });
+    langOptions.push({ label: name, detail: d.name, type: 'type', flIcon: 'code', boost: COMMON_LANGS.includes(name) ? 0 : -1 });
+  }
+  // 자주 쓰는 짧은 이름도 따로 (```js → javascript 보다 jsx · json 이 먼저 맞는 것을 막는다)
+  for (const [short, full] of [['js', 'JavaScript'], ['ts', 'TypeScript'], ['md', 'Markdown'], ['sh', 'Shell'], ['yml', 'YAML'], ['cpp', 'C++'], ['tex', 'LaTeX']]) {
+    const d = languages.find((x) => x.name === full);
+    if (d && !seen.has(short) && (findLang(short) === d || findLang(short) === true)) { seen.add(short); langOptions.push({ label: short, detail: d.name, type: 'type', flIcon: 'code' }); }
   }
   // 한글 이름으로 치면 (```그래, ```시간) 특수 블록을 한글 이름으로
   const KO_BLOCKS = [['그래프', 'graph'], ['시간표', 'timetable'], ['다이어그램', 'mermaid']];
+  const KO_NAMES = { graph: 1, timetable: 1 };     // 보기 화면이 한글 이름으로도 알아보는 블록 (```다이어그램 은 모른다 → mermaid 로 넣는다)
+  function openFence(doc, lineNo) {
+    let open = null;
+    for (let i = 1; i < lineNo; i++) {
+      const f = /^\s*(?:>\s?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})(.*)$/.exec(doc.line(i).text);
+      if (!f) continue;
+      if (!open) open = f[1];
+      else if (f[1][0] === open[0] && f[1].length >= open.length && !f[2].trim()) open = null;
+    }
+    return !!open;
+  }
   function codeLang(ctx) {
     // 인용문·콜아웃(> ```), 목록 항목(- ```) 안의 코드 블록도
     const m = ctx.matchBefore(/^\s*(?:>\s?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:`{3,}|~{3,})[\p{L}\w+#.-]*$/u);
     if (!m) return null;
     const fence = /(?:`{3,}|~{3,})/.exec(m.text);
     const at = m.from + fence.index + fence[0].length;
-    // 닫는 펜스 줄(이미 열린 코드 블록 안)에서는 띄우지 않는다
+    // 닫는 펜스 줄(이미 열린 코드 블록 안)에서는 띄우지 않는다 – 구문 트리는 치는 중에 아직 덜 읽혔을 수 있어 위쪽 줄의 펜스를 센다
     const line = ctx.state.doc.lineAt(ctx.pos);
-    if (line.number > 1 && inCode(ctx.state, line.from - 1) && !/^\s*(?:>\s?)*(`{3,}|~{3,})\S/.test(line.text)) {
-      const prev = syntaxTree(ctx.state).resolveInner(line.from - 1, -1);
-      if (prev && /Code/.test(prev.name)) return null;
-    }
+    if (openFence(ctx.state.doc, line.number)) return null;
     const typed = ctx.state.sliceDoc(at, ctx.pos);
     if (/[^\x00-\x7f]/.test(typed)) {
-      return { from: at, options: KO_BLOCKS.map(([ko, en]) => ({ label: ko, detail: en, type: 'keyword', flIcon: BLOCK_ICON[en] })), validFor: /^[\p{L}]*$/u };
+      return { from: at, options: KO_BLOCKS.map(([ko, en]) => ({ label: ko, detail: en, type: 'keyword', flIcon: BLOCK_ICON[en], apply: KO_NAMES[en] ? ko : en })), validFor: /^[\p{L}]*$/u };
     }
     return { from: at, options: langOptions, validFor: /^[\w+#.-]*$/ };
   }
@@ -174,7 +204,7 @@ export function fluoriteCompletions(o) {
     const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 1) === '}';
     return {
       from: m.from + 3,
-      options: HL.map(([c, ko]) => ({ label: c, detail: ko, type: 'constant', flColor: c, apply: closed ? c : c + '}' })),
+      options: HL.map(([c, ko], i) => ({ label: c, detail: ko, type: 'constant', flColor: c, boost: -i, apply: insertClosed(c, '}', closed) })),
       validFor: /^[^{}\s]*$/
     };
   }

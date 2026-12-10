@@ -1715,6 +1715,39 @@ const url = require('url');
     assert.ok(look.every((x) => x && x.old === 0 && x.mine && x.shown), JSON.stringify(look));
     ok('자동완성 목록(```언어 · / 명령 · [[링크 · 형광펜 색 · 콜아웃)이 앱의 선 아이콘으로, 줄 맨 앞에서 연 목록도 화면에 보임');
   }
+  // 자동완성 고른 뒤 · 표를 손으로 치기 · 표 칸 안 [[링크
+  {
+    const setDoc = (t, at) => p.evaluate(([t, at]) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: at == null ? t.length : at } }); v.focus(); }, [t, at]);
+    const doc = () => p.evaluate(() => fluorite.editor.view.state.doc.toString());
+    const tip = () => p.evaluate(() => [...document.querySelectorAll('.cm-tooltip-autocomplete li .cm-completionLabel')].map((x) => x.textContent));
+    const typeKeys = async (steps) => { for (const x of steps) { if (x.startsWith('@')) await p.keyboard.press(x.slice(1)); else await p.keyboard.type(x, { delay: 30 }); await p.waitForTimeout(x.startsWith('@') ? 120 : 350); } };
+    await setDoc(''); await typeKeys(['[[Fluorite 문', '@Enter', ' 끝']);
+    assert.strictEqual(await doc(), '[[Fluorite 문법 안내]] 끝', '링크를 고르면 커서가 ]] 뒤로');
+    await setDoc(''); await typeKeys(['[[Fluorite 문', '@Tab']);
+    assert.strictEqual(await doc(), '[[Fluorite 문법 안내]]', 'Tab 으로도 고르기 (들여쓰기 아님)');
+    await setDoc(''); await typeKeys(['=={', '@Enter', '글']);
+    assert.strictEqual(await doc(), '=={red}글', '형광펜 색: 빨강이 먼저, 고르면 } 뒤로');
+    await setDoc(''); await typeKeys(['> [!', '@Enter']);
+    assert.strictEqual(await doc(), '> [!note] ', '콜아웃: note 가 먼저');
+    await setDoc(''); await typeKeys(['```js']);
+    assert.strictEqual((await tip())[0], 'js', '```js → JavaScript');
+    await p.keyboard.press('Escape');
+    await setDoc(''); await typeKeys(['```다', '@Enter']);
+    assert.strictEqual(await doc(), '```mermaid', '```다이어그램 → mermaid (보기가 알아보는 이름)');
+    await setDoc('```js\nlet a\n'); await typeKeys(['```']);
+    assert.deepStrictEqual(await tip(), [], '닫는 ``` 에서는 언어 목록 없음');
+    await setDoc(''); await typeKeys(['| 가 | 나 |', '@Enter', '| - | - |', '@Enter', '다', '@Tab', '라', '@Enter', '@Enter', '아래']);
+    assert.strictEqual(await doc(), '| 가 | 나 |\n| - | - |\n| 다 | 라 |\n\n아래', '표를 손으로 쳐도 글이 사라지지 않고, 빈 행 Enter 로 표가 끝나며 빈 줄을 둔다');
+    await setDoc('| 가 | 나 |\n| - | - |\n| 다 | 라 |\n\n끝', 0);
+    await p.evaluate(() => fluorite.editor.view.contentDOM.blur()); await p.waitForTimeout(200);
+    await p.click('.cm-fl-tcell[data-r="1"][data-c="1"]'); await p.keyboard.press('End');
+    await typeKeys([' [[Fluorite 문']);
+    await p.waitForSelector('.cm-fl-cell-suggest li', { timeout: 3000 });
+    await typeKeys(['@Enter', ' 끝']);
+    assert.ok((await doc()).includes('| 라 [[Fluorite 문법 안내]] 끝 |'), '표 칸 안 [[ 자동완성: ' + JSON.stringify(await doc()));
+    await p.keyboard.press('Escape');
+    ok('자동완성: 고르면 커서가 ]] · } 뒤로, Tab 으로 고르기, 콜아웃 · 형광펜 순서, ```js · ```다이어그램, 닫는 ``` 에서 안 뜸, 표를 손으로 치기, 표 칸 안 [[링크');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
