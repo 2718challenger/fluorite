@@ -578,13 +578,14 @@ const mathTipField = StateField.define({
   create: () => null,
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setMathTip)) return e.value;
-    if (tr.docChanged || tr.selection) return null;
+    // 고치는 동안에는 지우지 않고 자리만 옮긴다 – 지웠다가 다시 띄우면 칠 때마다 깜박인다 (내용은 tipPlugin 이 곧 바꾸고, 수식 밖으로 나가면 지운다)
+    if (v && tr.docChanged) return Object.assign({}, v, { from: tr.changes.mapPos(v.from) });
     return v;
   },
   provide: (f) => showTooltip.from(f, (v) => v && {
     pos: v.from,
     above: true,
-    strictSide: true,
+    strictSide: false,          // 문서 맨 위처럼 위에 자리가 없으면 아래로 (편집 영역 밖 · 제목 위로 나가지 않게)
     arrow: false,
     create() {
       const dom = document.createElement('div');
@@ -743,16 +744,21 @@ export function latexSuite(getOpts, getRender) {
     return true;
   };
 
-  // 인라인 수식에 커서를 잠시 두면 말풍선
+  // 인라인 수식에 커서를 잠시 두면 말풍선. 떠 있는 동안 고치면 곧바로 따라 바뀐다 (= 로 끝난 수식은 노트의 정의로 계산한 답까지)
   let timer = 0;
+  let dismissed = null;        // Esc 로 닫은 수식의 시작 – 커서가 그 수식을 떠날 때까지 다시 띄우지 않는다
+  const hideTip = (view) => setTimeout(() => { if (view.dom.isConnected && view.state.field(mathTipField, false)) view.dispatch({ effects: setMathTip.of(null) }); }, 0);
   const tipPlugin = EditorView.updateListener.of((u) => {
     if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
     clearTimeout(timer);
     const o = opt();
-    if (!o.suite || !o.tip || !u.view.hasFocus || u.state.selection.ranges.length > 1) return;
     const view = u.view;
-    const m = mathAt(view.state, view.state.selection.main.head);
-    if (!m || m.kind !== 'InlineMath') return;
+    const shown = u.state.field(mathTipField, false);
+    const m = o.suite && o.tip && view.hasFocus && u.state.selection.ranges.length === 1 ? mathAt(view.state, view.state.selection.main.head) : null;
+    if (!m || m.kind !== 'InlineMath') { dismissed = null; if (shown) hideTip(view); return; }
+    if (dismissed != null && u.docChanged) dismissed = u.changes.mapPos(dismissed);
+    if (dismissed === m.from) return;
+    dismissed = null;
     const head = view.state.selection.main.head;
     timer = setTimeout(() => {
       if (!view.dom.isConnected || !view.hasFocus || view.state.selection.main.head !== head) return;
@@ -760,10 +766,19 @@ export function latexSuite(getOpts, getRender) {
       if (!m2 || m2.kind !== 'InlineMath') return;
       const tex = view.state.sliceDoc(m2.inner.from, m2.inner.to).trim();
       const render = getRender();
-      if (!tex || !render) return;
-      view.dispatch({ effects: setMathTip.of({ from: m2.from, html: render(tex, false) }) });
-    }, Math.max(100, +o.tipDelay || 400));
+      if (!render) return;
+      if (!tex) { if (view.state.field(mathTipField, false)) view.dispatch({ effects: setMathTip.of(null) }); return; }
+      view.dispatch({ effects: setMathTip.of({ from: m2.from, html: render(tex, false, view.state.doc) }) });
+    }, shown ? 60 : Math.max(100, +o.tipDelay || 400));
   });
+  // Esc: 떠 있는 말풍선을 닫는다 (자동완성 목록이 열려 있으면 그쪽이 먼저 닫힌다)
+  const tipKeys = keymap.of([{ key: 'Escape', run: (view) => {
+    const v = view.state.field(mathTipField, false);
+    if (!v) return false;
+    dismissed = v.from;
+    view.dispatch({ effects: setMathTip.of(null) });
+    return true;
+  } }]);
 
   // 휴대폰 키보드·IME 처럼 글자를 조합해 넣으면 inputHandler 를 거치지 않는다.
   //  조합이 끝났을 때 커서 바로 앞이 트리거(dm, mk, sum, @a …)면 그때 펼친다
@@ -826,6 +841,7 @@ export function latexSuite(getOpts, getRender) {
 
   return [
     mathTipField,
+    tipKeys,
     inputHandler,
     composeTrack,
     tipPlugin,

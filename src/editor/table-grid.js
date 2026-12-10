@@ -189,6 +189,7 @@ class GridState {
   }
   endCell(el) {
     this.closeSuggest();
+    this.closeMathTip();
     el.contentEditable = 'false';
     el.removeAttribute('contenteditable');
     el.classList.remove('is-editing');
@@ -485,9 +486,13 @@ class GridState {
       if (!el || e.isComposing || this.composing) return;
       this.commit(el);
       this.suggest(el);
+      this.mathTip(el);
     });
+    // 칸 안에서 커서를 옮기면 (화살표 · 누르기) 수식 미리보기를 따라 바꾼다
+    on('keyup', (e) => { const el = cellOf(e.target); if (el && el.classList.contains('is-editing') && !this.composing) this.mathTip(el); });
+    on('mouseup', (e) => { const el = cellOf(e.target); if (el && el.classList.contains('is-editing')) setTimeout(() => this.mathTip(el), 0); });
     on('compositionstart', () => { this.composing = true; });
-    on('compositionend', (e) => { this.composing = false; const el = cellOf(e.target); if (el) { this.commit(el); this.suggest(el); } });
+    on('compositionend', (e) => { this.composing = false; const el = cellOf(e.target); if (el) { this.commit(el); this.suggest(el); this.mathTip(el); } });
     on('paste', (e) => {
       const el = cellOf(e.target);
       if (!el || !el.classList.contains('is-editing')) return;
@@ -642,7 +647,46 @@ class GridState {
     }
     this.commit(el);
   }
-  destroy() { this.drag = null; this.closeSuggest(); }
+  destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); }
+
+  /* ---------- 칸 안 수식 미리보기 (편집기의 줄 안 수식 말풍선과 같게) ---------- */
+  mathTip(el) {
+    const render = this.opts.renderMath;
+    const lt = this.opts.latex || {};                // 설정 → 수식 · LaTeX 의 “수식 미리보기” 를 따른다
+    const cr = render && lt.tip !== false && lt.suite !== false ? this.caret(el) : null;
+    if (!cr) { this.closeMathTip(); return; }
+    // 칸 글에서 $…$ 짝 (\$ · $$ 는 빼고) – 커서가 그 안에 있으면
+    const t = el.textContent, at = cr.end;
+    let hit = null;
+    for (let i = 0, open = -1; i < t.length; i++) {
+      if (t[i] === '\\') { i++; continue; }
+      if (t[i] !== '$') continue;
+      if (t[i + 1] === '$') { i++; continue; }
+      if (open < 0) { open = i; continue; }
+      if (at > open && at <= i) { hit = t.slice(open + 1, i); break; }
+      open = -1;
+    }
+    if (hit == null || !hit.trim()) { this.closeMathTip(); return; }
+    if (!this.tipEl) {
+      const box = document.createElement('div');
+      box.className = 'cm-fl-math-tip cm-fl-cell-math-tip';
+      box.style.position = 'fixed'; box.style.zIndex = '190'; box.style.pointerEvents = 'none';
+      this.tipEl = box;
+      this.tipClose = () => this.closeMathTip();
+      window.addEventListener('scroll', this.tipClose, true);
+      document.body.appendChild(box);
+    }
+    if (this.tipTex !== hit) { this.tipTex = hit; this.tipEl.innerHTML = render(hit.trim(), false, this.view.state.doc); }
+    // 칸 위에 (자리가 없으면 아래에)
+    const r = (el.closest('th,td') || el).getBoundingClientRect(), h = this.tipEl.offsetHeight, w = this.tipEl.offsetWidth;
+    const top = r.top - h - 6 < 4 ? r.bottom + 6 : r.top - h - 6;
+    this.tipEl.style.top = top + 'px';
+    this.tipEl.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px';
+  }
+  closeMathTip() {
+    this.tipTex = null;
+    if (this.tipEl) { this.tipEl.remove(); this.tipEl = null; window.removeEventListener('scroll', this.tipClose, true); }
+  }
 
   /* ---------- 칸 안 [[링크 자동완성 (칸은 편집기가 아니라 편집기의 자동완성이 닿지 않는다) ---------- */
   suggest(el) {
