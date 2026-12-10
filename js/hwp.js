@@ -115,6 +115,8 @@
   }
 
   function latexToHwp(src) {
+    // 앱이 넣어 준 매크로 펼치기 (\newcommand · 보관함의 정의 · \si · \dv …) – 한글 수식은 매크로를 모른다
+    if (root.FluoriteHwp && typeof root.FluoriteHwp.expand === 'function') { try { src = root.FluoriteHwp.expand(src); } catch (e) { /* 그대로 */ } }
     var s = String(/\\(ce|pu)\b/.test(src) ? expandChem(src) : src).replace(/\r\n|\r|\n/g, ' ');
     var i = 0, depth = 0;
     function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }

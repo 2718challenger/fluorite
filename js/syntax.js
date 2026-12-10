@@ -808,7 +808,144 @@
    * 12. 수식 $x^2$ · $$ … $$   (Obsidian, KaTeX)
    * ------------------------------------------------------------------ */
   /** TeX → HTML (KaTeX). 앱·편집기·안내서가 함께 쓴다. KaTeX 가 없거나 실패하면 원문을 코드로 */
-  var TEX_MACROS = {};
+  // KaTeX 에 없지만 보고서에 자주 쓰는 명령 (siunitx · physics 패키지) – 노트에서 \newcommand 로 다르게 정의하면 그것을 쓴다
+  var DEFAULT_MACROS = {
+    '\\si': '\\mathrm{#1}', '\\unit': '\\mathrm{#1}', '\\SI': '#1\\,\\mathrm{#2}', '\\qty': '#1\\,\\mathrm{#2}', '\\num': '#1', '\\ang': '#1^{\\circ}',
+    '\\dv': '\\frac{\\mathrm{d}#1}{\\mathrm{d}#2}', '\\pdv': '\\frac{\\partial #1}{\\partial #2}'
+  };
+  var TEX_MACROS = Object.assign({}, DEFAULT_MACROS);
+  var VAULT_DEFS = {};
+  var HAS_OPT_DEF = false;    // 보관함에 [기본값] 이 있는 \newcommand 가 있는가        // 보관함의 노트들에 있는 정의 { '\\이름': '\\newcommand{…}{…}' } (내보내기에 쓴다)
+
+  // \newcommand · \renewcommand · \providecommand · \def · \DeclareMathOperator 문장을 원문 그대로 [{ name, src }]
+  function texDefs(text) {
+    var out = [], re = /\\(newcommand|renewcommand|providecommand|DeclareMathOperator\*?|gdef|def)(?![A-Za-z])/g, m;
+    text = String(text);
+    while ((m = re.exec(text))) {
+      var i = re.lastIndex, n = text.length, name = null, mm;
+      while (i < n && /\s/.test(text[i])) i++;
+      if (m[1] === 'def' || m[1] === 'gdef') {
+        mm = /^\\([A-Za-z]+)/.exec(text.slice(i));
+        if (!mm) continue;
+        name = mm[1]; i += mm[0].length;
+        while (i < n && text[i] !== '{' && text[i] !== '\n') i++;          // #1#2 …
+      } else {
+        mm = /^(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))/.exec(text.slice(i));
+        if (!mm) continue;
+        name = mm[1] || mm[2]; i += mm[0].length;
+        for (var opt = 0; opt < 2; opt++) {                                    // [인수 개수] [기본값]
+          while (i < n && /\s/.test(text[i])) i++;
+          if (text[i] !== '[') break;
+          var cl = text.indexOf(']', i);
+          if (cl < 0) break;
+          i = cl + 1;
+        }
+        while (i < n && /\s/.test(text[i])) i++;
+      }
+      if (text[i] !== '{') continue;
+      var depth = 0, end = -1;
+      for (var j = i; j < n; j++) {
+        var c = text[j];
+        if (c === '\\') { j++; continue; }
+        if (c === '{') depth++;
+        else if (c === '}' && --depth === 0) { end = j + 1; break; }
+      }
+      if (end < 0) continue;
+      out.push({ name: '\\' + name, src: text.slice(m.index, end) });
+      re.lastIndex = end;
+    }
+    return out;
+  }
+  // KaTeX 는 \DeclareMathOperator 를 모른다 → \operatorname 으로
+  function katexDef(src) {
+    return src.replace(/^\\DeclareMathOperator(\*?)\s*(\{\s*\\[A-Za-z]+\s*\}|\\[A-Za-z]+)\s*\{([\s\S]*)\}$/, function (_, star, nm, body) {
+      return '\\newcommand' + (/^\{/.test(nm) ? nm : '{' + nm + '}') + '{\\operatorname' + star + '{' + body + '}}';
+    });
+  }
+  /**
+   * 보관함의 모든 노트에서 정의를 모은다 – 어느 노트를 먼저 보든 같은 결과가 나오게 (전에는 정의가 있는 노트를 한 번 봐야 다른 노트에서도 그려졌다)
+   *   같은 이름을 여러 노트가 정의하면 나중 것, 지금 노트 안의 정의는 그 수식을 그릴 때 다시 정의된다
+   */
+  function setVaultMacros(texts, katex) {
+    var k = katex || (typeof window !== 'undefined' && window.katex);
+    Object.keys(TEX_MACROS).forEach(function (key) { delete TEX_MACROS[key]; });
+    Object.assign(TEX_MACROS, DEFAULT_MACROS);
+    VAULT_DEFS = {};
+    (texts || []).forEach(function (t) {
+      if (!/\\(newcommand|renewcommand|providecommand|DeclareMathOperator|gdef|def)(?![A-Za-z])/.test(t)) return;
+      // 코드 블록 · `코드` 안의 예시는 빼고
+      var plain = String(t).replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, '').replace(/(`+)[^`\n]*?\1/g, '');
+      texDefs(plain).forEach(function (d) { VAULT_DEFS[d.name] = d.src; });
+    });
+    if (!k) return;
+    HAS_OPT_DEF = false;
+    Object.keys(VAULT_DEFS).forEach(function (name) {
+      var pd = parseDef(VAULT_DEFS[name]);
+      if (pd && pd.opt != null) { HAS_OPT_DEF = true; return; }
+      var src = katexDef(VAULT_DEFS[name]);
+      var opt = { throwOnError: false, strict: 'ignore', macros: TEX_MACROS, globalGroup: true };
+      try {
+        var html = k.renderToString(src, opt);
+        if (html.indexOf('attempting to redefine') >= 0) k.renderToString(src.replace(/\\newcommand/g, '\\renewcommand'), opt);
+      } catch (e) { /* 잘못 쓴 정의는 건너뛴다 */ }
+    });
+  }
+  function vaultMacroDefs() { return VAULT_DEFS; }
+
+  /**
+   * 매크로를 원문에서 펼친다 – KaTeX 를 거치지 않는 변환(한글 수식)에 쓴다
+   *   기본 매크로(\\si · \\dv …) · 보관함의 정의 · 그 수식 안의 \\newcommand (나중 것이 앞선다)
+   */
+  function parseDef(src) {
+    src = katexDef(src);
+    var m = /^\\(?:re|provide)?newcommand\s*(?:\{\s*(\\[A-Za-z]+)\s*\}|(\\[A-Za-z]+))\s*(?:\[(\d)\])?\s*(?:\[([^\]]*)\])?\s*\{([\s\S]*)\}$/.exec(src);
+    if (m) return { name: m[1] || m[2], n: +(m[3] || 0), opt: m[4], body: m[5] };
+    m = /^\\g?def\s*(\\[A-Za-z]+)((?:#\d)*)\s*\{([\s\S]*)\}$/.exec(src);
+    if (m) return { name: m[1], n: m[2].length / 2, body: m[3] };
+    return null;
+  }
+  //  optOnly: [기본값] 이 있는 정의만 (KaTeX 의 \newcommand 는 선택 인수를 모른다 – 그것만 미리 펼친다)
+  function expandTexMacros(tex, optOnly) {
+    tex = String(tex);
+    var defs = {};
+    if (!optOnly) Object.keys(DEFAULT_MACROS).forEach(function (k) { var b = DEFAULT_MACROS[k], n = 0; b.replace(/#(\d)/g, function (_, d) { n = Math.max(n, +d); }); defs[k] = { n: n, body: b }; });
+    Object.keys(VAULT_DEFS).forEach(function (k) { var d = parseDef(VAULT_DEFS[k]); if (d && (!optOnly || d.opt != null)) defs[d.name] = d; });
+    texDefs(tex).forEach(function (x) { var d = parseDef(x.src); if (d && (!optOnly || d.opt != null)) { defs[d.name] = d; tex = tex.replace(x.src, ''); } else if (!optOnly) tex = tex.replace(x.src, ''); });
+    var names = Object.keys(defs).sort(function (a, b) { return b.length - a.length; });
+    if (!names.length) return tex;
+    var re = new RegExp('(' + names.map(function (n) { return n.replace(/\\/g, '\\\\'); }).join('|') + ')(?![A-Za-z])', 'g');
+    // 인수 하나: {묶음} 또는 글자 하나 / \\명령 하나
+    function argAt(str, i) {
+      while (i < str.length && /\s/.test(str[i])) i++;
+      if (str[i] === '{') {
+        var d = 0;
+        for (var j = i; j < str.length; j++) { var c = str[j]; if (c === '\\') { j++; continue; } if (c === '{') d++; else if (c === '}' && --d === 0) return { v: str.slice(i + 1, j), end: j + 1 }; }
+        return null;
+      }
+      var mm = /^\\[A-Za-z]+|^\\.|^./.exec(str.slice(i));
+      return mm ? { v: mm[0], end: i + mm[0].length } : null;
+    }
+    for (var round = 0; round < 8; round++) {
+      var changed = false, out = '', last = 0, m;
+      re.lastIndex = 0;
+      while ((m = re.exec(tex))) {
+        var d = defs[m[1]], i = m.index + m[1].length, args = [], ok = true;
+        if (d.opt != null) {                          // [기본값] 이 있는 첫 인수
+          var k = i; while (k < tex.length && /\s/.test(tex[k])) k++;
+          if (tex[k] === '[') { var cl = tex.indexOf(']', k); if (cl < 0) { ok = false; } else { args.push(tex.slice(k + 1, cl)); i = cl + 1; } }
+          else args.push(d.opt);
+        }
+        while (ok && args.length < d.n) { var a = argAt(tex, i); if (!a) { ok = false; break; } args.push(a.v); i = a.end; }
+        if (!ok) continue;
+        var body = d.body.replace(/#(\d)/g, function (_, n) { return args[+n - 1] != null ? args[+n - 1] : ''; });
+        out += tex.slice(last, m.index) + '{' + body + '}';
+        last = i; changed = true; re.lastIndex = i;
+      }
+      if (!changed) break;
+      tex = out + tex.slice(last);
+    }
+    return tex;
+  }
   var CALC = true;            // $2^{10}=$ 처럼 = 로 끝난 수식에 값을 붙여 보인다 (설정에서 끔)
   function setCalc(on) { CALC = !!on; }
   // 노트 안의 정의($a = 3$, $f(x) = …$)는 처음 쓸 때 한 번만 모은다
@@ -853,6 +990,8 @@
         if (tags.length) tex += '\\qquad\\text{' + tags.join(' ') + '}';
       }
     }
+    if (HAS_OPT_DEF || /\\(?:re)?newcommand\s*\{?\s*\\[A-Za-z]+\s*\}?\s*\[\d\]\s*\[/.test(tex)) tex = expandTexMacros(tex, true);
+    if (/\\DeclareMathOperator/.test(tex)) tex = tex.replace(/\\DeclareMathOperator\*?\s*(?:\{\s*\\[A-Za-z]+\s*\}|\\[A-Za-z]+)\s*\{[^{}]*\}/g, function (d) { return katexDef(d); });
     if (k) {
       // \newcommand · \def 로 만든 명령은 다른 수식에서도 쓸 수 있게 한 곳에 모아 둔다 (MathJax·Obsidian 과 같게)
       var opt = { displayMode: !!display, throwOnError: false, strict: 'ignore', output: 'htmlAndMathml', macros: TEX_MACROS, globalGroup: true };
@@ -1308,6 +1447,7 @@
 
   return {
     createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
+    texDefs: texDefs, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

@@ -182,4 +182,26 @@ for (const bad of ['{漢字||}', '{漢字|||x}', '{a|b|}', '{a||b||c}']) { asser
 const tb2 = md2.render('| a | b | c | d |\n|---|---|---|---|\n| {漢字|かんじ} | [[노트|별칭]] | [[노트2\\|별칭2]] | ![[그림.png|100]] |');
 assert.ok(tb2.includes('<td><ruby>漢字') && tb2.includes('>별칭</a></td>') && tb2.includes('>별칭2</a></td>') && tb2.includes('width="100"') && (tb2.match(/<td>/g) || []).length === 4, tb2); n++;
 assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n    {a|b} | c')), '바꿔 둔 글자가 남지 않음'); n++;
+// 수식 매크로: 기본(siunitx · physics), 보관함 전체의 \newcommand (보는 순서와 상관없이), 펼치기(한글 수식용), LaTeX 내보내기 패키지 · 서문
+{
+  const S = require('../js/syntax.js'), T = require('../js/tex.js');
+  const red = (h) => /cc0000|katex-error/.test(h);
+  for (const t of ['\\si{m/s}', '\\SI{3}{kg}', '\\unit{N}', '\\qty{1.5}{mol}', '\\dv{y}{x}', '\\pdv{f}{x}', '\\ang{30}']) { assert.ok(!red(S.renderTex(t, false, K)), t); n++; }
+  assert.deepStrictEqual(S.texDefs('$\\newcommand{\\RR}{\\mathbb{R}} \\newcommand\\vv[1]{\\mathbf{#1}} \\def\\N#1{N_{#1}} \\DeclareMathOperator{\\sgn}{sgn}$').map((d) => d.name), ['\\RR', '\\vv', '\\N', '\\sgn']); n++;
+  S.setVaultMacros(['정의 노트 $\\newcommand{\\RR}{\\mathbb{R}}$ $\\DeclareMathOperator{\\sgn}{sgn}$ $\\newcommand{\\ip}[2][x]{\\langle #1, #2 \\rangle}$', '`\\newcommand{\\CODE}{x}` 코드 안은 정의 아님'], K);
+  assert.ok(!red(S.renderTex('\\RR^n + \\sgn x + \\ip{y}', false, K)), '다른 노트의 정의를 처음부터 앎'); n++;
+  assert.ok(red(S.renderTex('\\CODE', false, K)), '코드 안 정의는 빼기'); n++;
+  assert.strictEqual(S.expandTexMacros('\\RR^n'), '{\\mathbb{R}}^n'); n++;
+  assert.strictEqual(S.expandTexMacros('\\ip[u]{v} \\ip{w}'), '{\\langle u, v \\rangle} {\\langle x, w \\rangle}'); n++;
+  assert.strictEqual(S.expandTexMacros('\\newcommand{\\Q}{\\mathbb{Q}}\\Q'), '{\\mathbb{Q}}', '수식 안 정의는 지우고 펼침'); n++;
+  assert.strictEqual(S.expandTexMacros('\\dv{y}{x}'), '{\\frac{\\mathrm{d}y}{\\mathrm{d}x}}'); n++;
+  const mdx = S.createParser({});
+  const src = '$x \\in \\RR$, $\\cancel{a}$, $30\\degree$, $\\SI{3}{m/s}$, $\\dv{y}{x}$, $\\bm{v}$\n\n$$\n\\begin{CD} A @>>> B \\end{CD}\n$$\n';
+  const env = {};
+  const pre = T.toLatex(mdx.parse(src, env), env, { title: 't', macros: S.vaultMacroDefs() }).tex.split('\\begin{document}')[0];
+  for (const pkg of ['cancel', 'gensymb', 'siunitx', 'physics', 'bm', 'amscd']) { assert.ok(pre.includes('\\usepackage{' + pkg + '}'), pkg + ' 패키지'); n++; }
+  assert.ok(pre.includes('\\providecommand{\\RR}{\\mathbb{R}}') && !pre.includes('\\sgn'), '쓴 명령의 정의만 서문에'); n++;
+  S.setVaultMacros([], K);
+  assert.ok(red(S.renderTex('\\RR', false, K)), '정의를 지우면 다시 모를 때 사라짐'); n++;
+}
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

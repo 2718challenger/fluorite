@@ -31,9 +31,17 @@
   var SECTION = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'subparagraph'];
   var IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf)$/i;
 
+  // 수식에 쓴 명령에 따라 필요한 패키지 · 정의 (빠지면 Overleaf 에서 컴파일 오류)
+  var MATH_PKGS = [
+    [/\\(ce|pu)(?![A-Za-z])/, 'mhchem'], [/\\[bx]?cancel(?![A-Za-z])/, 'cancel'], [/\\degree(?![A-Za-z])/, 'gensymb'], [/\\bm(?![A-Za-z])/, 'bm'],
+    [/\\(color|textcolor|colorbox)(?![A-Za-z])/, 'xcolor'], [/\\begin\{CD\}/, 'amscd'], [/\\(si|SI|unit|qty|num|ang)\s*\{/, 'siunitx'], [/\\(dv|pdv)\s*\{/, 'physics'],
+    [/\\(mathscr)(?![A-Za-z])/, 'mathrsfs'], [/\\sout(?![A-Za-z])/, 'ulem']
+  ];
   function toLatex(tokens, env, opts) {
     opts = opts || {};
     var used = { color: false, tcolorbox: false, graphicx: false, hyperref: false, ulem: false, mhchem: false, verbatim: false, enumitem: false, amssymb: false, ruby: false };
+    var mathSrc = [];
+    function mathUse(c) { mathSrc.push(c); MATH_PKGS.forEach(function (x) { if (x[0].test(c)) used[x[1]] = true; }); }
     var images = [];
     var depth = 0, fnBody = {};
     var footnotes = (env && env.footnotes && env.footnotes.list) || [];
@@ -72,7 +80,7 @@
           case 'fl_tag': out += '\\#' + esc(t.content); break;
           case 'fl_comment': break;
           case 'fl_math':
-            if (/\\(ce|pu)\b/.test(t.content)) used.mhchem = true;
+            mathUse(t.content);
             out += t.meta && t.meta.display ? '\n\\[\n' + t.content.trim() + '\n\\]\n' : '$' + t.content.trim() + '$';
             break;
           case 'fl_wikilink': {
@@ -180,7 +188,7 @@
           case 'fl_callout_close': out += '\\end{tcolorbox}\n'; break;
           case 'fl_math_block': {
             var c = t.content.trim();
-            if (/\\(ce|pu)\b/.test(c)) used.mhchem = true;
+            mathUse(c);
             // align · gather · equation 처럼 스스로 수식 모드인 환경은 그대로
             if (/^\\begin\{(align|gather|equation|multline|flalign|alignat)\*?\}/.test(c)) out += '\n' + c + '\n';
             else out += '\n\\[\n' + c + '\n\\]\n';
@@ -231,11 +239,22 @@
       '\\usepackage[margin=25mm]{geometry}'
     ];
     if (used.graphicx) pre.push('\\usepackage{graphicx}');
-    if (used.color || used.tcolorbox) pre.push('\\usepackage{xcolor}');
+    if (used.color || used.tcolorbox || used.xcolor) pre.push('\\usepackage{xcolor}');
     if (used.tcolorbox) pre.push('\\usepackage{tcolorbox}');
     if (used.ulem) pre.push('\\usepackage[normalem]{ulem}');
     if (used.enumitem) pre.push('\\usepackage{enumitem}');
     if (used.mhchem) pre.push('\\usepackage[version=4]{mhchem}');
+    ['cancel', 'gensymb', 'bm', 'amscd', 'siunitx', 'physics', 'mathrsfs'].forEach(function (k) { if (used[k]) pre.push('\\usepackage{' + k + '}'); });
+    if (used.ulem && !pre.some(function (x) { return /ulem/.test(x); })) pre.push('\\usepackage[normalem]{ulem}');
+    // 다른 노트에 정의한 명령(\newcommand)을 이 노트에서 쓰면 그 정의를 서문에 (이 노트 안에 정의가 있으면 그대로 둔다)
+    if (opts && opts.macros) {
+      var all = mathSrc.join('\n'), own = all;
+      Object.keys(opts.macros).forEach(function (name) {
+        var used2 = new RegExp(name.replace(/\\/g, '\\\\') + '(?![A-Za-z])').test(all);
+        var defined = own.indexOf(opts.macros[name]) >= 0 || new RegExp('\\\\(?:re)?newcommand\\s*\\{?\\s*' + name.replace(/\\/g, '\\\\') + '(?![A-Za-z])|\\\\g?def\\s*' + name.replace(/\\/g, '\\\\') + '(?![A-Za-z])|\\\\DeclareMathOperator\\*?\\s*\\{?\\s*' + name.replace(/\\/g, '\\\\') + '(?![A-Za-z])').test(own);
+        if (used2 && !defined) pre.push(opts.macros[name].replace(/^\\renewcommand/, '\\providecommand').replace(/^\\newcommand/, '\\providecommand'));
+      });
+    }
     pre.push('\\usepackage[colorlinks=true, urlcolor=blue, linkcolor=black]{hyperref}');
     if (used.color) pre.push('\\newcommand{\\hlmark}[2]{\\colorbox{#1}{#2}}');
     var title = opts.title ? '\\title{' + esc(opts.title) + '}\n\\date{}\n' : '';
