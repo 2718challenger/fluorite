@@ -1657,3 +1657,6 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 /* 새로 만든 폴더를 잠깐 밝혀 보인다 */
 .tree-item.is-flash { animation: fl-tree-flash 1.2s ease-out; }
 @keyframes fl-tree-flash { 0%, 30% { background: hsla(var(--accent-h), var(--accent-s), var(--accent-l), .22); } 100% { background: transparent; } }
+
+/* 긴 문서의 읽기 보기 – 화면 밖 블록은 배치 · 그리기를 미룬다 (한 번 그린 블록은 높이를 기억해 스크롤 막대가 흔들리지 않는다) */
+#preview.is-long > * { content-visibility: auto; contain-intrinsic-size: auto 3em; }
