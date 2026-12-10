@@ -44,6 +44,7 @@
   function makeParsers() {
     const tables = settings.tables !== false;
     md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
+    if (window.FluoriteHwp && FluoriteSyntax.expandTexMacros) window.FluoriteHwp.expand = (t) => FluoriteSyntax.expandTexMacros(t);   // 한글 수식으로 바꾸기 전에 매크로를 펼친다
     md.set({ highlight: codeHighlight, breaks: !!settings.breaks });
     mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
     mdExport.set({ highlight: codeHighlight, breaks: !!settings.breaks });
@@ -593,9 +594,24 @@
   const propTagsOf = (text) => { const fm = text && text.startsWith('---') ? fmOf(text) : null; return fm ? listOf(fm.get(/^(tags?|태그)$/i)).map((t) => t.replace(/^#/, '')) : []; };
   const aliasSig = new Map();         // 경로 → 별칭 목록 (바뀌면 색인을 다시 만든다)
 
+  // 수식의 \newcommand · \def 정의를 보관함 전체에서 모은다 – 어느 노트를 먼저 보든 같은 결과 (정의가 바뀌었을 때만 다시)
+  const TEX_DEF_RE = /\\(newcommand|renewcommand|providecommand|DeclareMathOperator|gdef|def)(?![A-Za-z])/;
+  let texDefSig = null, texDefTimer = null;
+  function refreshTexMacros() {
+    if (!FluoriteSyntax.setVaultMacros) return false;
+    const texts = [];
+    for (const f of files.values()) if (f && typeof f.content === 'string' && TEX_DEF_RE.test(f.content)) texts.push(f.content);
+    const sig = texts.map((t) => FluoriteSyntax.texDefs(t).map((d) => d.src).join('\n')).join('\n');
+    if (sig === texDefSig) return false;
+    texDefSig = sig;
+    FluoriteSyntax.setVaultMacros(texts);
+    memoMap.clear();
+    return true;
+  }
   function rebuildIndex() {
     nameIndex = new Map();
     memoMap.clear();                 // 링크 색·임베드가 낡지 않게
+    refreshTexMacros();
     aliasSig.clear();
     for (const p of files.keys()) {
       const full = normName(p);
@@ -2065,10 +2081,13 @@
       if (!f) return;
       if (unlocked.has(path)) { lockedEdit(path, text); if (path === current) schedulePreview(); if (sideState && sideState.path === path) scheduleSide(); return; }
       if (f.content !== text) { noteHistory.beforeEdit(path, f.content); studyLog.record(path, f.content, text); }
+      const hadDef = TEX_DEF_RE.test(f.content);
       f.content = text;
       f.mtime = Date.now();
       scheduleSave(path);
       if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
+      // 수식 정의를 고치는 중이면 잠시 뒤 보관함의 정의를 다시 모은다
+      if (hadDef || TEX_DEF_RE.test(text)) { clearTimeout(texDefTimer); texDefTimer = setTimeout(() => { if (refreshTexMacros()) { editor.refresh && editor.refresh(); if (sideState) scheduleSide(); } }, 900); }
       if (path === current && (!!rain) !== MATRIX_RE.test(text)) updateRain();
       if (path === current) schedulePreview();
       if (sideEditor) sideEditor.replaceText(path, text);
@@ -5316,7 +5335,7 @@
         const e = { resolve };
         return { tokens: mdExport.parse(text, e), env: e };
       };
-      const r = FluoriteTex.toLatex(tokens, env, { title: name, embed });
+      const r = FluoriteTex.toLatex(tokens, env, { title: name, embed, macros: FluoriteSyntax.vaultMacroDefs ? FluoriteSyntax.vaultMacroDefs() : null });
       // 보관함 안의 그림 파일 찾기 (이름만으로도 – Obsidian 과 같게)
       const found = [];
       if (r.images.length && vault.readBinary && vault.assets) {

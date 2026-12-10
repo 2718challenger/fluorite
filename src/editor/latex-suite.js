@@ -603,6 +603,8 @@ export function latexSuite(getOpts, getRender) {
 
   const apply = applyTemplate;
   let lastAuto = null;   // 마지막으로 이름 앞에 \ 를 붙인 자리 (sin → sinh 이어 치기)
+  let lastSpace = null;  // 펼치며 저절로 붙인 뒤 공백(\max␣ · \alpha␣)의 자리 – 바로 _ ^ ( , 등을 치면 공백을 지운다
+  const NO_SPACE_BEFORE = new Set(['_', '^', '(', ')', '[', ']', '{', '}', ',', '.', ';', ':', "'", '|', '!']);
 
   const handleInput = (view, from, to, text) => {
     const o = opt();
@@ -637,8 +639,16 @@ export function latexSuite(getOpts, getRender) {
       if (state.sliceDoc(start, from) === '\\' + pend.name + ' ') {
         const ins = '\\' + pend.name + text + ' ';
         view.dispatch({ changes: { from: start, to: from, insert: ins }, selection: { anchor: start + ins.length }, userEvent: 'input.type' });
+        lastAuto = { view, doc: view.state.doc, head: start + ins.length, name: pend.name + text };
+        lastSpace = { view, doc: view.state.doc, head: start + ins.length };
         return true;
       }
+    }
+    // 저절로 붙인 공백 바로 뒤에 _ ^ ( , … → 공백 대신 그 글자 (\max␣_ 가 아니라 \max_ , \sin␣( 가 아니라 \sin()
+    const sp = lastSpace; lastSpace = null;
+    if (sp && sp.view === view && sp.doc === state.doc && sp.head === from && NO_SPACE_BEFORE.has(text) && state.sliceDoc(from - 1, from) === ' ') {
+      view.dispatch({ changes: { from: from - 1, to: from, insert: text }, selection: { anchor: from }, userEvent: 'input.type' });
+      return true;
     }
     // 자동으로 붙인 명령 뒤 공백(\alpha␣) 뒤에 또 공백을 치면 하나로
     if (text === ' ' && /\\[A-Za-z]+ $/.test(mBefore)) return true;
@@ -663,7 +673,9 @@ export function latexSuite(getOpts, getRender) {
     const ex = expansionAt(state, from, text, o);
     if (ex) {
       const r = expandTyped(view, from, text, ex);
-      if (ex.auto) lastAuto = { view, doc: view.state.doc, head: view.state.selection.main.head, name: ex.auto };
+      const head = view.state.selection.main.head;
+      if (ex.auto) lastAuto = { view, doc: view.state.doc, head, name: ex.auto };
+      if (r && view.state.selection.main.empty && view.state.sliceDoc(head - 1, head) === ' ' && !/\s$/.test(text)) lastSpace = { view, doc: view.state.doc, head };
       return r;
     }
     return false;

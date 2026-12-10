@@ -1748,6 +1748,27 @@ const url = require('url');
     await p.keyboard.press('Escape');
     ok('자동완성: 고르면 커서가 ]] · } 뒤로, Tab 으로 고르기, 콜아웃 · 형광펜 순서, ```js · ```다이어그램, 닫는 ``` 에서 안 뜸, 표를 손으로 치기, 표 칸 안 [[링크');
   }
+  // 수식: 펼친 이름 뒤 빈칸은 _ ^ ( 앞에서 사라짐, 다른 노트의 \newcommand 를 처음부터 앎, \si · \dv
+  {
+    await p.evaluate(async () => {
+      await fluorite.createFile('수식 정의.md', '$$\n\\newcommand{\\RRR}{\\mathbb{R}}\n$$\n');
+      await fluorite.createFile('수식 쓰기.md', '$x \\in \\RRR$, $\\si{m/s}$, $\\dv{y}{x}$\n');
+      fluorite.open('수식 쓰기.md'); fluorite.runCommand('view:read');
+    });
+    await p.waitForTimeout(800);
+    const red = await p.evaluate(() => document.querySelectorAll('#preview .katex-html [style*="cc0000"], #preview .katex-error').length);
+    assert.strictEqual(red, 0, '정의 노트를 열지 않아도 \\RRR · \\si · \\dv 가 그려짐');
+    await p.evaluate(() => { fluorite.open('수식 쓰기.md'); fluorite.runCommand('view:edit'); }); await p.waitForTimeout(300);
+    const setDoc = (t) => p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.length } }); v.focus(); }, t);
+    const doc = () => p.evaluate(() => fluorite.editor.view.state.doc.toString());
+    await setDoc('$'); await p.keyboard.type('max_', { delay: 40 }); await p.waitForTimeout(150);
+    assert.strictEqual(await doc(), '$\\max_');
+    await setDoc('$'); await p.keyboard.type('sin^2(x)', { delay: 40 }); await p.waitForTimeout(150);
+    assert.strictEqual(await doc(), '$\\sin^2(x)');
+    await setDoc('$'); await p.keyboard.type('sin x', { delay: 40 }); await p.waitForTimeout(150);
+    assert.strictEqual(await doc(), '$\\sin x', '빈칸은 하나');
+    ok('수식: 펼친 이름 뒤 빈칸이 _ ^ ( 앞에서 사라짐, 다른 노트의 \\newcommand · \\si · \\dv 가 처음부터 그려짐');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);
