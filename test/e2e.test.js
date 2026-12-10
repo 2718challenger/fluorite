@@ -1798,6 +1798,42 @@ const url = require('url');
     await p.keyboard.press('Escape');
     ok('수식 미리보기: 첫 줄은 아래로(제목을 덮지 않음), 치는 동안 바로 바뀜, = 계산 답, Esc 로 닫기, 표 칸 안 수식');
   }
+  // 긴 문서 (1500절 · 약 18000줄): 읽기 보기 개요 · 제목 링크가 그 제목으로 (화면 밖 블록은 어림 높이), 편집 중 개요 = 읽기 개요, 상태 막대
+  {
+    const N = 1500;
+    await p.evaluate(async (N) => {
+      const out = [];
+      for (let i = 1; i <= N; i++) {
+        out.push('## ' + i + '. 절 `코드` 제목 ' + i, '', '문단 ' + i + ' **굵게** [[Fluorite 문법 안내]] $x_' + i + '^2$.', '', '- 항목 ' + i, '');
+        if (i % 3 === 0) out.push('$$', '\\int_0^{' + i + '} x\\,dx', '$$', '');
+        if (i % 4 === 0) out.push('| 이름 | 값 |', '| --- | --- |', '| a' + i + ' | ' + i + ' |', '');
+        if (i % 5 === 0) out.push('```', '# 코드 안은 제목 아님', '```', '');
+      }
+      await fluorite.createFile('긴 문서.md', out.join('\n'));
+      await fluorite.createFile('긴 링크.md', '[[긴 문서#1111. 절 코드 제목 1111]]');
+      fluorite.open('긴 문서.md'); fluorite.runCommand('view:read'); fluorite.runCommand('view:outline');
+    }, N);
+    await p.waitForTimeout(1500);
+    const readTop = () => p.evaluate(() => { const pane = document.querySelector('#preview-pane').getBoundingClientRect(); const h = [...document.querySelectorAll('#preview h2')].find((e) => { const r = e.getBoundingClientRect(); return r.bottom > pane.top && r.top < innerHeight; }); return h ? h.textContent.replace(/\s+/g, ' ') : null; });
+    assert.ok(await p.evaluate(() => document.querySelector('#preview').classList.contains('is-long')), '긴 문서 표시');
+    const readOutline = await p.$$eval('.outline-item', (b) => b.map((x) => x.dataset.line + ' ' + x.textContent));
+    assert.strictEqual(readOutline.length, N);
+    for (const k of [1200, 37, 900]) {
+      await p.click('.outline-item >> nth=' + (k - 1)); await p.waitForTimeout(1000);
+      assert.strictEqual(await readTop(), k + '. 절 코드 제목 ' + k, '읽기 보기 개요 ' + k);
+    }
+    await p.evaluate(() => { fluorite.open('긴 링크.md'); fluorite.runCommand('view:read'); }); await p.waitForTimeout(400);
+    await p.click('#preview a.internal-link'); await p.waitForTimeout(1300);
+    assert.strictEqual(await readTop(), '1111. 절 코드 제목 1111', '[[긴 문서#제목]] 링크');
+    await p.evaluate(() => fluorite.runCommand('view:edit')); await p.waitForTimeout(400);
+    await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, insert: ' ' } }); v.dispatch({ changes: { from: 0, to: 1 } }); }); await p.waitForTimeout(1500);
+    assert.deepStrictEqual(await p.$$eval('.outline-item', (b) => b.map((x) => x.dataset.line + ' ' + x.textContent)), readOutline, '편집 중 개요(가벼운 방식) = 읽기 개요');
+    const want = await p.evaluate(() => { const t = fluorite.editor.view.state.doc.toString(); return (t.match(/\S+/g) || []).length; });
+    await p.waitForTimeout(1200);
+    const words = await p.evaluate(() => +(/단어 ([\d,]+)/.exec(document.querySelector('#status').textContent) || [0, '0'])[1].replace(/,/g, ''));
+    assert.strictEqual(words, want, '상태 막대 단어 수');
+    ok('긴 문서(1500절): 읽기 보기 개요 · [[노트#제목]] 링크가 그 제목으로, 편집 중 개요 = 읽기 개요, 상태 막대 단어 수');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

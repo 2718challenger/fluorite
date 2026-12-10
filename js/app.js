@@ -2179,7 +2179,9 @@
    * 미리보기
    * ------------------------------------------------------------------ */
   let outline = [];
-  function sanitize(html) {
+  function sanitize(html) { return sanitizeTemplate(html).innerHTML; }
+  // 정리한 조각 그대로 – 문자열로 바꿨다 다시 읽지 않아 긴 문서의 읽기 보기가 빨라진다
+  function sanitizeTemplate(html) {
     const t = document.createElement('template');
     t.innerHTML = html;
     // SVG 의 animate · set 은 href 를 javascript: 로 바꿀 수 있어 뺀다
@@ -2198,13 +2200,37 @@
         n.setAttribute('src', resolveAsset(n.getAttribute('src')));
       }
     });
-    return t.innerHTML;
+    return t;
   }
 
+  // 긴 문서에서 읽기 화면이 안 보일 때의 개요 – 전체를 파싱하지 않고 제목 줄만 (코드 블록 · 수식 블록 · 속성 안은 빼고)
+  function quickOutline(text) {
+    const out = [];
+    // `코드` 안은 글자 그대로, 나머지는 서식 기호를 뺀다 (읽기 보기의 개요와 같게)
+    const strip = (t) => t.replace(/\s+#+\s*$/, '').split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part.replace(/^`+\s?|\s?`+$/g, '') : stripFmt(part))).join('').trim();
+    const stripFmt = (t) => t.replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2').replace(/\[\[([^\]]*)\]\]/g, '$1').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\{([^{}|]+)\|[^{}]*\}/g, '$1').replace(/(\*\*|__|==|~~|\*|`)/g, '');
+    const lines = codeFree(text.replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*$/m, (m, off) => (off === 0 ? m.replace(/[^\n]/g, ' ') : m))).split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const m = /^ {0,3}(?:>\s?)*(#{1,6})[ \t]+(.*)$/.exec(l);
+      if (m && m[2].trim()) { out.push({ level: m[1].length, text: strip(m[2]), line: i }); continue; }
+      // 밑줄 제목 (글 줄 + === / ---)
+      if (i > 0 && /^ {0,3}(=+|-+)[ \t]*$/.test(l) && lines[i - 1].trim() && !/^ {0,3}([-*+]|\d+[.)]|>|#|\|)/.test(lines[i - 1]) && (l.trim()[0] === '=' || l.trim().length >= 2)) {
+        out.push({ level: l.trim()[0] === '=' ? 1 : 2, text: strip(lines[i - 1]), line: i - 1 });
+      }
+    }
+    return out;
+  }
   function renderPreview() {
     updateRain();
     if (!current) return;
     const text = noteText(current);
+    if (!previewVisible() && text.length > 100000) {
+      outline = quickOutline(text);
+      renderRight();
+      return;
+    }
     const env = { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' };
     const tokens = md.parse(text, env);
     outline = [];
@@ -2218,7 +2244,9 @@
       }
     }
     if (previewVisible()) {
-      el.preview.innerHTML = sanitize(md.renderer.render(tokens, md.options, env));
+      el.preview.replaceChildren(sanitizeTemplate(md.renderer.render(tokens, md.options, env)).content);
+      // 긴 문서: 화면 밖 블록은 배치 · 그리기를 미룬다 (수천 개 블록을 한꺼번에 배치하느라 몇 초씩 멈추던 것)
+      el.preview.classList.toggle('is-long', el.preview.childElementCount > 300);
       // 코드 블록: 복사 버튼, 강조가 아직 없으면 받아서 다시 그린다
       $$('.fl-code', el.preview).forEach((b) => {
         const btn = document.createElement('button');
@@ -2290,8 +2318,17 @@
   }
   // 읽기 보기·라이브 프리뷰·떠 보기 어디서든 다이어그램 자리가 생기면 그린다
   let mermaidRaf = 0;
-  new MutationObserver(() => {
+  //  (문서 전체를 매번 찾지 않고, 새로 붙은 노드 안에서만 – 긴 문서를 칠 때 프레임마다 전체를 찾느라 느려졌다)
+  new MutationObserver((records) => {
     if (mermaidRaf) return;
+    let found = false;
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (n.nodeType === 1 && (n.classList.contains('fl-mermaid') || (n.firstElementChild && n.querySelector('.fl-mermaid')))) { found = true; break; }
+      }
+      if (found) break;
+    }
+    if (!found) return;
     mermaidRaf = requestAnimationFrame(() => { mermaidRaf = 0; if (document.querySelector('.fl-mermaid:not([data-done])')) drawMermaid(); });
   }).observe(document.body, { childList: true, subtree: true });
   // 테마를 바꾸면 다시 그린다
@@ -2522,8 +2559,21 @@
   function scrollToLine(line) {
     if (previewVisible()) {
       syncLock = 'editor';
-      el.previewPane.scrollTo({ top: Math.max(0, previewTopFor(line) - 16), behavior: 'smooth' });
-      setTimeout(() => { syncLock = ''; }, 600);
+      const pane = el.previewPane, target = () => Math.max(0, previewTopFor(line) - 16);
+      if (Math.abs(target() - pane.scrollTop) > pane.clientHeight * 2) {
+        // 멀리 갈 때는 바로 – 긴 문서에서 부드럽게 가면 끝나지 않고, 지나는 동안 그려진 블록의 높이가 바뀌어 다른 곳에 선다.
+        //  화면에 들어온 블록이 실제 높이로 그려지면 자리가 바뀌므로 몇 번 다시 맞춘다
+        //  (긴 문서는 화면 밖 블록을 어림한 높이로 두었다가 화면 가까이 오면 실제 높이로 그리므로 – 조금 뒤에도 몇 번 확인한다. 그사이 사람이 스크롤하면 그만둔다)
+        pane.scrollTop = target();
+        let stop = false;
+        const quit = () => { stop = true; };
+        ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((t) => pane.addEventListener(t, quit, { once: true, passive: true }));
+        const fix = () => { if (stop) return; const t = target(); if (Math.abs(pane.scrollTop - t) > 2) pane.scrollTop = t; };
+        requestAnimationFrame(() => requestAnimationFrame(fix));
+        [80, 200, 400, 700].forEach((ms) => setTimeout(fix, ms));
+        setTimeout(() => ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((t) => pane.removeEventListener(t, quit)), 800);
+      } else pane.scrollTo({ top: target(), behavior: 'smooth' });
+      setTimeout(() => { syncLock = ''; }, 800);
     }
     if (editorVisible()) {
       editor.scrollToLine(line, true);
@@ -2945,15 +2995,25 @@
 
   function renderRight() {
     $$('[data-rtab]').forEach((b) => b.classList.toggle('is-active', b.dataset.rtab === settings.rightTab));
+    if (settings.rightTab !== 'outline') el.rpane._olKey = null;
     if (settings.rightTab === 'bookmarks') { renderBookmarks(); return; }
-    if (!current) { el.rpane.innerHTML = '<div class="pane-empty">열린 노트가 없습니다.</div>'; return; }
+    if (!current) { el.rpane._olKey = null; el.rpane.innerHTML = '<div class="pane-empty">열린 노트가 없습니다.</div>'; return; }
     if (settings.rightTab === 'outgoing') { renderOutgoing(); return; }
     if (settings.rightTab === 'outline') {
-      if (!outline.length) { el.rpane.innerHTML = '<div class="pane-title">개요</div><div class="pane-empty">제목(#)이 없습니다.</div>'; return; }
+      if (!outline.length) { el.rpane._olKey = null; el.rpane.innerHTML = '<div class="pane-title">개요</div><div class="pane-empty">제목(#)이 없습니다.</div>'; return; }
+      // 제목(수준 · 글)이 그대로면 줄 번호만 고친다 – 제목이 수천 개인 긴 문서에서 칠 때마다 목록 전체를 다시 그리면 화면 배치가 수십 ms 씩 걸린다
+      const key = current + '\u0003' + outline.map((o) => o.level + '\u0001' + o.text).join('\u0002');
+      const items = el.rpane._olKey === key ? el.rpane.querySelectorAll('.outline-item') : null;
+      if (items && items.length === outline.length) {
+        outline.forEach((o, i) => { if (items[i].dataset.line !== String(o.line)) items[i].dataset.line = o.line; });
+        return;
+      }
+      el.rpane._olKey = key;
       const min = Math.min(...outline.map((o) => o.level));
       el.rpane.innerHTML = '<div class="pane-title">개요</div>' + outline.map((o) =>
         '<button class="outline-item lvl-' + (o.level - min) + '" style="--lvl:' + (o.level - min) + '" data-line="' + o.line + '">' + esc(o.text) + '</button>').join('');
     } else {
+      el.rpane._olKey = null;
       const links = backlinks();
       el.rpane.innerHTML = '<div class="pane-title"><span>백링크</span><span>' + links.length + '</span></div>' +
         (links.length ? links.map((b) =>
@@ -3229,19 +3289,43 @@
     return out;
   }
 
+  // 글의 단어 · 글자 수 – 한 번 훑어 센다 (match 로 큰 배열을 만들면 긴 문서에서 칠 때마다 수백 ms)
+  function textStats(s) {
+    let words = 0, chars = 0, hangul = 0, latin = 0, inWord = false, inLatin = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      const ws = c === 32 || c === 10 || c === 9 || c === 13 || c === 12 || c === 11 || c === 160 || c === 0x3000 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0xfeff || c === 0x1680 || c === 0x85;
+      if (ws) { inWord = false; inLatin = false; continue; }
+      chars++;
+      if (!inWord) { words++; inWord = true; }
+      if (c >= 0x3131 && c <= 0xd79d) { hangul++; inLatin = false; continue; }
+      const al = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+      if (al && !inLatin) latin++;
+      inLatin = al;
+    }
+    return { words, chars, hangul, latin };
+  }
+  let statCache = { text: null, stats: null }, statTimer = 0;
+  function statsOf(text) {
+    if (statCache.text !== text) statCache = { text, stats: textStats(text) };
+    return statCache.stats;
+  }
   function renderStatus() {
     if (!current) { el.status.innerHTML = ''; el.status.hidden = true; return; }
     el.status.hidden = false;
     const text = noteText(current);
     const sel = editorVisible() && editor.view ? editor.view.state.selection.main : null;
     const picked = sel && !sel.empty ? editor.view.state.sliceDoc(sel.from, sel.to) : '';
-    const body = picked || text;
-    const words = (body.match(/\S+/g) || []).length;
-    const chars = body.replace(/\s/g, '').length;
+    // 긴 문서(10만 자 넘게)는 치는 동안 세지 않고 멈춘 뒤에 센다 – 그동안은 지난 수를 보인다
+    let st;
+    if (!picked && text.length > 100000 && statCache.text !== text && statCache.stats) {
+      st = statCache.stats;
+      clearTimeout(statTimer); statTimer = setTimeout(() => { statsOf(noteText(current) || ''); renderStatus(); }, 600);
+    } else st = picked ? textStats(picked) : statsOf(text);
+    const whole = picked ? statsOf(text) : st;
+    const words = st.words, chars = st.chars;
     // 읽는 시간: 한글 1분에 약 500자, 로마자 낱말 1분에 약 230개
-    const hangul = (text.match(/[\u3131-\uD79D]/g) || []).length;
-    const latinWords = (text.replace(/[\u3131-\uD79D]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
-    const minutes = Math.max(1, Math.round(hangul / 500 + latinWords / 230));
+    const minutes = Math.max(1, Math.round(whole.hangul / 500 + whole.latin / 230));
     const dirty = pending.size > 0;
     const bl = backlinks().length;
     el.status.innerHTML =
