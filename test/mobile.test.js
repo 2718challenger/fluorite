@@ -114,14 +114,6 @@ function fakeCapacitor(opts) {
     return { p, ctx, errs };
   };
   const fsGet = (p, k) => p.evaluate((k) => (JSON.parse(localStorage.getItem('__fakefs') || '{}')[k] || {}).data, k);
-  // 다른 창에서도 보일 때까지 기다린다 – Chromium 은 바로 새로고침하면 직전에 쓴 localStorage(가짜 저장소)를
-  // 새 페이지가 아직 못 받는 때가 있다 (앱이 지운 것이 아님: 지우기 기록 없이 쓰기 전 상태로 돌아감)
-  const settled = async (ctx, k, v) => {
-    const q = await ctx.newPage();
-    await q.goto(url.pathToFileURL(__dirname).href);
-    for (let i = 0; i < 100; i++) { if ((await fsGet(q, k)) === v) break; await q.waitForTimeout(50); }
-    await q.close();
-  };
   const fire = (p, name, arg) => p.evaluate(([n, a]) => (window.__events[n] || []).forEach((f) => f(a || {})), [name, arg]);
 
   // 1. 첫 실행: 문서/Fluorite 에 안내 노트
@@ -324,9 +316,14 @@ function fakeCapacitor(opts) {
   assert.ok((await fsGet(f.p, 'EXTERNAL:Fluorite/Fluorite 문법 안내.md')).includes('Fluorite'), '안내 노트는 앱 전용 폴더에');
   assert.strictEqual(await fsGet(f.p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md'), '예전', '예전 파일은 건드리지 않음');
   await f.p.evaluate(async () => { await fluorite.createFile('남아야 할 메모.md', '지워지면 안 됨'); }); await f.p.waitForTimeout(150);
-  await settled(f.ctx, 'EXTERNAL:Fluorite/남아야 할 메모.md', '지워지면 안 됨');
   const firstN = (await fInfo()).n;
-  await f.p.reload();
+  // 앱을 껐다 켜기: 새로고침(reload)은 Chromium 이 직전에 쓴 localStorage(가짜 저장소)를 예전 사본으로 되돌리는 때가 있어 창을 새로 연다
+  const errs0 = f.errs.slice();
+  await f.p.close();
+  f.p = await f.ctx.newPage();
+  f.errs = errs0; f.p.on('pageerror', (e) => f.errs.push(e.message));
+  await f.p.addInitScript(fakeCapacitor, { foreign: true, seed });
+  await f.p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
   await f.p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 }); await f.p.waitForTimeout(200);
   fi = await fInfo();
   assert.strictEqual(fi.n, firstN, '다시 켜도 노트 수 그대로 ' + JSON.stringify(fi));
