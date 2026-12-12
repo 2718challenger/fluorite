@@ -18,7 +18,7 @@ import { fluoriteCompletions } from './complete.js';
 import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
-import { TableToolbar, tableOp } from './table-edit.js';
+import { TableToolbar, tableOp, tableAt, editTable } from './table-edit.js';
 import { TableGridWidget, enterGrid } from './table-grid.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 
@@ -79,6 +79,7 @@ const LANG_ALIAS = {
   ps1: 'powershell', pwsh: 'powershell', golang: 'go', h: 'c', hpp: 'c++', hh: 'c++', cc: 'c++', cxx: 'c++',
   matlab: 'octave', m: 'octave', bib: 'latex', bibtex: 'latex', asm: 'gas', yml: 'yaml', sh: 'shell'
 };
+export * as planner from './planner.js';
 export function findLanguage(name) {
   name = String(name || '').trim();
   if (!name || PLAIN_LANG.test(name)) return null;
@@ -1192,6 +1193,9 @@ const commands = {
     }));
   },
   tableOp: (view, op) => tableOp(view, op),
+  // 커서가 있는 표 { header, align, body, cols, row(줄 번호: 0 머리 · 1 구분 · 2부터 몸통), col } · 표를 고친다 (계획표 명령)
+  tableInfo: (view) => tableAt(view.state, view.state.selection.main.head),
+  tableEdit: (view, fn) => editTable(view, view.state.selection.main.head, fn),
   foldToggle: (view) => toggleFold(view),
   foldAll: (view) => foldAll(view),
   unfoldAll: (view) => unfoldAll(view)
