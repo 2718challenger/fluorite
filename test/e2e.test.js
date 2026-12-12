@@ -1834,6 +1834,26 @@ const url = require('url');
     assert.strictEqual(words, want, '상태 막대 단어 수');
     ok('긴 문서(1500절): 읽기 보기 개요 · [[노트#제목]] 링크가 그 제목으로, 편집 중 개요 = 읽기 개요, 상태 막대 단어 수');
   }
+  // 표 칸 안 서식 단축키: 형광펜(Ctrl+Shift+H) · 형광펜 색(Ctrl+Alt+H, 칸이 초점을 잃어도 그 칸에) · 밑줄 · 취소선
+  {
+    await p.evaluate(async () => { await fluorite.createFile('표 서식.md', '| 가 | 나 |\n| - | - |\n| 사과 | 배 |\n\n끝'); fluorite.open('표 서식.md'); fluorite.runCommand('view:edit'); });
+    await p.waitForTimeout(400);
+    const row = () => p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n')[2]);
+    await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]'); await p.waitForTimeout(150); await p.keyboard.press('Control+a');
+    await p.keyboard.press('Control+Shift+KeyH'); await p.waitForTimeout(200);
+    assert.strictEqual(await row(), '| ==사과== | 배 |', '칸 안 형광펜');
+    await p.keyboard.press('Control+Shift+KeyH'); await p.waitForTimeout(200);
+    assert.strictEqual(await row(), '| 사과 | 배 |', '다시 누르면 벗김');
+    await p.keyboard.press('Control+Alt+KeyH'); await p.waitForTimeout(200); await p.keyboard.type('빨강'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    assert.strictEqual(await row(), '| =={red}사과== | 배 |', '형광펜 색 고르기 → 그 칸에');
+    await p.keyboard.press('Control+Alt+KeyH'); await p.waitForTimeout(200); await p.keyboard.type('파랑'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    assert.strictEqual(await row(), '| =={blue}사과== | 배 |', '다른 색을 고르면 색만 바꿈');
+    await p.click('.cm-fl-tcell[data-r="1"][data-c="1"]'); await p.waitForTimeout(150); await p.keyboard.press('Control+a');
+    await p.keyboard.press('Control+KeyU'); await p.keyboard.press('Control+Shift+KeyX'); await p.waitForTimeout(250);
+    assert.strictEqual(await row(), '| =={blue}사과== | ++~~배~~++ |', '밑줄 · 취소선 (고른 글이 그대로라 안쪽에 겹침)');
+    await p.keyboard.press('Escape');
+    ok('표 칸 안 서식 단축키: 형광펜(켜기 · 끄기) · 형광펜 색 고르기(그 칸에, 색 바꾸기) · 밑줄 · 취소선');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

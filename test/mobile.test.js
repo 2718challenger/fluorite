@@ -158,6 +158,28 @@ function fakeCapacitor(opts) {
   assert.ok(!(await p.isVisible('#mobile-toolbar')), '키보드 닫기 → 편집 도구 숨김');
   ok('키보드 위 편집 도구: 굵게·실행 취소, 눌러도 포커스 유지, 키보드 닫기');
 
+  const prevNote = await p.evaluate(() => fluorite.current);
+  // 3-0. 넓은 표 · 넓은 $$ 수식이 있어도 편집 화면이 휴대폰 폭을 넘지 않고, 표 칸을 고칠 때도 편집 도구가 보이며 그 칸에 작동
+  await p.evaluate(async () => {
+    await fluorite.createFile('폰 넓은 표.md', '# 휴대폰 화면 폭에서 감싸져야 하는 아주 긴 제목 줄입니다 가나다라마바사\n\n| 열1 | 열2 | 열3 | 열4 | 열5 | 열6 | 열7 |\n|---|---|---|---|---|---|---|\n| 가나다라마바사 | 가나다라마바사 | 가나다라마바사 | 가나다라마바사 | 가나다라마바사 | 가나다라마바사 | 가나다라마바사 |\n\n$$\n\\sum_{k=1}^{n} k^2 = \\frac{n(n+1)(2n+1)}{6} = \\int_0^1 x^2\\,dx + a + b + c + d + e + f\n$$\n\n| 가 | 나 |\n| - | - |\n| 사과 | 배 |\n');
+    fluorite.open('폰 넓은 표.md'); fluorite.runCommand('view:edit');
+  });
+  await p.waitForTimeout(700);
+  const fit = await p.evaluate(() => { const pane = document.querySelector('#editor-pane'); return { pane: pane.scrollWidth - pane.clientWidth, content: Math.round(document.querySelector('.cm-content').getBoundingClientRect().right - innerWidth) }; });
+  assert.ok(fit.pane <= 1 && fit.content <= 0, '넓은 표 · 수식이 편집 화면을 넓히지 않음 ' + JSON.stringify(fit));
+  await p.evaluate(() => document.querySelectorAll('.cm-fl-tgrid')[1].scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
+  await p.tap('.cm-fl-tgrid >> nth=1 >> .cm-fl-tcell[data-r="1"][data-c="0"]'); await p.waitForTimeout(250);
+  assert.ok(await p.isVisible('#mobile-toolbar'), '표 칸을 고칠 때도 편집 도구 보임');
+  await p.evaluate(() => { const el = document.querySelector('.cm-fl-tcell.is-editing'); const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  await p.tap('#mobile-toolbar [data-cmd="fmt:highlight"]'); await p.waitForTimeout(250);
+  assert.ok((await p.evaluate(() => fluorite.editor.getText())).includes('| ==사과== | 배 |'), '편집 도구의 형광펜이 그 칸에');
+  await p.tap('#mobile-toolbar [data-cmd="editor:indent"]'); await p.waitForTimeout(250);
+  assert.strictEqual(await p.evaluate(() => { const c = document.querySelector('.cm-fl-tcell.is-editing'); return c && c.dataset.c; }), '1', '들여쓰기 → 다음 칸');
+  await p.tap('#mobile-toolbar [data-cmd="editor:hide-keyboard"]'); await p.waitForTimeout(150);
+  assert.ok(!(await p.isVisible('#mobile-toolbar')), '표 칸에서 키보드 닫기');
+  ok('휴대폰 편집 화면: 넓은 표 · 수식이 화면 폭을 넘지 않음, 표 칸에서 편집 도구(형광펜 · 다음 칸 · 키보드 닫기)');
+  await p.evaluate((n) => { fluorite.open(n); fluorite.runCommand('view:edit'); }, prevNote); await p.waitForTimeout(300);
+
   // 3-1. 휴대폰 키보드는 글자를 조합 입력으로 넣어 스니펫이 바로 안 바뀔 수 있으므로, 도구 막대의 “스니펫 펼치기” 로 바꾼다
   await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '$sum$' }, selection: { anchor: 4 } }); });
   await p.tap('#mobile-toolbar [data-cmd="latex:expand"]'); await p.waitForTimeout(100);

@@ -71,6 +71,9 @@
     '.markdown-preview .fl-code-copy{position:absolute;top:6px;right:8px;opacity:0;border:1px solid var(--border);background:var(--bg-primary,#fff);color:var(--text-muted);border-radius:4px;font-size:12px;padding:2px 8px;cursor:pointer}',
     '.markdown-preview .fl-code:hover .fl-code-copy{opacity:1}',
     '.markdown-preview .fl-code:hover .fl-code-lang{opacity:0}',
+    // 휴대폰 · 좁은 화면: 언어 이름 · 복사 단추를 코드 위 한 줄에 (오른쪽 위에 두면 첫 줄 글자를 덮는다). 마우스가 없으면 복사 단추는 늘 보이게
+    '@media (pointer:coarse),(max-width:600px){.markdown-preview .fl-code>pre{padding-top:2.6em}.markdown-preview .fl-code-lang{top:10px;left:16px;right:auto}.markdown-preview .fl-code:hover .fl-code-lang{opacity:1}}',
+    '@media (pointer:coarse){.markdown-preview .fl-code-copy{opacity:1;padding:4px 12px}}',
     /* 구문 강조 색 (편집기와 같다) */
     '.tok-comment{color:var(--code-comment);font-style:italic}',
     '.tok-keyword{color:var(--code-keyword)}',

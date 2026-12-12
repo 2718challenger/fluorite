@@ -153,7 +153,11 @@ class GridState {
     const base = this.dom.getBoundingClientRect(), tb = table.getBoundingClientRect();
     const sc = this.dom.querySelector('.cm-fl-tscroll').getBoundingClientRect();
     const right = Math.min(tb.right, sc.right), left = Math.max(tb.left, sc.left);
-    Object.assign(ac.style, { left: (right - base.left + 4) + 'px', top: (tb.top - base.top) + 'px', height: tb.height + 'px' });
+    // 표가 화면보다 넓으면(옆으로 넘기는 중) 열 + 를 표 자리 안쪽 끝에 – 바깥에 두면 편집기를 화면보다 넓게 민다 (휴대폰)
+    //  표가 화면보다 넓으면(옆으로 넘기는 중) 열 + 는 감춘다 – 표 안쪽에 두면 마지막 열 글자를 덮고, 바깥에 두면 편집기를 화면보다 넓게 민다 (휴대폰). 열은 손잡이 메뉴로 넣는다
+    const wide = tb.right > sc.right + 1;
+    ac.style.visibility = wide ? 'hidden' : '';
+    Object.assign(ac.style, { left: Math.min(right - base.left + 4, base.width - (ac.offsetWidth || 22)) + 'px', top: (tb.top - base.top) + 'px', height: tb.height + 'px' });
     Object.assign(ar.style, { left: (left - base.left) + 'px', top: (tb.bottom - base.top + 4) + 'px', width: (right - left) + 'px' });
   }
   renderCell(el) {
@@ -516,6 +520,8 @@ class GridState {
       this.menu(e.clientX, e.clientY, this.cleanMenu([{ label: '행' }].concat(this.rowItems(r), ['-', { label: '열' }], this.colItems(c), ['-'], this.tableItems())));
     });
     on('keydown', (e) => this.onKey(e));
+    // 넓은 표를 옆으로 넘기면 + 자리를 다시 (끝까지 넘기면 열 + 가 다시 보인다)
+    on('scroll', () => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => this.placeAdds()); }, true);
     // 손잡이: 누르면 메뉴, 끌면 옮기기
     on('pointerdown', (e) => {
       const grip = e.target.closest && e.target.closest('.cm-fl-tgrip');
@@ -633,17 +639,30 @@ class GridState {
       if (c + 1 < cols) this.startEdit(r, c + 1, 'start'); else if (r + 1 < rows) this.startEdit(r + 1, 0, 'start'); else this.leave(1);
     }
   }
-  wrap(el, m) {
-    const cr = this.caret(el) || { start: el.textContent.length, end: el.textContent.length };
+  // 고른 글을 open … close 로 감싼다 (이미 감싸져 있으면 벗긴다). 형광펜 색처럼 여는 · 닫는 기호가 다를 수 있다 (=={red} … ==)
+  //  range: 칸 밖(색 고르기 창 등)에 다녀오느라 잃은 고른 범위
+  wrap(el, open, close = open, range = null) {
+    const cr = range || this.caret(el) || { start: el.textContent.length, end: el.textContent.length };
     const s = el.textContent;
     const inner = s.slice(cr.start, cr.end);
-    // 이미 감싼 글이면 벗긴다
-    if (s.slice(cr.start - m.length, cr.start) === m && s.slice(cr.end, cr.end + m.length) === m) {
-      el.textContent = s.slice(0, cr.start - m.length) + inner + s.slice(cr.end + m.length);
-      this.setCaret(el, cr.start - m.length, cr.end - m.length);
+    if (s.slice(cr.start - open.length, cr.start) === open && s.slice(cr.end, cr.end + close.length) === close) {
+      el.textContent = s.slice(0, cr.start - open.length) + inner + s.slice(cr.end + close.length);
+      this.setCaret(el, cr.start - open.length, cr.end - open.length);
+    } else if (inner.startsWith(open) && inner.endsWith(close) && inner.length >= open.length + close.length) {
+      const bare = inner.slice(open.length, inner.length - close.length);
+      el.textContent = s.slice(0, cr.start) + bare + s.slice(cr.end);
+      this.setCaret(el, cr.start, cr.start + bare.length);
     } else {
-      el.textContent = s.slice(0, cr.start) + m + inner + m + s.slice(cr.end);
-      this.setCaret(el, cr.start + m.length, cr.end + m.length);
+      // 다른 색 형광펜이 이미 칠해져 있으면 색만 바꾼다 (=={blue}글== → =={red}글==)
+      const hl = /^==(\{[a-z]+\})?$/.test(open) && /(==(?:\{[a-z]+\})?)$/.exec(s.slice(0, cr.start));
+      if (hl && s.slice(cr.end, cr.end + 2) === '==') {
+        const was = hl[1];
+        el.textContent = s.slice(0, cr.start - was.length) + open + inner + s.slice(cr.end);
+        this.setCaret(el, cr.start - was.length + open.length, cr.end - was.length + open.length);
+      } else {
+        el.textContent = s.slice(0, cr.start) + open + inner + close + s.slice(cr.end);
+        this.setCaret(el, cr.start + open.length, cr.end + open.length);
+      }
     }
     this.commit(el);
   }
