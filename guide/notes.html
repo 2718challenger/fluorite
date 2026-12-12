@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>노트와 폴더 다루기 – Fluorite 안내서</title>
+  <meta name="description" content="과목별로 한눈에 보이게 하려면 파일 목록에서 폴더나 노트를 오른쪽 클릭 → 색 · 아이콘… 을 누릅니다. 색 9가지와 아이콘 28가지(Σ · 계산기 · 플라스크 · 지구본 · 책 …) 가운데 고르면 바로 바뀌고, 노트의 아이콘은 탭에도 보입니다. 지금 노트는 Ctrl+">
+  <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../assets/icon.svg">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../app/js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body class="is-guide">
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="../" aria-label="Fluorite 처음으로">
+        <img src="../assets/icon.svg" alt="" width="28" height="28">
+        <span>Fluorite</span>
+      </a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-menu"><span class="menu-icon" aria-hidden="true"></span><span class="menu-label">메뉴</span></button>
+    </div>
+  </header>
+  <div class="drawer-scrim" aria-hidden="true"></div>
+  <nav class="drawer" id="site-menu" aria-label="사이트 메뉴">
+    <div class="drawer-head">
+      <span class="drawer-title">메뉴</span>
+      <button class="drawer-close" type="button"><span class="sr">메뉴 닫기</span><span aria-hidden="true">×</span></button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h2 class="drawer-h">둘러보기</h2>
+        <ul>
+          <li><a href="../">처음 화면</a></li>
+          <li><a href="../#features">기능</a></li>
+          <li><a href="../#download">다운로드</a></li>
+          <li><a href="../#start">처음 시작하기</a></li>
+          <li><a href="../#faq">자주 묻는 질문</a></li>
+        </ul>
+      </section>
+      <section class="drawer-sec drawer-guide">
+        <h2 class="drawer-h"><a href="../guide/">안내서</a></h2>
+        <p class="drawer-note">사용 설명서와 문법 사전</p>
+          <p class="drawer-sub">시작하기</p>
+          <ul><li><a href="../guide/about.html">Fluorite 는 무엇인가요</a></li><li><a href="../guide/screen.html">화면 둘러보기</a></li><li><a href="../guide/notes.html" aria-current="page">노트와 폴더 다루기</a></li><li><a href="../guide/views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul>
+          <p class="drawer-sub">쓰기</p>
+          <ul><li><a href="../guide/markdown.html">마크다운 첫걸음</a></li><li><a href="../guide/math.html">수식(LaTeX) 처음 쓰기</a></li></ul>
+          <p class="drawer-sub">정리와 내보내기</p>
+          <ul><li><a href="../guide/links.html">노트를 찾고 서로 잇기</a></li><li><a href="../guide/export.html">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="../guide/settings.html">설정 바꾸기</a></li></ul>
+          <p class="drawer-sub">도움말</p>
+          <ul><li><a href="../guide/faq.html">자주 묻는 질문</a></li><li><a href="../guide/shortcuts.html">단축키 한눈에 보기</a></li></ul>
+          <p class="drawer-sub">문법 사전</p>
+          <ul><li><a href="../guide/syntax-basic.html">기본 문법</a></li><li><a href="../guide/syntax-code.html">코드</a></li><li><a href="../guide/syntax-math.html">수식 (LaTeX)</a></li><li><a href="../guide/syntax-tables.html">표 · 각주</a></li><li><a href="../guide/syntax-obsidian.html">Obsidian 문법</a></li><li><a href="../guide/syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="../guide/syntax-html.html">HTML · 특수 문자</a></li></ul>
+      </section>
+      <section class="drawer-sec">
+        <ul class="drawer-out">
+          <li><a href="../app/">웹 앱 열기</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite">GitHub</a></li>
+        </ul>
+      </section>
+    </div>
+  </nav>
+  <div class="wrap guide">
+    <aside class="g-side" aria-label="안내서 차례">
+      <div class="g-search" role="search">
+        <label class="sr" for="g-q">안내서에서 찾기</label>
+        <input id="g-q" type="search" placeholder="안내서에서 찾기" autocomplete="off" spellcheck="false" aria-controls="g-results">
+        <kbd class="g-search-key" aria-hidden="true">/</kbd>
+        <div class="g-results" id="g-results" hidden></div>
+      </div>
+      <details class="g-toggle" open>
+        <summary>차례</summary>
+        <nav class="g-nav"><a class="g-home" href="./">안내서 처음</a><div class="g-group"><p class="g-group-name">시작하기</p><ul><li><a href="about.html">Fluorite 는 무엇인가요</a></li><li><a href="screen.html">화면 둘러보기</a></li><li><a href="notes.html" aria-current="page">노트와 폴더 다루기</a></li><li><a href="views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul></div><div class="g-group"><p class="g-group-name">쓰기</p><ul><li><a href="markdown.html">마크다운 첫걸음</a></li><li><a href="math.html">수식(LaTeX) 처음 쓰기</a></li></ul></div><div class="g-group"><p class="g-group-name">정리와 내보내기</p><ul><li><a href="links.html">노트를 찾고 서로 잇기</a></li><li><a href="export.html">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="settings.html">설정 바꾸기</a></li></ul></div><div class="g-group"><p class="g-group-name">도움말</p><ul><li><a href="faq.html">자주 묻는 질문</a></li><li><a href="shortcuts.html">단축키 한눈에 보기</a></li></ul></div><div class="g-group"><p class="g-group-name">문법 사전</p><ul><li><a href="syntax-basic.html">기본 문법</a></li><li><a href="syntax-code.html">코드</a></li><li><a href="syntax-math.html">수식 (LaTeX)</a></li><li><a href="syntax-tables.html">표 · 각주</a></li><li><a href="syntax-obsidian.html">Obsidian 문법</a></li><li><a href="syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="syntax-html.html">HTML · 특수 문자</a></li></ul></div></nav>
+      </details>
+    </aside>
+    <main id="main" class="g-main">
+      <article class="doc">
+        <p class="g-crumb"><a href="./">안내서</a> <span aria-hidden="true">/</span> 시작하기</p>
+        <h1>노트와 폴더 다루기</h1>
+<h3 id="새-노트-만들기">새 노트 만들기<a class="h-link" href="#새-노트-만들기" aria-label="이 제목 링크">#</a></h3>
+<ol>
+<li><strong><code>Ctrl+N</code></strong> 을 누르거나, 리본 · 파일 목록 위의 새 노트 단추를 누릅니다. 지금 보는 노트와 같은 폴더에 생깁니다 (<code>설정 → 새 노트 · 첨부</code> 에서 바꿈).</li>
+<li>커서가 맨 위 큰 글씨 <strong>노트 제목</strong>에 가 있으니 바로 이름을 치고 <code>Enter</code>. 제목에 <code>과목/국어</code> 처럼 <code>/</code> 를 쓰면 하위 폴더로 들어갑니다.</li>
+<li>제목 아래에 글을 씁니다. 저장은 저절로 됩니다.</li>
+<li>글 속의 아직 없는 <code>[[노트]]</code> 를 누르면 그 노트가 같은 폴더에 새로 생깁니다. <code>[[과학/물리]]</code> 처럼 폴더를 적으면 그 폴더에.</li>
+</ol>
+<h3 id="폴더-만들기">폴더 만들기<a class="h-link" href="#폴더-만들기" aria-label="이 제목 링크">#</a></h3>
+<ul>
+<li>파일 목록 위의 새 폴더 단추, 또는 빈 곳을 <strong>오른쪽 클릭</strong> → <strong>새 폴더</strong>. 폴더 안에 만들려면 그 폴더를 오른쪽 클릭 → <strong>하위 폴더 만들기</strong>. <code>학기/과목</code> 처럼 쓰면 한 번에 두 단계로.</li>
+<li>빈 폴더가 만들어집니다. 노트를 끌어다 놓거나, 폴더를 오른쪽 클릭 → <strong>이 폴더에 새 노트</strong>.</li>
+<li>또는 <code>Ctrl+P</code> → “새 폴더 만들기”.</li>
+</ul>
+<h3 id="노트폴더-옮기기-끌어서-놓기">노트·폴더 옮기기 (끌어서 놓기)<a class="h-link" href="#노트폴더-옮기기-끌어서-놓기" aria-label="이 제목 링크">#</a></h3>
+<ul>
+<li>파일 목록에서 노트나 폴더를 <strong>마우스로 누른 채 끌어서</strong> 다른 <strong>폴더 위에 놓으면</strong> 그 폴더 안으로 옮겨집니다.</li>
+<li>파일 목록 <strong>아래쪽 빈 곳</strong>에 놓으면 맨 바깥(보관함 바로 아래)으로 나옵니다.</li>
+<li>놓을 수 있는 곳에는 초록 테두리가 생깁니다. 같은 이름의 노트가 이미 있으면 옮기지 않고 알려 줍니다.</li>
+<li>폴더를 옮기면 그 안의 노트·그림도 함께 갑니다. 다른 노트에 있던 링크도 알아서 고쳐집니다.</li>
+</ul>
+<h3 id="폴더-노트에-색과-아이콘-달기">폴더 · 노트에 색과 아이콘 달기<a class="h-link" href="#폴더-노트에-색과-아이콘-달기" aria-label="이 제목 링크">#</a></h3>
+<p>과목별로 한눈에 보이게 하려면 파일 목록에서 폴더나 노트를 <strong>오른쪽 클릭 → 색 · 아이콘…</strong> 을 누릅니다. 색 9가지와 아이콘 28가지(Σ · 계산기 · 플라스크 · 지구본 · 책 …) 가운데 고르면 바로 바뀌고, 노트의 아이콘은 탭에도 보입니다. 지금 노트는 <code>Ctrl+P</code> → <strong>이 노트의 색 · 아이콘 바꾸기</strong>.</p>
+<ul>
+<li>이름을 바꾸거나 다른 폴더로 옮겨도 색과 아이콘이 따라갑니다. 지우면 함께 사라집니다.</li>
+<li>보관함마다 따로 기억합니다 (노트 파일은 바뀌지 않습니다).</li>
+</ul>
+<h3 id="이름-바꾸기-지우기">이름 바꾸기 · 지우기<a class="h-link" href="#이름-바꾸기-지우기" aria-label="이 제목 링크">#</a></h3>
+<ul>
+<li><strong>이름 바꾸기</strong>: 노트 제목을 바로 고치거나 <code>F2</code> (그만두려면 <code>Esc</code>). 이 노트를 가리키던 <code>[[링크]]</code> 도 저절로 새 이름으로 바뀝니다. 접힌 폴더로 노트를 옮기거나 그 안에 새 노트를 만들면 폴더가 펼쳐집니다.</li>
+<li><strong>지우기</strong>: 파일 목록에서 노트를 누르고 <code>Delete</code>, 또는 오른쪽 클릭 → <strong>삭제</strong>. 지금 보는 노트는 어디서나 <code>Alt+Delete</code> 로 지웁니다 (지우기 전에 한 번 묻습니다). 글을 쓰는 중에 누른 <code>Delete</code> 는 글자만 지웁니다. 지운 노트는 Fluorite 의 <strong>휴지통</strong>에 30일 동안 남습니다. 지운 바로 뒤에 뜨는 알림의 <strong>되살리기</strong>를 누르거나, <code>Ctrl+P</code> → <strong>휴지통</strong>에서 골라 되살립니다. (Windows 에서는 파일이 Windows 휴지통에도 갑니다.)</li>
+<li><strong>빈 폴더</strong>: 폴더 안의 마지막 노트를 지우거나 옮겨도 폴더는 그대로 남습니다 (디스크의 폴더처럼). 폴더까지 지우려면 오른쪽 클릭 → <strong>폴더 삭제</strong>. 탐색기에서 만든 빈 폴더도 목록에 보입니다.</li>
+<li><strong>폴더 삭제</strong>: 안의 노트는 Fluorite 휴지통으로, 그림 · PDF 도 함께 지웁니다 (Windows 앱은 Windows 휴지통으로). 문서 파일처럼 Fluorite 가 모르는 파일이 들어 있으면 그 파일과 폴더는 남기고 알려 줍니다.</li>
+<li><strong>폴더 이름 바꾸기</strong>에서 <code>학기/과목</code> 처럼 <code>/</code> 를 쓰면 하위 폴더로 옮겨집니다. 접어 둔 폴더는 이름을 바꿔도 접힌 채입니다.</li>
+</ul>
+<h3 id="노트-기록-예전-내용으로-되돌리기">노트 기록 – 예전 내용으로 되돌리기<a class="h-link" href="#노트-기록-예전-내용으로-되돌리기" aria-label="이 제목 링크">#</a></h3>
+<p>Fluorite 는 노트를 고치기 시작할 때와 그 뒤 몇 분마다 예전 내용을 이 기기에 남겨 둡니다 (노트마다 100개까지).
+파일 목록에서 노트를 오른쪽 클릭 → <strong>노트 기록 보기</strong> (또는 <code>Ctrl+P</code> → <strong>노트 기록</strong>) 를 누르면 판마다 <strong>바뀐 곳</strong>을 색으로 보여 주고, <strong>이 판으로 되돌리기</strong>로 그때 내용으로 돌아갑니다. 되돌리기 전 내용도 기록에 남으니 걱정하지 않아도 됩니다.
+남기는 간격과 켜고 끄기는 <code>설정 → 휴지통 · 노트 기록</code> 에 있습니다.</p>
+<h3 id="공부-기록-잔디">공부 기록 (잔디)<a class="h-link" href="#공부-기록-잔디" aria-label="이 제목 링크">#</a></h3>
+<p><code>Ctrl+P</code> → <strong>공부 기록 보기</strong> 를 누르면 지난 1년 동안 날마다 노트를 고친 시간을 달력 무늬(잔디)로 보여 줍니다. 칸이 진할수록 오래 쓴 날입니다.
+위에는 오늘 쓴 시간 · 며칠째 이어서 썼는지(연속) · 가장 길게 이어 쓴 날 수가 나오고, 칸을 누르면 그날 고친 노트와 글자 수가 아래에 나옵니다(노트 이름을 누르면 열림).
+시간은 실제로 글을 고친 분(分)만 셉니다. 기록은 이 기기에만 남고, <code>설정 → 휴지통 · 노트 기록</code> 에서 끄거나 지울 수 있습니다.</p>
+<h3 id="여러-노트-오가기">여러 노트 오가기<a class="h-link" href="#여러-노트-오가기" aria-label="이 제목 링크">#</a></h3>
+<ul>
+<li>파일 목록에서 노트를 누르면 지금 탭에 열립니다. <strong><code>Ctrl</code> 을 누른 채 누르면 새 탭</strong>에 열립니다.</li>
+<li><code>Ctrl+O</code> 를 누르고 노트 이름을 몇 글자 치면 바로 찾아 열 수 있습니다.</li>
+<li><code>Alt+←</code> 는 뒤로, <code>Alt+→</code> 는 앞으로 (인터넷 창과 같습니다).</li>
+</ul>
+<h3 id="두-노트-나란히-보기-화면-나누기">두 노트 나란히 보기 (화면 나누기)<a class="h-link" href="#두-노트-나란히-보기-화면-나누기" aria-label="이 제목 링크">#</a></h3>
+<p>교재 노트를 보면서 정리 노트를 쓸 때처럼 노트 두 개를 좌우로 엽니다. <code>Ctrl+\</code> 를 누르고 옆에 열 노트를 고르거나, 파일 목록에서 노트를 오른쪽 클릭 → <strong>옆에 열기</strong>.</p>
+<ul>
+<li>옆 창에서도 글을 고칠 수 있습니다. 위쪽의 연필·책 단추로 편집 보기와 읽기 보기를 바꿉니다.</li>
+<li>옆 창 읽기 보기에서 <code>[[링크]]</code> 를 누르면 옆 창에서 열립니다 (<code>Ctrl</code> 을 누른 채 누르면 왼쪽 창).</li>
+<li>왼쪽 창과 같은 노트를 옆에 열면 옆 창은 읽기만 합니다 (두 곳에서 동시에 고쳐 내용이 엇갈리지 않게).</li>
+<li>칸 단추로 두 창을 바꾸고, ✕ 로 옆 창을 닫습니다. 화면이 좁은 휴대폰에서는 쓸 수 없습니다.</li>
+</ul>
+<h3 id="빠른-메모">빠른 메모<a class="h-link" href="#빠른-메모" aria-label="이 제목 링크">#</a></h3>
+<p>생각이 떠오르면 <code>Ctrl+Alt+N</code> 을 눌러 작은 창에 적고 <code>Ctrl+Enter</code>. <strong>오늘의 노트</strong> 끝에 <code>- 14:05 적은 내용</code> 처럼 시각과 함께 붙습니다. Windows 앱은 다른 프로그램을 쓰는 중에도 같은 단축키로 창이 뜹니다 (<code>설정 → 오늘의 노트 · 빠른 메모</code> 에서 끌 수 있음).</p>
+<h3 id="노트-잠그기-비밀번호">노트 잠그기 (비밀번호)<a class="h-link" href="#노트-잠그기-비밀번호" aria-label="이 제목 링크">#</a></h3>
+<p>일기처럼 남이 보면 안 되는 노트는 <code>Ctrl+P</code> → <strong>노트 잠그기</strong> 로 비밀번호를 걸 수 있습니다.</p>
+<ul>
+<li>노트 파일·동기화·노트 기록에는 <strong>암호화된 글만</strong> 남습니다 (AES-256). 다음에 열 때 비밀번호를 묻습니다.</li>
+<li>연 동안에는 평소처럼 고치면 되고, 고친 내용도 바로 다시 암호화해서 저장합니다. 앱을 5분 넘게 떠나 있거나 <strong>잠금 노트 모두 다시 잠그기</strong> 를 누르면 다시 잠깁니다.</li>
+<li>잠긴 노트는 검색·링크 미리보기에 내용이 나오지 않습니다. 파일 목록에는 자물쇠 표시가 붙습니다.</li>
+<li><strong>잠금 풀기</strong> 로 평범한 노트로 되돌리고, <strong>잠긴 노트 비밀번호 바꾸기</strong> 로 비밀번호를 바꿉니다.</li>
+</ul>
+<div class="callout" data-callout="danger" style="--callout-color: 233, 49, 71"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c4.4 0 8 2.9 8 6.9 0 2.4-1.2 4.3-3 5.5V19H7v-3.6C5.2 14.2 4 12.3 4 9.9 4 5.9 7.6 3 12 3Z"/><path d="M9.3 10h.01M14.7 10h.01M10 19v2M14 19v2"/></svg></span><span class="callout-title-inner">비밀번호를 잊으면 아무도 열 수 없습니다</span></div><div class="callout-content">
+<p>Fluorite 도 비밀번호를 모릅니다. 잊으면 그 노트는 되살릴 수 없으니 꼭 기억해 두세요. 잠그기 전에 이미 동기화한 예전 판은 GitHub 저장소 기록에 남아 있을 수 있습니다.</p>
+</div></div>
+
+      </article>
+        <nav class="g-pager" aria-label="앞뒤 장">
+          <a class="g-prev" href="screen.html"><span>이전</span>화면 둘러보기</a>
+          <a class="g-next" href="views.html"><span>다음</span>보기 방식 – 편집 · 분할 · 읽기</a>
+        </nav>
+      <p class="g-edit"><a href="https://github.com/2718challenger/fluorite/blob/main/docs/%EC%82%AC%EC%9A%A9%20%EC%84%A4%EB%AA%85%EC%84%9C.md">이 내용의 원문 보기</a> · 앱에서는 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”로 같은 글을 엽니다.</p>
+    </main>
+    <aside class="g-toc" aria-label="이 페이지에서">
+      <p class="g-toc-title">이 페이지에서</p>
+      <ul><li><a href="#새-노트-만들기">새 노트 만들기</a></li><li><a href="#폴더-만들기">폴더 만들기</a></li><li><a href="#노트폴더-옮기기-끌어서-놓기">노트·폴더 옮기기 (끌어서 놓기)</a></li><li><a href="#폴더-노트에-색과-아이콘-달기">폴더 · 노트에 색과 아이콘 달기</a></li><li><a href="#이름-바꾸기-지우기">이름 바꾸기 · 지우기</a></li><li><a href="#노트-기록-예전-내용으로-되돌리기">노트 기록 – 예전 내용으로 되돌리기</a></li><li><a href="#공부-기록-잔디">공부 기록 (잔디)</a></li><li><a href="#여러-노트-오가기">여러 노트 오가기</a></li><li><a href="#두-노트-나란히-보기-화면-나누기">두 노트 나란히 보기 (화면 나누기)</a></li><li><a href="#빠른-메모">빠른 메모</a></li><li><a href="#노트-잠그기-비밀번호">노트 잠그기 (비밀번호)</a></li></ul>
+    </aside>
+  </div>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src="../assets/icon.svg" alt="" width="22" height="22">
+        <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
+      </div>
+      <nav class="foot-nav" aria-label="바닥글">
+        <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
+        <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
+        <a href="../app/">웹 앱</a>
+      </nav>
+      <p class="foot-legal">KaTeX, markdown-it, CodeMirror(MIT), python-hwpx 의 문서 틀(Apache-2.0)을 씁니다.</p>
+    </div>
+  </footer>
+  <script src="../nav.js"></script>
+  <script src="guide.js"></script>
+</body>
+</html>
