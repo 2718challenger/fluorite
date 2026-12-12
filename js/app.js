@@ -2076,6 +2076,7 @@
     tables: settings.tables !== false,
     tableGrid: settings.tableGrid !== false,
     showMenu: (x, y, items) => showMenu(x, y, items),
+    plannerItems: (grid, r) => plannerMenuItems({ model: grid.model, row: r == null || r < 1 ? null : r - 1, apply: (fn, focus) => grid.edit(fn, focus), grid }),
     onChange(path, text) {
       const f = files.get(path);
       if (!f) return;
@@ -2099,7 +2100,7 @@
     },
     onTag: (tag) => showTag(tag),
     // / 명령에 띄울 명령들 (서식·노트·편집기 쪽)
-    slashCommands: () => commands.filter((c) => ['서식', '노트', '편집기', '북마크', '내보내기'].includes(c.group) && (!c.when || c.when()) &&
+    slashCommands: () => commands.filter((c) => (['서식', '노트', '편집기', '북마크', '내보내기'].includes(c.group) || c.id === 'planner:insert') && (!c.when || c.when()) &&
       !['editor:hide-keyboard', 'editor:undo', 'editor:redo', 'editor:complete', 'note:save', 'editor:indent', 'editor:outdent'].includes(c.id))
       .sort((a, z) => (a.group === '서식' ? 0 : 1) - (z.group === '서식' ? 0 : 1)),
     runCommand: (id) => runCommand(id),
@@ -2254,6 +2255,7 @@
         btn.textContent = '복사';
         b.appendChild(btn);
       });
+      plannerDecorate(el.preview);
       const path = current;
       if (settings.foldHeadings !== false) addHeadingFolds();
       warmCode(text).then((changed) => { if (changed && path === current) renderPreview(); });
@@ -3654,6 +3656,12 @@
     C('fmt:bullet', '서식', '글머리 목록', () => run('toggleList', 'bullet'), { when: hasEditor, icon: 'list', keywords: 'bullet list unordered 목록' }),
     C('fmt:numbered', '서식', '번호 목록', () => run('toggleList', 'number'), { when: hasEditor, keywords: 'numbered ordered list 번호' }),
     C('fmt:table', '서식', '표 넣기', () => run('insertTable', 2, 1), { when: hasEditor, keywords: 'table insert 표' }),
+    C('planner:insert', '계획표', '계획표 넣기 (틀)…', () => insertPlanner(), { when: hasEditor, icon: 'clock', keywords: 'planner schedule daily plan timetable 계획표 일정 하루 시간표 틀 템플릿' }),
+    C('planner:shift', '계획표', '모든 시간 밀기 · 당기기…', () => plannerCommand('shift'), { when: hasEditor, icon: 'clock', keywords: 'planner shift time delay 계획표 시간 밀기 당기기 미루기 분' }),
+    C('planner:shift-from', '계획표', '이 행부터 밀기 · 당기기…', () => plannerCommand('from'), { when: hasEditor, icon: 'clock', keywords: 'planner shift from here 계획표 여기부터 밀기 늦어짐' }),
+    C('planner:next-row', '계획표', '다음 시간 행 넣기', () => plannerCommand('row'), { when: hasEditor, icon: 'row-insert-bottom', keywords: 'planner add row 계획표 행 추가' }),
+    C('planner:done', '계획표', '끝낸 일 표시 켜기 · 끄기', () => plannerCommand('done'), { when: hasEditor, icon: 'check', keywords: 'planner done complete strike 계획표 완료 끝 취소선' }),
+    C('planner:summary', '계획표', '시간 요약', () => plannerCommand('summary'), { when: hasEditor, icon: 'chart', keywords: 'planner summary total 계획표 합계 요약 공부 시간' }),
     C('fmt:hr', '서식', '가로줄 넣기  ---', () => run('insertRule'), { when: hasEditor, keywords: 'horizontal rule divider 구분선' }),
     C('table:rowAbove', '표', '표: 위에 행 넣기', () => tableOp('rowAbove'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert above 행 추가' }),
     C('table:rowBelow', '표', '표: 아래에 행 넣기', () => tableOp('rowBelow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert below 행 추가' }),
@@ -4470,6 +4478,121 @@
     cell.grid.wrap(el, marks[0], marks[1] == null ? marks[0] : marks[1], cell.range);
     return true;
   }
+  /* ------------------------------------------------------------------
+   * 계획표 – 한 열에 시각이 이어지는 표 (| 2026-12-12 | 과제 | 확인 | / | 10:00~10:15 | … | / | ~11:25 | … |)
+   *   표의 일종이지만 따로 다룬다: 시간 밀기 · 당기기(모두 / 이 행부터), 다음 시간 행, 끝낸 일, 지금 행, 시간 요약, 틀 넣기
+   * ------------------------------------------------------------------ */
+  const PL = () => editorLib.planner;
+  // 계획표 대상: 고치는 중인 표 격자 칸, 또는 편집기 커서가 있는 원문 표
+  function plannerTarget() {
+    if (!PL()) return null;
+    const cell = activeCell();
+    if (cell) return cell.grid.planner ? { model: cell.grid.model, row: cell.r > 0 ? cell.r - 1 : null, apply: (fn, focus) => cell.grid.edit(fn, focus), grid: cell.grid } : null;
+    if (!editorVisible() || !editor.view) return null;
+    const t = run('tableInfo');
+    if (!t || !PL().isPlanner(t)) return null;
+    return { model: t, row: t.row >= 2 ? t.row - 2 : null, apply: (fn) => run('tableEdit', fn) };
+  }
+  function askMinutes(title, then) {
+    ask(title + '  (예: 10 · -15 · 1:30 · 1시간)', '10', (v) => {
+      const n = PL().parseMinutes(v);
+      if (n == null || !n) { notice('분을 알아보지 못했습니다. 10 · -15 · 1:30 처럼 쓰세요.', 3500); return; }
+      then(n);
+    });
+  }
+  const signed = (n) => (n > 0 ? '+' : '−') + PL().formatDuration(Math.abs(n));
+  function plannerMenuItems(t) {
+    const P = PL(), row = t.row, done = row != null && P.isDone(t.model, row);
+    return [
+      { title: '모든 시간 밀기 · 당기기…', icon: 'clock', run: () => askMinutes('모든 시각을 몇 분 밀까요? 당기려면 앞에 -', (n) => { t.apply((m) => { P.shiftTimes(m, n); }); notice('모든 시각을 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
+      row != null && { title: '이 행부터 밀기 · 당기기…', icon: 'clock', run: () => askMinutes((row + 1) + '번째 행부터 몇 분 밀까요? 당기려면 앞에 -', (n) => { t.apply((m) => { P.shiftTimes(m, n, row); }); notice((row + 1) + '번째 행부터 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
+      { title: row != null && row < t.model.body.length - 1 ? '아래에 빈 시간 행 넣기' : '다음 시간 행 넣기', icon: 'row-insert-bottom', run: () => {
+        let at = null;
+        t.apply((m) => { at = P.addRow(m, row == null ? m.body.length - 1 : row); }, t.grid ? { r: (row == null ? t.model.body.length : row + 1) + 1, c: Math.max(0, P.taskColumn(t.model)), caret: 'end' } : undefined);
+      } },
+      row != null && { title: done ? '끝낸 일 표시 지우기' : '끝낸 일로 표시 (취소선)', icon: 'check', run: () => t.apply((m) => { P.toggleDone(m, row); }) },
+      { title: '시간 요약', icon: 'chart', run: () => plannerSummary(t.model) }
+    ].filter(Boolean);
+  }
+  // 명령 팔레트 · 단축키 · / 메뉴에서
+  function plannerCommand(kind) {
+    const t = plannerTarget();
+    if (!t) { notice('계획표(한 열에 10:00~11:00 · ~12:30 처럼 시각이 이어지는 표) 안에 커서를 두고 쓰세요.', 4000); return; }
+    const item = plannerMenuItems(t).find((x) => ({ shift: /^모든 시간/, from: /^이 행부터/, row: /시간 행 넣기$/, done: /끝낸 일/, summary: /^시간 요약/ })[kind].test(x.title));
+    if (item) item.run(); else notice('행 안에 커서를 두고 쓰세요.', 2500);
+  }
+  function plannerSummary(model) {
+    const P = PL(), sm = P.summary(model), info = P.readTimes(model);
+    const fmt = (a) => (a == null ? '?' : P.formatTime(a, info));
+    const items = [
+      { html: '<b>전체 ' + P.formatDuration(sm.total) + '</b> <span class="s-group">' + fmt(sm.from) + ' ~ ' + fmt(sm.to) + '</span>', icon: 'clock', run: () => {} },
+      { html: '끝낸 일 ' + P.formatDuration(sm.done) + ' · 남은 일 ' + P.formatDuration(sm.left), icon: 'check', run: () => {} }
+    ].concat(sm.items.filter((x) => x.task || x.minutes).map((x) => ({
+      html: (x.done ? '<s>' : '') + esc(x.task || '(빈 칸)') + (x.done ? '</s>' : '') + ' <span class="s-group">' + fmt(x.start) + '~' + fmt(x.end) + (x.minutes != null ? ' · ' + P.formatDuration(x.minutes) : '') + '</span>',
+      icon: x.done ? 'check' : 'file', run: () => {}
+    })));
+    modal.open({ value: '계획표 시간 요약', items: () => items, help: [['esc', '닫기']], readOnly: true });
+  }
+  // 계획표 틀 넣기
+  function insertPlanner() {
+    const P = PL();
+    if (!P || !editor.view) return;
+    const today = new Date(), tomorrow = new Date(Date.now() + 86400000);
+    const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const kinds = [
+      { title: '오늘 계획표 – 12시간 표기 (~2:00)', note: '날짜 · 과제 · 확인', date: ymd(today), h12: true },
+      { title: '오늘 계획표 – 24시간 표기 (~14:00)', note: '날짜 · 과제 · 확인', date: ymd(today), h12: false },
+      { title: '내일 계획표 – 12시간 표기', note: ymd(tomorrow), date: ymd(tomorrow), h12: true }
+    ];
+    modal.open({
+      placeholder: '계획표 틀…',
+      help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
+      items: (q) => kinds.filter((k) => !q.trim() || fuzzy(q, k.title)).map((k) => ({
+        html: esc(k.title), note: esc(k.note), icon: 'clock',
+        run: () => setTimeout(() => ask('시작 · 끝 · 간격(분) – 24시간으로, 끝이 시작보다 이르면 다음 날  예) 9:00 1:00 60', '9:00 23:00 60', (v) => {
+          const m = /(\d{1,2})(?::(\d{2}))?\s*[~\-–\s]\s*(\d{1,2})(?::(\d{2}))?(?:\s+(\d{1,3}))?/.exec(v || '');
+          if (!m || +m[1] > 23 || +m[3] > 36) { notice('예) 9:00 23:00 60 처럼 쓰세요.', 3000); return; }
+          // 입력은 24시간 기준: 끝이 시작보다 이르면(예: 9:00 1:00) 자정을 넘긴 다음 날 – template 이 1440 을 더한다
+          const start = +m[1] * 60 + (+m[2] || 0), end = +m[3] * 60 + (+m[4] || 0);
+          const text = P.template({ date: k.date, start, end, step: +m[5] || 60, h12: k.h12 });
+          const v2 = editor.view, st = v2.state, line = st.doc.lineAt(st.selection.main.head);
+          const before = line.text.trim() ? '\n\n' : (line.number > 1 && st.doc.line(line.number - 1).text.trim() ? '\n' : '');
+          const at = line.text.trim() ? line.to : line.from;
+          v2.dispatch({ changes: { from: at, insert: before + text + '\n' }, selection: { anchor: at + before.length + text.length + 1 }, scrollIntoView: true, userEvent: 'input' });
+          editor.focus();
+          notice('계획표를 넣었습니다. 표의 “계획표” 단추나 칸 오른쪽 클릭으로 시간을 한꺼번에 밀 수 있습니다.', 5000);
+        }), 0)
+      }))
+    });
+  }
+  // 읽기 보기의 계획표: 시각 열 · 끝낸 행 · 지금 행 표시
+  function plannerDecorate(root) {
+    const P = PL();
+    if (!P || !root) return;
+    root.querySelectorAll('table').forEach((tb) => {
+      const head = [...tb.querySelectorAll('thead th')], trs = [...tb.querySelectorAll('tbody tr')];
+      const cols = head.length;
+      if (!cols || trs.length < 2) return;
+      const model = { header: head.map((x) => x.textContent), align: [], body: trs.map((tr) => [...tr.children].map((td) => td.textContent)), cols };
+      const tc = P.timeColumn(model);
+      tb.classList.toggle('fl-planner', tc >= 0);
+      if (tc < 0) return;
+      const task = P.taskColumn(model, tc), now = P.nowRow(model);
+      trs.forEach((tr, i) => {
+        if (tr.children[tc]) tr.children[tc].classList.add('fl-planner-time');
+        const td = tr.children[task];
+        const s = td && td.querySelector('s, del');
+        tr.classList.toggle('is-done', !!(s && s.textContent.trim() === td.textContent.trim() && td.textContent.trim()));
+        tr.classList.toggle('is-now', i === now);
+      });
+      if (head[tc]) head[tc].classList.add('fl-planner-time');
+    });
+  }
+  // 지금 행은 1분마다 다시
+  setInterval(() => {
+    document.querySelectorAll('.cm-fl-tgrid.is-planner').forEach((d) => d._flGrid && d._flGrid.markNow());
+    if (previewVisible()) plannerDecorate(el.preview);
+  }, 60000);
   function pickHighlight() {
     const cell = activeCell();          // 색 고르기 창을 열면 칸이 초점을 잃으므로 미리 기억해 둔다
     const colors = Object.entries(FluoriteSyntax.HL_COLORS);

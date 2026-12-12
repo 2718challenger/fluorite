@@ -1854,6 +1854,47 @@ const url = require('url');
     await p.keyboard.press('Escape');
     ok('표 칸 안 서식 단축키: 형광펜(켜기 · 끄기) · 형광펜 색 고르기(그 칸에, 색 바꾸기) · 밑줄 · 취소선');
   }
+  // 계획표: 시각 열이 있는 표를 알아보고, 시간 한꺼번에 밀기 · 이 행부터 · 끝낸 일 · 다음 행 · 요약 · 읽기 보기 · 틀 넣기
+  {
+    const pic = '| 2026-12-12 | 과제 | 添 |\n|:---|:---:|---:|\n| 10:00~10:15 | ==청1 오답== | 力 |\n| ~11:25 | 셀테2 | 劦 |\n| ~12:30 | 오답 | 速 |\n| ~2:00 | ***점심***, 休 | 終 |\n| ~5:00 | 모의고사 | 夽 |\n| ~9:00 | ~~생명 프린트~~ | 充 |\n| ~12:40 | 영어 교과서 | 剩 |\n\n끝';
+    await p.evaluate(async (t) => { await fluorite.createFile('계획.md', t); fluorite.open('계획.md'); fluorite.runCommand('view:edit'); }, pic);
+    await p.waitForTimeout(500);
+    const times = () => p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n').filter((l) => /^\| *~?\d{1,2}:/.test(l)).map((l) => l.split('|')[1].trim()).join(' '));
+    assert.ok(await p.$('.cm-fl-tgrid.is-planner .cm-fl-planner-chip'), '계획표로 알아보고 단추');
+    assert.strictEqual(await p.$$eval('.cm-fl-tgrid tr.is-done', (x) => x.length), 1, '취소선 행 = 끝낸 일');
+    const answer = async (v) => { await p.waitForTimeout(200); await p.keyboard.press('Control+a'); await p.keyboard.type(v); await p.keyboard.press('Enter'); await p.waitForTimeout(350); };
+    await p.click('.cm-fl-planner-chip'); await p.waitForTimeout(200);
+    await p.click('#menu .menu-item:has-text("모든 시간 밀기")'); await answer('30');
+    assert.strictEqual(await times(), '10:30~10:45 ~11:55 ~1:00 ~2:30 ~5:30 ~9:30 ~1:10', '모두 30분 밀기 (12시 넘김)');
+    await p.click('.cm-fl-tcell[data-r="4"][data-c="1"]', { button: 'right' }); await p.waitForTimeout(200);
+    assert.strictEqual((await p.$$eval('#menu .menu-label, #menu .menu-item', (x) => x.map((n) => n.textContent.trim())))[0], '계획표', '칸 메뉴 맨 위에 계획표');
+    await p.click('#menu .menu-item:has-text("이 행부터")'); await answer('-1시간 30분');
+    assert.strictEqual(await times(), '10:30~10:45 ~11:55 ~1:00 ~1:00 ~4:00 ~8:00 ~11:40', '4행부터 1시간 30분 당기기');
+    await p.click('.cm-fl-tcell[data-r="2"][data-c="1"]', { button: 'right' }); await p.waitForTimeout(200);
+    await p.click('#menu .menu-item:has-text("끝낸 일로 표시")'); await p.waitForTimeout(300);
+    assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n')[3].replace(/\s+/g, ' ')), '| ~11:55 | ~~셀테2~~ | 劦 |', '끝낸 일 = 취소선');
+    await p.click('.cm-fl-planner-chip'); await p.waitForTimeout(200);
+    await p.click('#menu .menu-item:has-text("다음 시간 행")'); await p.waitForTimeout(350);
+    await p.keyboard.type('복습'); await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    assert.ok(/\| ~3:20 *\| 복습 *\|/.test(await p.evaluate(() => fluorite.editor.view.state.doc.toString())), '다음 시간 행 (같은 길이) + 할 일 칸에 바로 입력');
+    await p.click('.cm-fl-planner-chip'); await p.waitForTimeout(200);
+    await p.click('#menu .menu-item:has-text("시간 요약")'); await p.waitForTimeout(300);
+    assert.strictEqual(await p.$eval('#modal-list .suggestion', (n) => n.textContent.trim()), '전체 16시간 50분 10:30 ~ 3:20', '요약');
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(400);
+    assert.deepStrictEqual(await p.evaluate(() => [!!document.querySelector('#preview table.fl-planner'), document.querySelectorAll('#preview tr.is-done').length]), [true, 2], '읽기 보기도 계획표');
+    await p.evaluate(async () => { await fluorite.createFile('새 계획.md', '오늘\n'); fluorite.open('새 계획.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); v.focus(); });
+    await p.waitForTimeout(300);
+    await p.evaluate(() => fluorite.runCommand('planner:insert')); await p.waitForTimeout(250);
+    await p.keyboard.press('Enter'); await answer('22:00 1:00 60');
+    const made = await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n'));
+    assert.deepStrictEqual(made.slice(4).filter((l) => l.startsWith('|')).map((l) => l.split('|')[1].trim()), ['10:00~11:00', '~12:00', '~1:00'], '틀: 자정 넘기기');
+    assert.ok(/^\| \d{4}-\d\d-\d\d \| 과제 \| 확인 \|$/.test(made[2]), '틀 머리: 날짜 · 과제 · 확인');
+    await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('~1:00') + 2 } }); v.focus(); });
+    await p.evaluate(() => fluorite.runCommand('planner:shift')); await answer('15');
+    assert.deepStrictEqual((await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n'))).slice(4).filter((l) => l.startsWith('|')).map((l) => l.split('|')[1].trim()), ['10:15~11:15', '~12:15', '~1:15'], '원문 표에서도 명령');
+    ok('계획표: 알아보기 · 모두 밀기 · 이 행부터 당기기 · 끝낸 일 · 다음 시간 행 · 요약 · 읽기 보기 · 틀 넣기(자정 넘김) · 원문 표 명령');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

@@ -1684,3 +1684,13 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
   .cm-line.cm-fl-codeblock-begin:has(> .cm-fl-code-lang) { padding-top: 2.2em; }
   .cm-fl-code-lang { top: 8px; }
 }
+
+/* 계획표 – 한 열에 시각이 이어지는 표 (편집기 격자 · 읽기 보기) */
+.cm-fl-planner-chip { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 6px; padding: 2px 10px 2px 8px; font: var(--font-ui-smaller) var(--font-interface); color: var(--text-muted); background: transparent; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+.cm-fl-planner-chip:hover { color: var(--text-normal); background: var(--bg-hover); }
+.cm-fl-planner-chip svg { width: 13px; height: 13px; }
+table.fl-planner .fl-planner-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.fl-planner tr.is-done > td:not(.fl-planner-time) { opacity: .6; }
+table.fl-planner tr.is-now > td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+table.fl-planner tr.is-now > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+@media (pointer: coarse) { .cm-fl-planner-chip { padding: 5px 12px 5px 10px; } }

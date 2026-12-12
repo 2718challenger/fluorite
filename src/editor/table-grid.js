@@ -7,12 +7,14 @@
 import { WidgetType, EditorView } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
 import { splitRow, editTable } from './table-edit.js';
+import * as P from './planner.js';
 
 // Obsidian 표 편집기의 손잡이 · + 막대 아이콘 (Lucide grip · plus)
 const SVG = (d) => '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
 const GRIP_V = SVG('<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>');
 const GRIP_H = SVG('<circle cx="5" cy="9" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="19" cy="9" r="1"/><circle cx="5" cy="15" r="1"/><circle cx="12" cy="15" r="1"/><circle cx="19" cy="15" r="1"/>');
 const PLUS = SVG('<path d="M5 12h14M12 5v14"/>');
+const CLOCK = SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>');
 const DELIM_CELL = /^\s*:?-+:?\s*$/;
 
 // contenteditable="plaintext-only" 를 쓸 수 있으면 붙여 넣은 서식이 칸에 들어오지 않는다
@@ -118,14 +120,18 @@ class GridState {
     const caretWas = was ? this.caret(this.cellEl(was.r, was.c)) : null;
     this.rebuilding = true;
     const { header, align, body, cols } = this.model;
+    // 계획표 (한 열에 시각이 이어지는 표): 시각 열 · 끝낸 행(할 일 칸이 취소선) · 지금 행을 따로 그린다
+    const tc = this.opts.planner === false ? -1 : P.timeColumn(this.model);
+    this.planner = tc >= 0;
+    this.dom.classList.toggle('is-planner', this.planner);
     const html = (s) => (s ? this.opts.renderInline(s) : '');
-    const cell = (tag, r, c, s) => '<' + tag + (align[c] ? ' style="text-align:' + align[c] + '"' : '') + '><div class="cm-fl-tcell" data-r="' + r + '" data-c="' + c + '">' + html(s) + '</div></' + tag + '>';
-    let h = '<div class="cm-fl-tscroll"><table><thead><tr>';
+    const cell = (tag, r, c, s) => '<' + tag + (align[c] ? ' style="text-align:' + align[c] + '"' : '') + (c === tc ? ' class="fl-planner-time"' : '') + '><div class="cm-fl-tcell" data-r="' + r + '" data-c="' + c + '">' + html(s) + '</div></' + tag + '>';
+    let h = (this.planner && !this.readOnly && this.opts.plannerItems ? '<button type="button" class="cm-fl-planner-chip" title="계획표 도구: 시간 밀기 · 다음 행 · 끝낸 일 · 요약">' + CLOCK + '<span>계획표</span></button>' : '') + '<div class="cm-fl-tscroll"><table' + (this.planner ? ' class="fl-planner"' : '') + '><thead><tr>';
     for (let c = 0; c < cols; c++) h += cell('th', 0, c, header[c]);
     h += '</tr></thead>';
     if (body.length) {
       h += '<tbody>';
-      body.forEach((row, i) => { h += '<tr>'; for (let c = 0; c < cols; c++) h += cell('td', i + 1, c, row[c]); h += '</tr>'; });
+      body.forEach((row, i) => { h += '<tr' + (this.planner && P.isDone(this.model, i, tc) ? ' class="is-done"' : '') + '>'; for (let c = 0; c < cols; c++) h += cell('td', i + 1, c, row[c]); h += '</tr>'; });
       h += '</tbody>';
     }
     h += '</table></div>';
@@ -139,6 +145,7 @@ class GridState {
     this.dom.innerHTML = h;
     this.editing = null;
     this.rebuilding = false;
+    this.markNow();
     const p = this.pending || (was ? { r: Math.min(was.r, this.rows() - 1), c: Math.min(was.c, cols - 1), caret: caretWas && caretWas.end <= this.raw(was.r, was.c).length ? caretWas.end : 'end' } : null);
     this.pending = null;
     if (p) this.startEdit(p.r, p.c, p.caret);
@@ -388,6 +395,17 @@ class GridState {
     const off = (e) => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('mousedown', off, true); } };
     setTimeout(() => document.addEventListener('mousedown', off, true), 0);
   }
+  // 계획표: 지금 시각이 든 행에 표시 (앱이 1분마다 다시 부른다)
+  markNow() {
+    if (!this.planner) return;
+    const i = P.nowRow(this.model);
+    this.dom.querySelectorAll('tbody > tr').forEach((tr, k) => tr.classList.toggle('is-now', k === i));
+  }
+  // 계획표 메뉴 (r: 고른 행 – 0 은 머리 행, 없으면 null)
+  plannerItems(r) {
+    if (!this.planner || !this.opts.plannerItems) return [];
+    return [{ label: '계획표' }].concat(this.opts.plannerItems(this, r), ['-']);
+  }
   rowItems(r) {
     const last = this.model.body.length;
     return [
@@ -517,13 +535,20 @@ class GridState {
       if (cr && cr.end > cr.start) return;                     // 고른 글이 있으면 브라우저 메뉴 (복사·붙여넣기)
       e.preventDefault(); e.stopPropagation();
       const r = +el.dataset.r, c = +el.dataset.c;
-      this.menu(e.clientX, e.clientY, this.cleanMenu([{ label: '행' }].concat(this.rowItems(r), ['-', { label: '열' }], this.colItems(c), ['-'], this.tableItems())));
+      this.menu(e.clientX, e.clientY, this.cleanMenu(this.plannerItems(r).concat([{ label: '행' }], this.rowItems(r), ['-', { label: '열' }], this.colItems(c), ['-'], this.tableItems())));
     });
     on('keydown', (e) => this.onKey(e));
     // 넓은 표를 옆으로 넘기면 + 자리를 다시 (끝까지 넘기면 열 + 가 다시 보인다)
     on('scroll', () => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => this.placeAdds()); }, true);
     // 손잡이: 누르면 메뉴, 끌면 옮기기
     on('pointerdown', (e) => {
+      const chip = e.target.closest && e.target.closest('.cm-fl-planner-chip');
+      if (chip) {
+        e.preventDefault();
+        const rc = chip.getBoundingClientRect();
+        this.menu(rc.left, rc.bottom + 4, this.cleanMenu(this.plannerItems(this.editing ? this.editing.r : null)));
+        return;
+      }
       const grip = e.target.closest && e.target.closest('.cm-fl-tgrip');
       const add = e.target.closest && e.target.closest('.cm-fl-tadd');
       if (add) {
@@ -548,7 +573,7 @@ class GridState {
         if (!d || ev.type === 'pointercancel') return;
         if (d.moved) { if (d.isRow) this.moveRow(d.idx, d.to); else this.moveCol(d.idx, d.to); return; }
         const r = grip.getBoundingClientRect();
-        const items = d.isRow ? this.rowItems(d.idx) : this.colItems(d.idx);
+        const items = d.isRow ? this.plannerItems(d.idx).concat(this.rowItems(d.idx)) : this.colItems(d.idx);
         this.menu(r.right + 4, r.top, this.cleanMenu(items.concat(['-'], this.tableItems())));
       };
       grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
