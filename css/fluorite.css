@@ -1133,6 +1133,10 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   .settings-nav { flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 8px 56px 8px 8px; border-right: 0; border-bottom: 1px solid var(--border); }
   .settings-nav-title, .settings-nav-group { display: none; }
   .settings-nav-item { width: auto; flex: none; margin: 0; white-space: nowrap; }
+  /* 가로 한 줄 안의 설정 찾기 칸 – 줄이 좁아 22px 로 눌려 빈 상자처럼 보였다 */
+  .settings-nav .settings-search { flex: 0 0 132px; width: 132px; margin: 0; align-self: center; }
+  /* 닫기 단추가 넘어가는 분류 위에 떠 있어 글자를 덮었다 → 바탕을 깔고 왼쪽으로 흐리게 */
+  .settings-close { z-index: 2; top: 0; right: 0; width: 52px; height: 58px; border-radius: 0; background: var(--bg-secondary); box-shadow: -14px 0 12px var(--bg-secondary); clip-path: inset(0 0 1px -40px); }
   .settings-body { padding: 16px; }
   .graph-hint { display: none; }
   /* 키보드 위 편집 도구 */
@@ -1660,3 +1664,23 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 
 /* 긴 문서의 읽기 보기 – 화면 밖 블록은 배치 · 그리기를 미룬다 (한 번 그린 블록은 높이를 기억해 스크롤 막대가 흔들리지 않는다) */
 #preview.is-long > * { content-visibility: auto; contain-intrinsic-size: auto 3em; }
+
+/* 넓은 표 · 넓은 $$ 수식이 편집기 본문을 화면보다 넓게 늘리지 않게 – 본문은 화면 폭에서 감싸고, 넓은 블록은 그 안에서 옆으로 넘긴다
+   (flex 항목의 최소 폭이 안쪽에서 가장 넓은 블록에 맞춰져 제목 · 문단까지 화면 밖으로 밀려났다. 휴대폰 · 좁은 창) */
+.cm-editor .cm-content.cm-lineWrapping { min-width: 0; }
+.cm-fl-tgrid, .cm-fl-tscroll { max-width: 100%; }
+.cm-fl-tscroll { overflow-x: auto; }
+.cm-content .cm-fl-math-block { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+
+/* 손가락으로 누르는 화면: 작은 단추의 누르는 자리를 보이는 크기보다 넓게 (모양은 그대로) */
+@media (pointer: coarse) {
+  .tab-close { position: relative; }
+  .tab-close::before, .cm-fl-tgrip::before, .cm-fl-tadd::before, .toggle::before,
+  .cm-fl-checkbox::before, .markdown-preview .task-list-item-checkbox::before { content: ""; position: absolute; inset: -10px; }
+  .cm-fl-tadd::before { inset: -6px; }
+}
+/* 휴대폰 · 좁은 화면: 편집기 코드 블록의 언어 이름을 첫 줄 위 빈 자리에 (오른쪽 위에 두면 첫 줄 글자를 덮는다) */
+@media (pointer: coarse), (max-width: 600px) {
+  .cm-line.cm-fl-codeblock-begin:has(> .cm-fl-code-lang) { padding-top: 2.2em; }
+  .cm-fl-code-lang { top: 8px; }
+}

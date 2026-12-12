@@ -3628,7 +3628,7 @@
     C('editor:redo', '편집기', '다시 실행', () => run('redo'), { hotkey: 'Mod+Shift+KeyZ', when: hasEditor, icon: 'redo', keywords: 'redo' }),
     C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
     C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
-    C('editor:hide-keyboard', '편집기', '키보드 닫기', () => editor.view.contentDOM.blur(), { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
+    C('editor:hide-keyboard', '편집기', '키보드 닫기', () => { const a = document.activeElement; if (a && a.closest && a.closest('.cm-fl-tcell')) a.blur(); else editor.view.contentDOM.blur(); }, { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
     C('latex:symbols', '편집기', '수식 기호 넣기 (기호 팔레트)', () => openSymbols(), { hotkey: 'Mod+Alt+KeyM', when: hasEditor, icon: 'sigma', keywords: 'latex math symbol palette greek 기호 그리스 수식 적분 화살표' }),
     C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { editor.focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
       { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
@@ -3638,17 +3638,17 @@
     C('editor:toggle-typewriter', '편집기', '타자기 스크롤 켜기/끄기', () => { changed('typewriter', !settings.typewriter); notice('타자기 스크롤 ' + (settings.typewriter ? '켬' : '끔'), 1500); }, { icon: 'keyboard', keywords: 'typewriter scroll center' }),
     C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
 
-    C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
-    C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
-    C('fmt:highlight', '서식', '형광펜', () => highlight(settings.highlightColor || ''), { hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
-    C('fmt:highlight-color', '서식', '형광펜 색 고르기…', pickHighlight, { hotkey: 'Mod+Alt+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight color mark' }),
-    C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
-    C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
-    C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
+    C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { cell: ['**'], hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
+    C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { cell: ['*'], hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
+    C('fmt:highlight', '서식', '형광펜', () => highlight(settings.highlightColor || ''), { cell: () => hlMarks(settings.highlightColor || ''), hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
+    C('fmt:highlight-color', '서식', '형광펜 색 고르기…', pickHighlight, { cell: 'pick', hotkey: 'Mod+Alt+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight color mark' }),
+    C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { cell: ['++'], hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
+    C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { cell: ['~~'], hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
+    C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { cell: ['`'], hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
     C('fmt:ruby', '서식', '읽기 표기 넣기 (위)  {漢字|한자}', () => run('insertRuby'), { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading 루비 위' }),
     C('fmt:ruby-under', '서식', '읽기 표기 넣기 (아래)  {漢字||한자}', () => run('insertRubyUnder'), { hotkey: 'Alt+Shift+KeyR', when: hasEditor, keywords: 'ruby under below reading 루비 아래 밑' }),
     C('fmt:link', '서식', '링크 넣기', () => run('insertLink'), { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url' }),
-    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { when: hasEditor, keywords: 'wikilink internal link' }),
+    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { cell: ['[[', ']]'], when: hasEditor, keywords: 'wikilink internal link' }),
     C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
     C('fmt:quote', '서식', '인용문', () => run('toggleQuote'), { when: hasEditor, keywords: 'quote blockquote' }),
     C('fmt:bullet', '서식', '글머리 목록', () => run('toggleList', 'bullet'), { when: hasEditor, icon: 'list', keywords: 'bullet list unordered 목록' }),
@@ -3679,11 +3679,11 @@
     C('fmt:h2', '서식', '제목 2', () => run('setHeading', 2), { when: hasEditor, keywords: 'heading 2' }),
     C('fmt:h3', '서식', '제목 3', () => run('setHeading', 3), { when: hasEditor, keywords: 'heading 3' }),
     C('fmt:h0', '서식', '본문으로 (제목 없애기)', () => run('setHeading', 0), { when: hasEditor, keywords: 'paragraph normal text' }),
-    C('fmt:sup', '서식', '위첨자  ^ ^', () => run('wrap', '^'), { when: hasEditor, keywords: 'superscript' }),
-    C('fmt:sub', '서식', '아래첨자  ~ ~', () => run('wrap', '~'), { when: hasEditor, keywords: 'subscript' }),
-    C('fmt:kbd', '서식', '키 표시  {{Ctrl+C}}', () => run('wrap', '{{', '}}'), { when: hasEditor, keywords: 'keyboard key kbd' }),
-    C('fmt:comment', '서식', '주석  %% %%', () => run('wrap', '%%'), { hotkey: 'Mod+Slash', when: hasEditor, keywords: 'comment hide' }),
-    C('fmt:math', '서식', '수식  $ $', () => run('wrap', '$'), { hotkey: 'Mod+KeyM', when: hasEditor, keywords: 'math latex katex inline' }),
+    C('fmt:sup', '서식', '위첨자  ^ ^', () => run('wrap', '^'), { cell: ['^'], when: hasEditor, keywords: 'superscript' }),
+    C('fmt:sub', '서식', '아래첨자  ~ ~', () => run('wrap', '~'), { cell: ['~'], when: hasEditor, keywords: 'subscript' }),
+    C('fmt:kbd', '서식', '키 표시  {{Ctrl+C}}', () => run('wrap', '{{', '}}'), { cell: ['{{', '}}'], when: hasEditor, keywords: 'keyboard key kbd' }),
+    C('fmt:comment', '서식', '주석  %% %%', () => run('wrap', '%%'), { cell: ['%%'], hotkey: 'Mod+Slash', when: hasEditor, keywords: 'comment hide' }),
+    C('fmt:math', '서식', '수식  $ $', () => run('wrap', '$'), { cell: ['$'], hotkey: 'Mod+KeyM', when: hasEditor, keywords: 'math latex katex inline' }),
     C('fmt:mathblock', '서식', '수식 블록  $$', () => run('insertMathBlock'), { when: hasEditor, keywords: 'math block latex display' }),
     C('fmt:callout', '서식', '콜아웃 넣기  > [!note]', () => insertCallout(), { when: hasEditor, icon: 'info', keywords: 'callout admonition note' }),
 
@@ -3791,8 +3791,20 @@
     if (!c || (c.when && !c.when())) return false;
     settings.recentCmds = [id].concat(settings.recentCmds.filter((x) => x !== id)).slice(0, 6);
     saveSettings();
+    // 표 칸(격자)을 고치는 중 – 단축키 · 휴대폰 편집 도구 막대에서 온 편집기 명령은 그 칸에 (편집기 쪽 커서 자리를 바꾸지 않게)
+    const cell = c.when === hasEditor ? activeCell() : null;
+    if (cell) { cellCommand(c, cell); return true; }
     c.run();
     return true;
+  }
+  function cellCommand(c, cell) {
+    if (c.cell === 'pick') { pickHighlight(); return; }
+    if (c.cell) { cellWrap(cell, typeof c.cell === 'function' ? c.cell() : c.cell); return; }
+    // 들여쓰기 · 내어쓰기 → 다음 · 이전 칸 (Tab · Shift+Tab 과 같게)
+    if (c.id === 'editor:indent' || c.id === 'editor:outdent') { cell.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: c.id === 'editor:outdent', bubbles: true, cancelable: true })); return; }
+    // 되돌리기: 칸에 친 글은 바로 문서에 들어가 있어 편집기의 되돌리기가 칸에도 맞다
+    if (c.id === 'editor:undo' || c.id === 'editor:redo') { c.run(); return; }
+    notice('표 칸 안에서는 쓸 수 없는 명령입니다 – 칸 밖에서 써 주세요.', 2600);
   }
 
   function openPalette() {
@@ -4433,12 +4445,33 @@
     notice(settings.livePreview ? '라이브 프리뷰' : '소스 모드', 1200);
   }
   // 형광펜: 색이 있으면 =={색}…==
+  const hlMarks = (color) => (!color || color === 'yellow' ? ['=='] : ['=={' + color + '}', '==']);
   function highlight(color) {
     editor.focus();
-    if (!color || color === 'yellow') run('wrap', '==');
-    else run('wrap', '=={' + color + '}', '==');
+    run('wrap', ...hlMarks(color));
+  }
+  // 표 칸(격자)을 고치는 중이면 그 칸 · 표 · 고른 범위 – 칸은 편집기가 아니라 편집기 명령(굵게 · 형광펜 …)이 닿지 않는다
+  function activeCell() {
+    const a = document.activeElement;
+    const cell = a && a.closest && a.closest('.cm-fl-tcell.is-editing');
+    const grid = cell && cell.closest('.cm-fl-tgrid');
+    return grid && grid._flGrid ? { el: cell, grid: grid._flGrid, r: +cell.dataset.r, c: +cell.dataset.c, range: grid._flGrid.caret(cell) } : null;
+  }
+  function cellWrap(cell, marks) {
+    if (!cell || !cell.grid.dom.isConnected) return false;
+    let el = cell.el;
+    // 색 고르기 창 등에 다녀오면 칸 편집이 끝나 칸에는 그려진 글이 들어 있다 → 원문으로 다시 열고 감싼다
+    if (!el.isConnected || !el.classList.contains('is-editing')) {
+      const r = cell.r, c = cell.c;
+      if (!cell.grid.startEdit(r, c, 'end')) return false;
+      el = cell.grid.cellEl(r, c);
+      if (!el) return false;
+    } else el.focus({ preventScroll: true });
+    cell.grid.wrap(el, marks[0], marks[1] == null ? marks[0] : marks[1], cell.range);
+    return true;
   }
   function pickHighlight() {
+    const cell = activeCell();          // 색 고르기 창을 열면 칸이 초점을 잃으므로 미리 기억해 둔다
     const colors = Object.entries(FluoriteSyntax.HL_COLORS);
     modal.open({
       placeholder: '형광펜 색…',
@@ -4446,7 +4479,7 @@
       items: (q) => colors.map(([name, c]) => ({ name, c, m: q.trim() ? fuzzy(q, name + ' ' + c.ko) : { idx: [] } })).filter((x) => x.m).map((x) => ({
         html: '<span class="hl-chip" style="background: rgba(' + x.c.rgb + ', .45)"></span>' + esc(x.c.ko) + ' <span class="s-group">' + x.name + '</span>',
         keepFocus: true,
-        run: () => highlight(x.name)
+        run: () => { if (!(cell && cellWrap(cell, hlMarks(x.name)))) highlight(x.name); }
       }))
     });
   }
@@ -6365,6 +6398,13 @@
   ['pointerdown', 'mousedown'].forEach((t) => mobileToolbar.addEventListener(t, (e) => e.preventDefault()));
   editor.view.contentDOM.addEventListener('focus', () => document.body.classList.add('is-editing'));
   editor.view.contentDOM.addEventListener('blur', () => document.body.classList.remove('is-editing'));
+  // 표 칸(격자)을 고칠 때도 편집 중 (휴대폰 편집 도구 막대가 보이게)
+  document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('.cm-fl-tcell')) document.body.classList.add('is-editing'); });
+  document.addEventListener('focusout', (e) => {
+    if (!(e.target.closest && e.target.closest('.cm-fl-tcell'))) return;
+    const to = e.relatedTarget;
+    if (!(to && to.closest && (to.closest('.cm-fl-tcell') || to === editor.view.contentDOM))) document.body.classList.remove('is-editing');
+  });
   // 휴대폰: 열린 사이드바 바깥(어둡게 덮인 곳)을 누르면 닫는다
   el.app.addEventListener('click', (e) => {
     if (e.target === el.app && isPhone() && settings.left) { settings.left = false; saveSettings(); renderView(); }
@@ -6792,8 +6832,11 @@
     for (const c of commands) {
       const hk = hotkeyOf(c);
       if (hk && matchHotkey(e, hk)) {
-        // 표 칸을 고치는 중이면 편집기 명령은 칸이 처리한다 (굵게·되돌리기 등)
-        if (c.when === hasEditor && document.activeElement && document.activeElement.closest && document.activeElement.closest('.cm-fl-tcell')) return;
+        // 표 칸을 고치는 중: 서식 명령(굵게 · 형광펜 · 밑줄 …)은 그 칸의 글을 감싸고, 그 밖의 편집기 명령은 칸이 처리한다 (되돌리기 · 칸 이동 등)
+        if (c.when === hasEditor && document.activeElement && document.activeElement.closest && document.activeElement.closest('.cm-fl-tcell')) {
+          if (c.cell && activeCell()) { e.preventDefault(); e.stopPropagation(); runCommand(c.id); }
+          return;
+        }
         if (c.when === hasEditor && !editor.hasFocus()) {
           if (!hasEditor() || document.activeElement === el.title) continue;
           editor.focus();
