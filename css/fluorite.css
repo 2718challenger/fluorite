@@ -793,7 +793,14 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .graph-opt { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .graph-opt input { accent-color: var(--accent); }
 .graph-count { margin-left: auto; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.graph-view canvas { flex: 1; min-height: 0; width: 100%; cursor: grab; }
+.graph-view canvas { flex: 1; min-height: 0; width: 100%; cursor: grab; touch-action: none; }   /* 손가락 끌기 · 두 손가락 확대를 페이지 대신 그래프가 받는다 */
+.graph-title, .graph-opt, .graph-count { white-space: nowrap; }
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
+  .graph-bar { gap: 10px; height: 44px; padding-left: 12px; }
+  .graph-count { display: none; }                      /* 좁은 화면: 제목 · 선택이 두 줄로 접혔다 */
+  .graph-opt { margin-left: auto; min-height: 36px; }
+  .graph-opt input { width: 18px; height: 18px; }
+}
 .graph-hint { position: absolute; left: 16px; bottom: 10px; font-size: var(--font-ui-smaller); color: var(--text-faint); pointer-events: none; }
 
 /* ---------- 상태 표시줄 (Obsidian 처럼 오른쪽 아래에 붙는다) ---------- */
@@ -891,6 +898,9 @@ textarea.inline-title { resize: none; overflow: hidden; }
   user-select: none;
 }
 .prompt-instructions:empty { display: none; }
+.prompt-instructions.is-touch { justify-content: flex-end; gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+.prompt-btn { min-height: 38px; min-width: 72px; padding: 6px 16px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-normal); font: inherit; font-size: var(--font-ui-small); }
+.prompt-btn.mod-cta { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent, #fff); }
 .prompt-instructions kbd { margin: 0 4px 0 0; border: 0; background: none; padding: 0; color: var(--text-normal); font-weight: var(--bold-weight); }
 
 /* ---------- 설정 창 (Obsidian 설정과 같은 배치) ---------- */
@@ -987,7 +997,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 .hotkey-chip { display: flex; gap: 2px; align-items: center; }
 .hotkey-chip.is-recording { color: var(--text-accent); font-weight: var(--bold-weight); }
 .hotkey-none { color: var(--text-faint); font-size: var(--font-ui-smaller); }
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .settings-nav { flex-basis: 140px; }
   .settings-body { padding: 20px; }
   .setting-item { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -1005,6 +1015,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   border-radius: var(--radius-m);
   box-shadow: var(--shadow-s);
   font-size: var(--font-ui-small);
+  max-height: calc(var(--app-h, 100vh) - 16px); overflow-y: auto; overscroll-behavior: contain;
 }
 .menu-item {
   display: flex;
@@ -1092,7 +1103,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 .d-mark { position: absolute; left: 14px; color: var(--text-faint); text-decoration: none; }
 .d-gap { padding: 2px 36px; color: var(--text-faint); }
 .history-foot { padding: 8px 16px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: var(--font-ui-smaller); }
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .history-backdrop { padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
   .history-modal { height: 100%; border-radius: 0; border: 0; }
   .history-main { flex-direction: column; }
@@ -1107,11 +1118,14 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   .view-content[data-mode="split"] .pane-preview { display: none; }
 }
 /* ---------- 휴대폰 (Android 앱 · 좁은 화면) ---------- */
+/* 가로로 돌린 휴대폰(손가락 화면 · 높이 500px 이하)도 같은 휴대폰 화면 – 예전에는 폭이 640px 를 넘어 데스크톱 화면이 되어
+   왼쪽 목록이 화면의 40% 를 덮고 상태 표시줄이 본문 위에 떴으며 편집 도구 막대가 없었다 (js/app.js isPhone 과 같은 조건) */
 .mobile-only, .mobile-toolbar { display: none; }
-@media (max-width: 640px) {
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   :root { --left-w: min(280px, calc(78vw - var(--ribbon-w))); --header-h: 44px; }
   /* 리본·사이드바는 서랍처럼: 닫혀 있으면 본문만, 열면 왼쪽에서 덮고 나머지는 어둡게 */
   .app, .app.no-left, .app.no-right, .app.no-left.no-right { grid-template-columns: 0 0 minmax(0, 1fr) 0 !important; }
+  .sidebar-right { display: none; }
   .app .ribbon { display: none; }
   .app:not(.no-left) .ribbon { display: flex; position: fixed; left: 0; top: var(--titlebar-h); bottom: 0; width: var(--ribbon-w); z-index: 31; }
   .app:not(.no-left) .sidebar-left { position: fixed; left: var(--ribbon-w); top: var(--titlebar-h); bottom: 0; width: var(--left-w); z-index: 31; box-shadow: var(--shadow-l); }
@@ -1358,7 +1372,7 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 /* 그래프 */
 .graph-view { animation: fl-fade-in var(--anim-mid) var(--anim-ease); }
 /* 사이드바: 열고 닫을 때 미끄러지듯 (내용은 접히지 않고 잘린다) */
-@media (min-width: 641px) {
+@media (min-width: 641px) and (min-height: 501px), (min-width: 641px) and (pointer: fine) {
   .app { transition: grid-template-columns var(--anim-slow) var(--anim-ease); }
 }
 /* 접는 콜아웃 (읽기 보기) */
@@ -1375,7 +1389,7 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .tree-children.is-closing { animation: fl-slide-out var(--anim-fast) var(--anim-ease-in) forwards; }
 .tree-item .chev { transition: transform var(--anim-mid) var(--anim-ease); }
 /* 휴대폰 서랍: 왼쪽에서 밀려 나오고, 뒤는 서서히 어두워진다 */
-@media (max-width: 640px) {
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   .app .ribbon, .app .sidebar-left { display: flex; position: fixed; top: var(--titlebar-h); bottom: 0; z-index: 31;
     transform: translateX(calc(-1 * (var(--ribbon-w) + var(--left-w)) - 24px)); visibility: hidden;
     transition: transform var(--anim-slow) var(--anim-ease), visibility 0s linear var(--anim-slow); }
@@ -1395,7 +1409,7 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after { animation-durati
 .about-ver { color: var(--text-muted); font-size: var(--font-ui-small); margin-top: 2px; }
 .about-tag { color: var(--text-accent); font-size: var(--font-ui-small); margin-top: 6px; }
 /* 모양: 리본 · 탭 막대 · 상태 표시줄 숨기기 */
-@media (min-width: 641px) {
+@media (min-width: 641px) and (min-height: 501px), (min-width: 641px) and (pointer: fine) {
   body.no-ribbon .app { --ribbon-w: 0px; }
   body.no-ribbon .ribbon { display: none; }
 }
@@ -1425,7 +1439,7 @@ body.is-web {
 }
 body.is-web.is-editing { padding-bottom: 0; }   /* 키보드가 올라오면 홈 막대 자리는 필요 없다 */
 body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: var(--safe-b); }
-@media (max-width: 640px) {
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   /* 아이폰 Safari 는 16px 보다 작은 입력칸을 누르면 화면을 확대한다 */
   body.is-web input, body.is-web textarea, body.is-web select { font-size: max(16px, 1em); }
 }
@@ -1467,7 +1481,7 @@ body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: var(--safe-b)
 .pdf-embed-open { margin-left: auto; color: var(--text-accent); font-weight: normal; font-size: var(--font-ui-small); }
 .media-embed { display: block; max-width: 100%; margin: .4em 0; }
 audio.media-embed { width: min(100%, 480px); }
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .pdf-backdrop { padding: 0; }
   .pdf-modal { height: 100%; border-radius: 0; border: 0; }
   .pdf-hint { display: none; }
@@ -1501,7 +1515,7 @@ audio.media-embed { width: min(100%, 480px); }
 .ink-swatches, .ink-sizes { display: flex; align-items: center; gap: 5px; }
 .ink-custom { width: 26px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; }
 .ink-range { width: 90px; accent-color: var(--accent); }
-.ink-bg { font: inherit; font-size: var(--font-ui-small, 13px); padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-normal); }
+.ink-bg, .ink-snap { font: inherit; font-size: var(--font-ui-small, 13px); padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-primary); color: var(--text-normal); }
 .ink-zoom-val { min-width: 3.2em; text-align: center; font-size: var(--font-ui-small, 13px); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .ink-check { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-ui-small, 13px); color: var(--text-muted); cursor: pointer; user-select: none; }
 .ink-check input { accent-color: var(--accent); margin: 0; }
@@ -1509,7 +1523,7 @@ audio.media-embed { width: min(100%, 480px); }
 .ink-selbar[hidden] { display: none; }
 .ink-selinfo { font-weight: 600; font-size: var(--font-ui-small, 13px); margin-right: 4px; }
 .ink-selhint { color: var(--text-muted); font-size: var(--font-ui-smaller, 12px); }
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .ink-overlay { padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
   .ink-box { width: 100%; height: 100%; border-radius: 0; }
   .ink-scroll { flex: 1; padding: 6px; }
@@ -1678,6 +1692,19 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
   .tab-close::before, .cm-fl-tgrip::before, .cm-fl-tadd::before, .toggle::before,
   .cm-fl-checkbox::before, .markdown-preview .task-list-item-checkbox::before { content: ""; position: absolute; inset: -10px; }
   .cm-fl-tadd::before { inset: -6px; }
+  /* 색 고르기 동그라미 (노트 · 폴더 모양, 손글씨, 설정 강조 색) – 22~24px 는 손가락으로 옆 색을 누르기 쉬웠다 */
+  .ts-color, .ink-color, .swatch { width: 30px; height: 30px; }
+  .ts-colors { gap: 8px; }
+  .ink-custom, .swatch-custom { width: 34px; height: 34px; }
+  /* 찾기 · 바꾸기 막대 */
+  .editor-host .cm-search input.cm-textfield, .editor-host .cm-search .cm-button { min-height: 36px; }
+  .editor-host .cm-search input[type=checkbox] { width: 18px; height: 18px; vertical-align: -4px; }
+  .editor-host .cm-search label { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; }
+  .editor-host .cm-panel.cm-search { padding-right: 46px !important; }      /* 닫기(×)가 오른쪽 위 단추와 겹치지 않게 */
+  .editor-host .cm-search button[name=close] { width: 36px; height: 36px; top: 6px; right: 6px; padding: 0; display: grid; place-items: center; }
+  /* 노트 기록의 바뀐 곳 · 전체 고르기 */
+  .history-seg button { min-height: 34px; }
+  .graph-opt input { width: 18px; height: 18px; }
 }
 /* 휴대폰 · 좁은 화면: 편집기 코드 블록의 언어 이름을 첫 줄 위 빈 자리에 (오른쪽 위에 두면 첫 줄 글자를 덮는다) */
 @media (pointer: coarse), (max-width: 600px) {

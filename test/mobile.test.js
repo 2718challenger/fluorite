@@ -103,7 +103,9 @@ function fakeCapacitor(opts) {
   const b = await chromium.launch();
   const ok = (m) => console.log('  ✓ ' + m);
   const page = async (opts = {}) => {
-    const ctx = await b.newContext({ ...devices['Pixel 7'], locale: 'ko-KR' });
+    const dev = { ...devices['Pixel 7'] };
+    if (opts.land) dev.viewport = { width: dev.viewport.height, height: dev.viewport.width };   // 가로로 돌린 휴대폰
+    const ctx = await b.newContext({ ...dev, locale: 'ko-KR' });
     const p = await ctx.newPage();
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
@@ -178,6 +180,54 @@ function fakeCapacitor(opts) {
   await p.tap('#mobile-toolbar [data-cmd="editor:hide-keyboard"]'); await p.waitForTimeout(150);
   assert.ok(!(await p.isVisible('#mobile-toolbar')), '표 칸에서 키보드 닫기');
   ok('휴대폰 편집 화면: 넓은 표 · 수식이 화면 폭을 넘지 않음, 표 칸에서 편집 도구(형광펜 · 다음 칸 · 키보드 닫기)');
+  await p.evaluate((n) => { fluorite.open(n); fluorite.runCommand('view:edit'); }, prevNote); await p.waitForTimeout(300);
+
+  // 3-0-1. 그래프 보기는 손가락으로: 화면에 맞춰 열리고, 끌어 옮기기 · 두 손가락 확대 · 짧게 눌러 열기
+  await p.evaluate(() => fluorite.runCommand('graph:open')); await p.waitForTimeout(4500);
+  const gfit = await p.evaluate(() => {
+    const g = fluorite.graph, r = document.querySelector('.graph-view canvas').getBoundingClientRect();
+    const xs = g.nodes.map((n) => r.left + g.view.x + n.x * g.view.k), ys = g.nodes.map((n) => r.top + g.view.y + n.y * g.view.k);
+    return Math.min(...xs) >= r.left && Math.max(...xs) <= r.right && Math.min(...ys) >= r.top && Math.max(...ys) <= r.bottom;
+  });
+  assert.ok(gfit, '그래프의 모든 점이 화면 안');
+  const touch = (steps) => p.evaluate((steps) => {
+    const c = document.querySelector('.graph-view canvas');
+    for (const [type, id, x, y] of steps) c.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+  }, steps);
+  const gv = () => p.evaluate(() => ({ ...fluorite.graph.view }));
+  const g0 = await gv();
+  await touch([['pointerdown', 1, 30, 650], ['pointermove', 1, 40, 660], ['pointermove', 1, 90, 700], ['pointerup', 1, 90, 700]]);
+  const g1 = await gv();
+  assert.deepStrictEqual([Math.round(g1.x - g0.x), Math.round(g1.y - g0.y)], [60, 50], '손가락으로 끌어 옮기기');
+  await touch([['pointerdown', 1, 150, 500], ['pointerdown', 2, 250, 500], ['pointermove', 1, 100, 500], ['pointermove', 2, 300, 500], ['pointerup', 1, 100, 500], ['pointerup', 2, 300, 500]]);
+  assert.ok(Math.abs((await gv()).k / g1.k - 2) < 0.01, '두 손가락으로 벌리면 두 배');
+  const gat = await p.evaluate(() => {
+    const g = fluorite.graph, n = g.nodes.find((x) => x.p === '광물 노트/형석.md'), r = document.querySelector('.graph-view canvas').getBoundingClientRect();
+    return { x: r.left + g.view.x + n.x * g.view.k, y: r.top + g.view.y + n.y * g.view.k };
+  });
+  await touch([['pointerdown', 1, gat.x + 4, gat.y + 3], ['pointermove', 1, gat.x + 6, gat.y + 4], ['pointerup', 1, gat.x + 6, gat.y + 4]]);
+  await p.waitForTimeout(300);
+  assert.deepStrictEqual([!!(await p.$('.graph-view')), await p.evaluate(() => fluorite.current)], [false, '광물 노트/형석.md'], '점을 짧게 누르면(손가락 떨림 포함) 그 노트');
+  ok('그래프 보기 (휴대폰): 화면에 맞춰 열림 · 손가락 끌기 · 두 손가락 확대 · 짧게 눌러 열기');
+
+  // 3-0-2. 닫힌 서랍의 보관함 단추를 기준으로 열던 보관함 메뉴가 화면 밖에 떴다 · 공부 기록 잔디는 최근 달이 보이게 · 창 아래 단추
+  await p.evaluate(() => fluorite.runCommand('vault:menu')); await p.waitForTimeout(300);
+  const vm = await p.evaluate(() => { const r = document.querySelector('#menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 100; });
+  assert.ok(vm, '보관함 메뉴가 화면 안');
+  await p.keyboard.press('Escape'); await p.mouse.click(5, 300); await p.waitForTimeout(200);
+  await p.evaluate(() => fluorite.runCommand('study:open')); await p.waitForTimeout(400);
+  assert.ok(await p.evaluate(() => { const g = document.querySelector('.study-graph'); return g.scrollWidth > g.clientWidth && g.scrollLeft + g.clientWidth >= g.scrollWidth - 2; }), '잔디: 오른쪽 끝(최근)');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+  await p.evaluate(() => fluorite.runCommand('palette:open')); await p.waitForTimeout(250);
+  assert.strictEqual(await p.textContent('#modal-help'), '닫기', '명령 팔레트: 키 안내 대신 닫기 단추');
+  await p.tap('#modal-help [data-act="close"]'); await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(() => document.querySelector('#modal').hidden), '닫기 단추로 닫힘');
+  await p.evaluate(() => fluorite.runCommand('folder:new')); await p.waitForTimeout(250);
+  await p.fill('#modal-input', '폰 폴더');
+  await p.tap('#modal-help [data-act="ok"]'); await p.waitForTimeout(400);
+  assert.ok(await p.evaluate(() => !!(JSON.parse(localStorage.getItem('__fakefs') || '{}')['DOCUMENTS:Fluorite/폰 폴더'])), '묻는 창의 확인 단추 → 폴더 만듦');
+  await p.evaluate(() => { if (!document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); }); await p.waitForTimeout(400);
+  ok('휴대폰: 보관함 메뉴가 화면 안, 공부 기록 잔디는 최근 달부터, 창 아래 닫기 · 취소 · 확인 단추');
   await p.evaluate((n) => { fluorite.open(n); fluorite.runCommand('view:edit'); }, prevNote); await p.waitForTimeout(300);
 
   // 3-1. 휴대폰 키보드는 글자를 조합 입력으로 넣어 스니펫이 바로 안 바뀔 수 있으므로, 도구 막대의 “스니펫 펼치기” 로 바꾼다
@@ -359,6 +409,19 @@ function fakeCapacitor(opts) {
   assert.deepStrictEqual(g.errs, []);
   ok('예전 판이 문서/Fluorite 에 쓴 노트를 앱 전용 폴더로 가져옴');
   await g.ctx.close();
+
+  // 16. 가로로 돌린 휴대폰도 휴대폰 화면 (예전에는 폭 839px 이라 데스크톱 화면: 목록이 열려 본문을 덮고 상태 표시줄 · 편집 도구 막대 없음)
+  const h = await page({ land: true });
+  const land = await h.p.evaluate(() => ({ open: !document.querySelector('.app').classList.contains('no-left'), status: getComputedStyle(document.querySelector('.status-bar')).display, w: innerWidth, hgt: innerHeight }));
+  assert.deepStrictEqual([land.open, land.status], [false, 'none'], '가로: 목록 닫힘 · 상태 표시줄 없음 ' + JSON.stringify(land));
+  await h.p.evaluate(() => { fluorite.runCommand('view:edit'); fluorite.editor.view.focus(); }); await h.p.waitForTimeout(300);
+  assert.ok(await h.p.isVisible('#mobile-toolbar'), '가로: 편집 도구 막대');
+  await h.p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar')); await h.p.waitForTimeout(500);
+  const dr = await h.p.evaluate(() => { const s = document.querySelector('.sidebar-left').getBoundingClientRect(); return { left: Math.round(s.left), w: Math.round(s.width), fixed: getComputedStyle(document.querySelector('.sidebar-left')).position }; });
+  assert.strictEqual(dr.fixed, 'fixed', '가로: 목록은 서랍처럼 ' + JSON.stringify(dr));
+  assert.deepStrictEqual(h.errs, []);
+  ok('가로로 돌린 휴대폰 (' + land.w + '×' + land.hgt + '): 휴대폰 화면 – 목록은 서랍, 편집 도구 막대, 상태 표시줄 없음');
+  await h.ctx.close();
 
   console.log('  페이지 오류 없음');
   await b.close();

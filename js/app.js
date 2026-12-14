@@ -1254,9 +1254,13 @@
     }
     renderStudy(studyLog.dayKey(new Date()));
     showNode(studyBox);
-    studyBox.querySelector('.study-close').focus();
+    // 좁은 화면에서는 잔디가 옆으로 넘친다 → 최근(오른쪽 끝)이 보이게. 숨긴 채로는 폭이 0 이라 보인 뒤에 민다
+    const graph = studyBox.querySelector('.study-graph');
+    graph.scrollLeft = graph.scrollWidth;
+    studyBox.querySelector('.study-close').focus({ preventScroll: true });
   }
   function renderStudy(selected) {
+    const old = studyBox.querySelector('.study-graph'), keep = old ? old.scrollLeft : null;   // 날짜를 눌러 다시 그릴 때 보던 자리 그대로
     const data = studyLog.days(), today = new Date(), key = studyLog.dayKey;
     today.setHours(0, 0, 0, 0);
     // 53주 전 일요일부터 오늘까지
@@ -1298,7 +1302,7 @@
         (notes.length ? '<ul>' + notes.map(([p, c]) => '<li><button class="study-note" data-note="' + escAttr(p) + '"' + (files.has(p) ? '' : ' disabled') + '>' + esc(baseName(p)) + '</button><span>' + c.toLocaleString() + '자</span></li>').join('') + '</ul>' : '') +
       '</div>';
     const grid = studyBox.querySelector('.study-graph');
-    grid.scrollLeft = grid.scrollWidth;
+    grid.scrollLeft = keep == null ? grid.scrollWidth : keep;
   }
 
   function historyDom() {
@@ -2724,7 +2728,7 @@
     const neighbors = new Map(N.map((n) => [n, new Set()]));
     L.forEach(([a, b]) => { neighbors.get(a).add(b); neighbors.get(b).add(a); });
     const view = { k: 1, x: 0, y: 0 };
-    let alpha = 1, hover = null, drag = null, moved = false, raf = 0;
+    let alpha = 1, hover = null, drag = null, moved = false, raf = 0, fitView = () => {};
     const cs = getComputedStyle(document.documentElement);
     const col = (v) => cs.getPropertyValue(v).trim();
     const colors = { edge: col('--border-focus'), node: col('--text-faint'), cur: col('--accent'), text: col('--text-muted'), hi: col('--text-accent') };
@@ -2760,6 +2764,7 @@
           n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy;
         }
         alpha *= 0.985;
+        if (alpha > 0.02) fitView();
       }
       draw();
       raf = requestAnimationFrame(tick);
@@ -2801,37 +2806,76 @@
       ctx.restore();
     }
     const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; };
-    const pick = (e) => { const q = toWorld(e); let best = null, bd = Infinity; for (const n of N) { const d = Math.hypot(n.x - q.x, n.y - q.y); if (d < n.r + 6 / view.k && d < bd) { best = n; bd = d; } } return best; };
-    let panFrom = null;
-    canvas.addEventListener('mousedown', (e) => {
-      moved = false;
+    const pick = (e) => { const q = toWorld(e), slop = (e.pointerType === 'touch' ? 14 : 6) / view.k; let best = null, bd = Infinity; for (const n of N) { const d = Math.hypot(n.x - q.x, n.y - q.y); if (d < n.r + slop && d < bd) { best = n; bd = d; } } return best; };
+    // 마우스 · 손가락 모두 포인터 이벤트로 – 예전에는 mousedown/move 만 들어 휴대폰에서 끌기 · 옮기기 · 확대가 안 됐다
+    //   한 손가락(마우스): 점 끌기 · 바탕 끌어 옮기기 · 짧게 누르면 열기, 두 손가락: 벌리고 오므려 확대 · 축소
+    let panFrom = null, downAt = null, pinch = null, userMoved = false;
+    const pts = new Map();
+    const zoomAt = (mx, my, k2) => { k2 = Math.min(4, Math.max(0.15, k2)); view.x = mx - (mx - view.x) * k2 / view.k; view.y = my - (my - view.y) * k2 / view.k; view.k = k2; };
+    const pinchState = () => {
+      const [a, b] = [...pts.values()], r = canvas.getBoundingClientRect();
+      return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2 - r.left, my: (a.y + b.y) / 2 - r.top };
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 그대로 */ }
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) { drag = null; panFrom = null; moved = true; pinch = pinchState(); return; }
+      if (pts.size > 2) return;
+      moved = false; downAt = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' };
       const n = pick(e);
       if (n) { drag = n; alpha = Math.max(alpha, 0.3); } else panFrom = { x: e.clientX - view.x, y: e.clientY - view.y };
     });
-    window.addEventListener('mousemove', graph_move);
-    function graph_move(e) {
-      if (drag) { const q = toWorld(e); drag.x = q.x; drag.y = q.y; moved = true; }
-      else if (panFrom) { view.x = e.clientX - panFrom.x; view.y = e.clientY - panFrom.y; moved = true; }
-      else if (e.target === canvas) { hover = pick(e); canvas.style.cursor = hover ? 'pointer' : 'grab'; }
-    }
-    window.addEventListener('mouseup', graph_up);
-    function graph_up(e) {
-      if (drag && !moved) { const p = drag.p; const nt = e.ctrlKey || e.metaKey; closeGraph(); open(p, { newTab: nt }); return; }
-      drag = null; panFrom = null;
-    }
+    canvas.addEventListener('pointermove', (e) => {
+      if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size >= 2) {
+        const q = pinchState();
+        view.x += q.mx - pinch.mx; view.y += q.my - pinch.my;          // 두 손가락 가운데를 따라 옮기고
+        zoomAt(q.mx, q.my, view.k * q.d / pinch.d);                     // 벌린 만큼 확대
+        pinch = q; userMoved = true; return;
+      }
+      if (downAt && !moved && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < (downAt.touch ? 8 : 3)) return;   // 손가락 떨림은 누름으로
+      if (drag) { const q = toWorld(e); drag.x = q.x; drag.y = q.y; moved = true; userMoved = true; }
+      else if (panFrom) { view.x = e.clientX - panFrom.x; view.y = e.clientY - panFrom.y; moved = true; userMoved = true; }
+      else if (e.pointerType === 'mouse') { hover = pick(e); canvas.style.cursor = hover ? 'pointer' : 'grab'; }
+    });
+    const up = (e) => {
+      const had = pts.delete(e.pointerId);
+      if (pinch) {
+        if (pts.size < 2) pinch = null;
+        if (pts.size === 1) { const [a] = [...pts.values()]; panFrom = { x: a.x - view.x, y: a.y - view.y }; }   // 남은 손가락으로 이어서 옮기기
+        else panFrom = null;
+        return;
+      }
+      if (had && e.type === 'pointerup' && drag && !moved) { const p = drag.p; const nt = e.ctrlKey || e.metaKey; closeGraph(); open(p, { newTab: nt }); return; }
+      drag = null; panFrom = null; downAt = null;
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !drag) hover = null; });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      const k2 = Math.min(4, Math.max(0.15, view.k * Math.exp(-e.deltaY * 0.0015)));
-      view.x = mx - (mx - view.x) * k2 / view.k; view.y = my - (my - view.y) * k2 / view.k; view.k = k2;
+      const r = canvas.getBoundingClientRect();
+      zoomAt(e.clientX - r.left, e.clientY - r.top, view.k * Math.exp(-e.deltaY * 0.0015));
+      userMoved = true;
     }, { passive: false });
+    // 처음 자리 잡는 동안에는 모든 점(+이름)이 화면에 들어오게 맞춘다 (줄이기만) – 좁은 휴대폰에서 점 · 이름이 화면 밖으로 나갔다
+    fitView = () => {
+      if (userMoved || !N.length) return;
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const n of N) { x0 = Math.min(x0, n.x - 60); x1 = Math.max(x1, n.x + 60); y0 = Math.min(y0, n.y - n.r - 4); y1 = Math.max(y1, n.y + n.r + 18); }
+      const k = Math.max(0.15, Math.min(1, (r.width - 24) / (x1 - x0), (r.height - 24) / (y1 - y0)));
+      view.k = k; view.x = r.width / 2 - (x0 + x1) / 2 * k; view.y = r.height / 2 - (y0 + y1) / 2 * k;
+    };
     wrap.querySelector('.graph-close').addEventListener('click', closeGraph);
     wrap.querySelector('.graph-local').addEventListener('change', (e) => { settings.graphLocal = e.target.checked; saveSettings(); openGraph(); });
     const ro = new ResizeObserver(size);
     ro.observe(canvas);
     size();
     raf = requestAnimationFrame(tick);
-    graph = { wrap, stop() { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('mousemove', graph_move); window.removeEventListener('mouseup', graph_up); N.forEach((n) => graphPos.set(n.p, { x: n.x, y: n.y })); }, nodes: N };
+    graph = { wrap, stop() { cancelAnimationFrame(raf); ro.disconnect(); N.forEach((n) => graphPos.set(n.p, { x: n.x, y: n.y })); }, nodes: N, view };
   }
   let pixelCanvas = null;
   function pixelSprite() {
@@ -3416,9 +3460,11 @@
         '<span>' + esc(it.title) + '</span>' + (it.checked ? '<span class="check">' + flIcon('check', 14) + '</span>' : '') + '</button>';
     }).join('');
     showNode(el.menu);
-    const r = el.menu.getBoundingClientRect();
-    el.menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
-    el.menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+    // 크기는 offsetWidth/Height 로 – 나타나는 애니메이션(작게 시작)의 크기로 재면 화면 아래로 몇 px 넘쳤다
+    // 왼쪽 · 위도 막는다 – 닫힌 휴대폰 서랍의 단추처럼 화면 밖에 있는 것을 기준으로 열면 메뉴가 통째로 화면 밖에 떴다
+    const w = el.menu.offsetWidth, h = el.menu.offsetHeight;
+    el.menu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+    el.menu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
     el.menu.onclick = (e) => {
       const b = e.target.closest('[data-i]');
       if (!b) return;
@@ -3481,7 +3527,12 @@
       el.modalInput.placeholder = cfg.placeholder || '';
       el.modalInput.readOnly = !!cfg.readOnly;
       el.modalInput.classList.toggle('is-question', !!cfg.readOnly);
-      el.modalHelp.innerHTML = (cfg.help || []).map(([k, t]) => '<span>' + k.split(' ').map((x) => '<kbd>' + esc(x) + '</kbd>').join('') + esc(t) + '</span>').join('');
+      // 손가락 화면에는 ↵ · esc 같은 키 안내 대신 누를 수 있는 단추 (예전에는 닫거나 확인할 단추가 없었다)
+      el.modalHelp.innerHTML = touchScreen()
+        ? (cfg.onSubmit && !cfg.items ? '<button type="button" class="prompt-btn" data-act="close">취소</button><button type="button" class="prompt-btn mod-cta" data-act="ok">확인</button>'
+          : '<button type="button" class="prompt-btn" data-act="close">닫기</button>')
+        : (cfg.help || []).map(([k, t]) => '<span>' + k.split(' ').map((x) => '<kbd>' + esc(x) + '</kbd>').join('') + esc(t) + '</span>').join('');
+      el.modalHelp.classList.toggle('is-touch', touchScreen());
       this.update();
       el.modalInput.focus();
       if (cfg.readOnly) el.modalInput.setSelectionRange(0, 0);
@@ -3542,6 +3593,12 @@
     if (s) { modal.sel = +s.dataset.i; modal.choose(e); }
   });
   el.modal.addEventListener('mousedown', (e) => { if (e.target === el.modal) modal.close(); });
+  el.modalHelp.addEventListener('mousedown', (e) => { if (e.target.closest('.prompt-btn')) e.preventDefault(); });   // 입력칸 초점(휴대폰 키보드)을 지킨다
+  el.modalHelp.addEventListener('click', (e) => {
+    const b = e.target.closest('.prompt-btn');
+    if (!b) return;
+    if (b.dataset.act === 'ok') modal.choose(e); else modal.close();
+  });
 
   function ask(placeholder, value, onSubmit) {
     modal.open({ placeholder, value, selectAll: true, onSubmit, help: [['↵', '확인'], ['esc', '취소']] });
@@ -4482,6 +4539,13 @@
    * 계획표 – 한 열에 시각이 이어지는 표 (| 2026-12-12 | 과제 | 확인 | / | 10:00~10:15 | … | / | ~11:25 | … |)
    *   표의 일종이지만 따로 다룬다: 시간 밀기 · 당기기(모두 / 이 행부터), 다음 시간 행, 끝낸 일, 지금 행, 시간 요약, 틀 넣기
    * ------------------------------------------------------------------ */
+  // 휴대폰 화면인가 – 좁은 화면, 또는 가로로 돌린 휴대폰(손가락 · 높이 500px 이하). css/fluorite.css 의 휴대폰 @media 와 같은 조건
+  function touchScreen() {
+    try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+  }
+  function isPhone() {
+    try { return matchMedia('(max-width: 640px), (pointer: coarse) and (max-height: 500px)').matches; } catch (e) { return window.innerWidth <= 640; }
+  }
   const PL = () => editorLib.planner;
   // 계획표 대상: 고치는 중인 표 격자 칸, 또는 편집기 커서가 있는 원문 표
   function plannerTarget() {
@@ -4709,10 +4773,12 @@
     items.push('-', { title: '설정', icon: 'settings', run: () => openSettings() },
       { title: '안내 노트 최신판으로 바꾸기', icon: 'help', run: restoreWelcome },
       { label: 'Fluorite ' + APP_VERSION });
-    showMenu(r.left, r.top - 8, items);
-    // 아래쪽 버튼에서 위로 펼친다
-    const mr = el.menu.getBoundingClientRect();
-    el.menu.style.top = Math.max(8, r.top - mr.height - 4) + 'px';
+    // 아래쪽 버튼에서 위로 펼친다. 단추가 화면에 없으면(휴대폰 서랍이 닫힘 · 명령 팔레트에서 부름) 화면 아래 가운데에서
+    const shown = r.width > 0 && r.right > 0 && r.left < innerWidth;
+    showMenu(shown ? r.left : 8, shown ? r.top - 8 : innerHeight, items);
+    const mh = el.menu.offsetHeight;
+    if (shown) el.menu.style.top = Math.max(8, r.top - mh - 4) + 'px';
+    else el.menu.style.left = Math.max(8, (innerWidth - el.menu.offsetWidth) / 2) + 'px';
   }
   /* 브라우저·웹 앱 보관함 백업 – 노트와 그림을 폴더 구조 그대로 ZIP 하나로 */
   async function backupVault() {
@@ -5720,7 +5786,7 @@
     root.setProperty('--font-ui-small', ui + 'px');
     root.setProperty('--font-ui-smaller', (ui - 1) + 'px');
     root.setProperty('--font-ui-medium', (ui + 2) + 'px');
-    if (window.innerWidth > 640) { root.setProperty('--left-w', (+settings.leftWidth || 260) + 'px'); root.setProperty('--right-w', (+settings.rightWidth || 260) + 'px'); }
+    if (!isPhone()) { root.setProperty('--left-w', (+settings.leftWidth || 260) + 'px'); root.setProperty('--right-w', (+settings.rightWidth || 260) + 'px'); }
     document.body.classList.toggle('no-ribbon', settings.showRibbon === false);
     document.body.classList.toggle('no-status', settings.showStatus === false);
     document.body.classList.toggle('no-tabbar', settings.showTabs === false);
@@ -7120,7 +7186,6 @@
   $$('[data-icon]').forEach((n) => { n.innerHTML = flIcon(n.dataset.icon); });
   refreshHotkeyHints();
   applySettings();
-  const isPhone = () => window.innerWidth <= 640;
   if (isPhone()) settings.left = false;
   applyTheme();
 
