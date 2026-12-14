@@ -569,14 +569,14 @@ const url = require('url');
   const gi = await p.evaluate(() => ({ open: !!document.querySelector('.graph-view canvas'), count: document.querySelector('.graph-count').textContent, n: fluorite.graph.nodes.length }));
   assert.ok(gi.open && gi.n === filesCount, JSON.stringify(gi));
   await p.waitForTimeout(1500);
-  const target = await p.evaluate(() => {
-    const n = fluorite.graph.nodes.find((x) => x.p === '광물 노트/형석.md');
-    const c = document.querySelector('.graph-view canvas'), r = c.getBoundingClientRect();
-    const ev = { clientX: r.left + r.width / 2 + n.x, clientY: r.top + r.height / 2 + n.y, bubbles: true };
-    c.dispatchEvent(new MouseEvent('mousedown', ev));
-    window.dispatchEvent(new MouseEvent('mouseup', ev));
-    return n.p;
+  await p.waitForTimeout(2500);          // 처음 자리 잡기(화면에 맞추기)가 끝나도록
+  const gAt = await p.evaluate(() => {
+    const g = fluorite.graph, n = g.nodes.find((x) => x.p === '광물 노트/형석.md');
+    const r = document.querySelector('.graph-view canvas').getBoundingClientRect();
+    return { x: r.left + g.view.x + n.x * g.view.k, y: r.top + g.view.y + n.y * g.view.k, p: n.p, inside: r };
   });
+  const target = gAt.p;
+  await p.mouse.click(gAt.x, gAt.y);
   await p.waitForTimeout(300);
   assert.strictEqual(await p.$('.graph-view'), null, '눌러서 닫힘');
   assert.strictEqual(await cur(), target);
