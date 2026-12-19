@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fluorite 만의 문법 – Fluorite 안내서</title>
+  <meta name="description" content="자주 쓰는 유니코드:">
+  <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../assets/icon.svg">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../app/js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body class="is-guide">
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="../" aria-label="Fluorite 처음으로">
+        <img src="../assets/icon.svg" alt="" width="28" height="28">
+        <span>Fluorite</span>
+      </a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-menu"><span class="menu-icon" aria-hidden="true"></span><span class="menu-label">메뉴</span></button>
+    </div>
+  </header>
+  <div class="drawer-scrim" aria-hidden="true"></div>
+  <nav class="drawer" id="site-menu" aria-label="사이트 메뉴">
+    <div class="drawer-head">
+      <span class="drawer-title">메뉴</span>
+      <button class="drawer-close" type="button"><span class="sr">메뉴 닫기</span><span aria-hidden="true">×</span></button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h2 class="drawer-h">둘러보기</h2>
+        <ul>
+          <li><a href="../">처음 화면</a></li>
+          <li><a href="../#features">기능</a></li>
+          <li><a href="../#download">다운로드</a></li>
+          <li><a href="../#start">처음 시작하기</a></li>
+          <li><a href="../#faq">자주 묻는 질문</a></li>
+        </ul>
+      </section>
+      <section class="drawer-sec drawer-guide">
+        <h2 class="drawer-h"><a href="../guide/">안내서</a></h2>
+        <p class="drawer-note">사용 설명서와 문법 사전</p>
+          <p class="drawer-sub">시작하기</p>
+          <ul><li><a href="../guide/about.html">Fluorite 는 무엇인가요</a></li><li><a href="../guide/screen.html">화면 둘러보기</a></li><li><a href="../guide/notes.html">노트와 폴더 다루기</a></li><li><a href="../guide/views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul>
+          <p class="drawer-sub">쓰기</p>
+          <ul><li><a href="../guide/markdown.html">마크다운 첫걸음</a></li><li><a href="../guide/math.html">수식(LaTeX) 처음 쓰기</a></li></ul>
+          <p class="drawer-sub">정리와 내보내기</p>
+          <ul><li><a href="../guide/links.html">노트를 찾고 서로 잇기</a></li><li><a href="../guide/export.html">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="../guide/settings.html">설정 바꾸기</a></li></ul>
+          <p class="drawer-sub">도움말</p>
+          <ul><li><a href="../guide/faq.html">자주 묻는 질문</a></li><li><a href="../guide/shortcuts.html">단축키 한눈에 보기</a></li></ul>
+          <p class="drawer-sub">문법 사전</p>
+          <ul><li><a href="../guide/syntax-basic.html">기본 문법</a></li><li><a href="../guide/syntax-code.html">코드</a></li><li><a href="../guide/syntax-math.html">수식 (LaTeX)</a></li><li><a href="../guide/syntax-tables.html">표 · 각주</a></li><li><a href="../guide/syntax-obsidian.html">Obsidian 문법</a></li><li><a href="../guide/syntax-fluorite.html" aria-current="page">Fluorite 만의 문법</a></li><li><a href="../guide/syntax-html.html">HTML · 특수 문자</a></li></ul>
+      </section>
+      <section class="drawer-sec">
+        <ul class="drawer-out">
+          <li><a href="../app/">웹 앱 열기</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite">GitHub</a></li>
+        </ul>
+      </section>
+    </div>
+  </nav>
+  <div class="wrap guide">
+    <aside class="g-side" aria-label="안내서 차례">
+      <div class="g-search" role="search">
+        <label class="sr" for="g-q">안내서에서 찾기</label>
+        <input id="g-q" type="search" placeholder="안내서에서 찾기" autocomplete="off" spellcheck="false" aria-controls="g-results">
+        <kbd class="g-search-key" aria-hidden="true">/</kbd>
+        <div class="g-results" id="g-results" hidden></div>
+      </div>
+      <details class="g-toggle" open>
+        <summary>차례</summary>
+        <nav class="g-nav"><a class="g-home" href="./">안내서 처음</a><div class="g-group"><p class="g-group-name">시작하기</p><ul><li><a href="about.html">Fluorite 는 무엇인가요</a></li><li><a href="screen.html">화면 둘러보기</a></li><li><a href="notes.html">노트와 폴더 다루기</a></li><li><a href="views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul></div><div class="g-group"><p class="g-group-name">쓰기</p><ul><li><a href="markdown.html">마크다운 첫걸음</a></li><li><a href="math.html">수식(LaTeX) 처음 쓰기</a></li></ul></div><div class="g-group"><p class="g-group-name">정리와 내보내기</p><ul><li><a href="links.html">노트를 찾고 서로 잇기</a></li><li><a href="export.html">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="settings.html">설정 바꾸기</a></li></ul></div><div class="g-group"><p class="g-group-name">도움말</p><ul><li><a href="faq.html">자주 묻는 질문</a></li><li><a href="shortcuts.html">단축키 한눈에 보기</a></li></ul></div><div class="g-group"><p class="g-group-name">문법 사전</p><ul><li><a href="syntax-basic.html">기본 문법</a></li><li><a href="syntax-code.html">코드</a></li><li><a href="syntax-math.html">수식 (LaTeX)</a></li><li><a href="syntax-tables.html">표 · 각주</a></li><li><a href="syntax-obsidian.html">Obsidian 문법</a></li><li><a href="syntax-fluorite.html" aria-current="page">Fluorite 만의 문법</a></li><li><a href="syntax-html.html">HTML · 특수 문자</a></li></ul></div></nav>
+      </details>
+    </aside>
+    <main id="main" class="g-main">
+      <article class="doc">
+        <p class="g-crumb"><a href="./">안내서</a> <span aria-hidden="true">/</span> 문법 사전</p>
+        <h1>Fluorite 만의 문법</h1>
+<table>
+<thead>
+<tr>
+<th>문법</th>
+<th>쓰는 법</th>
+<th>결과</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>밑줄</td>
+<td><code>++중요한 개념++</code></td>
+<td><u>중요한 개념</u></td>
+</tr>
+<tr>
+<td>읽기 표기 (루비)</td>
+<td><code>{螢石|형석}</code></td>
+<td><ruby>螢石<rp>(</rp><rt>형석</rt><rp>)</rp></ruby></td>
+</tr>
+<tr>
+<td>글자마다 읽기</td>
+<td><code>{螢石|형|석}</code></td>
+<td><ruby>螢<rp>(</rp><rt>형</rt><rp>)</rp>石<rp>(</rp><rt>석</rt><rp>)</rp></ruby></td>
+</tr>
+<tr>
+<td>아래에 읽기</td>
+<td><code>{螢石||형석}</code></td>
+<td><ruby class="ruby-under">螢石<rp>(</rp><rt>형석</rt><rp>)</rp></ruby></td>
+</tr>
+<tr>
+<td>위·아래 함께</td>
+<td><code>{東京|とう|きょう||Tō|kyō}</code></td>
+<td><ruby class="ruby-under ruby-both"><ruby>東<rp>(</rp><rt>とう</rt><rp>)</rp></ruby><rp>(</rp><rt>Tō</rt><rp>)</rp><ruby>京<rp>(</rp><rt>きょう</rt><rp>)</rp></ruby><rp>(</rp><rt>kyō</rt><rp>)</rp></ruby></td>
+</tr>
+<tr>
+<td>위첨자</td>
+<td><code>x^2^</code></td>
+<td>x<sup>2</sup></td>
+</tr>
+<tr>
+<td>아래첨자</td>
+<td><code>H~2~O</code></td>
+<td>H<sub>2</sub>O</td>
+</tr>
+<tr>
+<td>키 표시</td>
+<td><code>{{Ctrl+Shift+P}}</code></td>
+<td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td>
+</tr>
+<tr>
+<td>유니코드</td>
+<td><code>U+1F48E</code></td>
+<td>💎</td>
+</tr>
+<tr>
+<td>유니코드 여러 개를 한 글자로</td>
+<td><code>\u{1F469 200D 1F52C}</code></td>
+<td>👩‍🔬</td>
+</tr>
+<tr>
+<td>유니코드 표기 그대로</td>
+<td><code>\U+1F48E</code></td>
+<td>U+1F48E</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>위·아래첨자는 안에 <strong>공백이 없어야</strong> 합니다. 수식 안에서는 <code>$x^2$</code> 처럼 LaTeX 문법을 씁니다.</li>
+<li>읽기 표기의 <code>||</code> 뒤는 <strong>아래</strong>에 붙습니다. 위 읽기 없이 <code>{바탕||아래}</code>, 둘 다 <code>{바탕|위||아래}</code>, 글자마다 <code>{漢字|かん|じ||kan|ji}</code>. (<code>||</code> 는 전에는 쓸 수 없던 모양이라 예전 노트와 겹치지 않습니다)</li>
+<li>밑줄은 <code>Ctrl+U</code>, 읽기 표기는 <code>Alt+R</code>(위) · <code>Alt+Shift+R</code>(아래) 로 넣습니다.</li>
+</ul>
+<p>자주 쓰는 유니코드:</p>
+<table>
+<thead>
+<tr>
+<th>코드</th>
+<th>글자</th>
+<th>코드</th>
+<th>글자</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>U+2192</code></td>
+<td>→</td>
+<td><code>U+2103</code></td>
+<td>℃</td>
+</tr>
+<tr>
+<td><code>U+221E</code></td>
+<td>∞</td>
+<td><code>U+2248</code></td>
+<td>≈</td>
+</tr>
+<tr>
+<td><code>U+2713</code></td>
+<td>✓</td>
+<td><code>U+00B1</code></td>
+<td>±</td>
+</tr>
+</tbody>
+</table>
+<h3 id="문법-겹쳐-쓰기">문법 겹쳐 쓰기<a class="h-link" href="#문법-겹쳐-쓰기" aria-label="이 제목 링크">#</a></h3>
+<p>글자 꾸미기는 서로 안에 넣을 수 있습니다. <code>**&quot;인용&quot;**은</code>, <code>**$x^2$**의</code>, <code>**[[노트]]**를</code> 처럼 <strong>기호 바로 뒤에 조사가 붙어도</strong> 됩니다. (CommonMark 는 닫는 <code>**</code> 앞이 문장부호이고 뒤에 글자가 바로 붙으면 닫지 않습니다. Fluorite 는 한글·한자·가나가 붙은 경우만 공백처럼 봅니다. 영어 글에서는 CommonMark 와 똑같습니다.)</p>
+<p><strong>안에 쓸 수 있는 것</strong></p>
+<table>
+<thead>
+<tr>
+<th>바깥 문법</th>
+<th>안에 쓸 수 있는 것</th>
+<th>예</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>굵게 · 기울임 · 취소선</td>
+<td>모든 인라인 문법 (형광펜 · 밑줄 · 수식 · 링크 · 루비 · 첨자 · 태그 · 키 · 코드)</td>
+<td><code>**==$x^2$==**는</code></td>
+</tr>
+<tr>
+<td>형광펜 · 밑줄</td>
+<td>모든 인라인 문법</td>
+<td><code>==**{漢字|かんじ}**==</code></td>
+</tr>
+<tr>
+<td>링크 글 <code>[글](주소)</code></td>
+<td>링크를 뺀 모든 인라인 문법</td>
+<td><code>[**굵게** $x$](https://…)</code></td>
+</tr>
+<tr>
+<td>노트 링크 별칭 <code>[[노트|별칭]]</code></td>
+<td>링크를 뺀 인라인 문법</td>
+<td><code>[[노트|**굵은** 별칭]]</code></td>
+</tr>
+<tr>
+<td>루비 바탕 · 읽기 <code>{바탕|읽기}</code></td>
+<td>서식 · 수식 · 코드</td>
+<td><code>{**漢字**|かんじ}</code>, <code>{$x$|엑스}</code>, <code>{$|x|$|절댓값}</code></td>
+</tr>
+<tr>
+<td>위첨자 · 아래첨자</td>
+<td>서식 · 수식 · 코드 · 노트 링크</td>
+<td><code>x^**2**^</code>, <code>x^$n+1$^</code>, <code>^[[노트 이름]]^</code></td>
+</tr>
+<tr>
+<td>제목 · 목록 · 할 일 · 인용 · 콜아웃 · 각주</td>
+<td>모든 인라인 문법</td>
+<td><code># {漢字|かんじ} 정리</code></td>
+</tr>
+<tr>
+<td>표 칸</td>
+<td>모든 인라인 문법. 루비 · <code>[[노트|별칭]]</code> · <code>![[그림.png|200]]</code> · <code>$|x|$</code> · <code>`a|b`</code> 안의 <code>|</code> 는 칸 나눔으로 읽지 않습니다</td>
+<td><code>| {漢字|かんじ} | $|x|$ |</code></td>
+</tr>
+<tr>
+<td>콜아웃 · 인용 · 목록</td>
+<td>블록 문법도 (표 · 코드 블록 · 수식 블록 · 다른 콜아웃)</td>
+<td><code>&gt; [!note]</code> 안의 <code>&gt; - [ ] 할 일</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>겹쳐 쓸 수 없는 것과 까닭</strong></p>
+<table>
+<thead>
+<tr>
+<th>조합</th>
+<th>까닭</th>
+<th>대신</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>`코드`</code> · 코드 블록 안의 다른 문법</td>
+<td>코드는 글자를 그대로 보이게 하는 문법입니다</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>$수식$</code> 안의 마크다운</td>
+<td>수식 안은 LaTeX 입니다</td>
+<td><code>\textbf{굵게}</code>, <code>\color{red}{빨강}</code>, <code>\underline{밑줄}</code></td>
+</tr>
+<tr>
+<td>링크 안의 링크 · 태그 (<code>[[노트|[글](주소)]]</code>, <code>[#태그](주소)</code>, <code>[[노트|#태그]]</code>)</td>
+<td>HTML 링크는 겹칠 수 없습니다. 링크 안의 <code>#태그</code> 는 글자로 보입니다</td>
+<td>링크를 나란히 둡니다</td>
+</tr>
+<tr>
+<td>루비 안의 루비 · 키 표시 (<code>{{漢字|かんじ}|읽기}</code>, <code>{{{Ctrl}}|읽기}</code>)</td>
+<td>중괄호가 겹치면 키 표시 <code>{{Ctrl}}</code> 와 구별할 수 없습니다</td>
+<td>위·아래 루비 <code>{바탕|위||아래}</code>, 키 표시는 루비 밖에</td>
+</tr>
+<tr>
+<td>글자마다 읽기 + 서식이 있는 바탕 <code>{**漢字**|かん|じ}</code></td>
+<td>글자를 나누는 자리와 서식 기호가 겹칩니다 (읽기를 한데 모아 붙입니다)</td>
+<td>서식을 밖에: <code>**{漢字|かん|じ}**</code></td>
+</tr>
+<tr>
+<td>키 표시 <code>{{ }}</code> 안의 서식</td>
+<td>키 이름은 글자 그대로 보입니다</td>
+<td>—</td>
+</tr>
+<tr>
+<td>주석 <code>%% %%</code> 안</td>
+<td>숨기는 글이라 그리지 않습니다</td>
+<td>—</td>
+</tr>
+<tr>
+<td>단어 안의 <code>_기울임_</code> (<code>가_나_다</code>, <code>_기울임_은</code>)</td>
+<td><code>보고서_최종_2.hwp</code> 같은 이름을 지키려고 <code>_</code> 는 단어 안에서 열고 닫지 않습니다</td>
+<td><code>*기울임*은</code> 처럼 <code>*</code></td>
+</tr>
+<tr>
+<td>첨자 안의 공백 <code>^두 단어^</code></td>
+<td><code>2^10 그리고 3^5</code> 같은 글이 첨자가 되지 않게 공백을 막습니다</td>
+<td><code>&lt;sup&gt;두 단어&lt;/sup&gt;</code>, 수식 <code>$x^{a b}$</code></td>
+</tr>
+<tr>
+<td>글자에 바로 붙은 태그 <code>a#태그</code></td>
+<td>주소의 <code>#</code> 와 겹칩니다</td>
+<td>앞에 공백이나 서식 기호: <code>**#태그**</code>, <code>(#태그)</code></td>
+</tr>
+<tr>
+<td>같은 기호 겹치기 (<code>**…*…*…**</code> 는 되지만 <code>====형광====</code>, <code>~~~~취소~~~~</code> 는 안 됨)</td>
+<td>같은 기호는 가장 가까운 짝끼리 닫히고, 줄 처음의 <code>~~~</code> 는 코드 블록입니다</td>
+<td>다른 꾸미기와 섞어 씁니다</td>
+</tr>
+</tbody>
+</table>
+<h3 id="함수-그래프">함수 그래프<a class="h-link" href="#함수-그래프" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">```graph
+y = sin(x)
+y = cos(x)
+x: -2pi ~ 2pi
+점 (pi/2, 1) 꼭대기
+```
+</code></pre>
+<div class="fl-graph"><svg class="fl-graph-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400" role="img" aria-label="그래프: y = sin(x), y = cos(x)" font-family="inherit" font-size="12"><defs><clipPath id="fl-gclip-1"><rect x="44" y="14" width="580" height="356"/></clipPath></defs><path d="M44 14V370M116.5 14V370M189 14V370M261.5 14V370M334 14V370M406.5 14V370M479 14V370M551.5 14V370M624 14V370M44 336.3H624M44 264.2H624M44 192.1H624M44 120H624M44 47.9H624" stroke="currentColor" stroke-opacity=".12" fill="none"/><path d="M334 14V370M44 192.1H624" stroke="currentColor" stroke-opacity=".55" stroke-width="1.2" fill="none"/><rect x="44" y="14" width="580" height="356" fill="none" stroke="currentColor" stroke-opacity=".25"/><g fill="currentColor" fill-opacity=".7"><text x="44" y="390" text-anchor="middle">−2π</text><text x="116.5" y="390" text-anchor="middle">−3π/2</text><text x="189" y="390" text-anchor="middle">−π</text><text x="261.5" y="390" text-anchor="middle">−π/2</text><text x="334" y="390" text-anchor="middle">0</text><text x="406.5" y="390" text-anchor="middle">π/2</text><text x="479" y="390" text-anchor="middle">π</text><text x="551.5" y="390" text-anchor="middle">3π/2</text><text x="624" y="390" text-anchor="middle">2π</text><text x="38" y="340.3" text-anchor="end">−1</text><text x="38" y="268.2" text-anchor="end">−0.5</text><text x="38" y="196.1" text-anchor="end">0</text><text x="38" y="124" text-anchor="end">0.5</text><text x="38" y="51.9" text-anchor="end">1</text></g><g clip-path="url(#fl-gclip-1)" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M44 192.1L45 189.1L45.9 186.1L46.9 183.1L47.9 180.1L48.8 177.1L49.8 174.1L50.8 171.1L51.7 168.1L52.7 165.1L53.7 162.2L54.6 159.2L55.6 156.3L56.6 153.4L57.5 150.5L58.5 147.6L59.5 144.7L60.4 141.9L61.4 139.1L62.4 136.3L63.3 133.5L64.3 130.7L65.3 128L66.2 125.3L67.2 122.7L68.2 120L69.1 117.4L70.1 114.9L71.1 112.3L72 109.8L73 107.4L74 105L74.9 102.6L75.9 100.2L76.9 97.9L77.8 95.7L78.8 93.4L79.8 91.3L80.7 89.1L81.7 87L82.7 85L83.6 83L84.6 81L85.6 79.1L86.5 77.3L87.5 75.5L88.5 73.7L89.4 72L90.4 70.4L91.4 68.8L92.3 67.3L93.3 65.8L94.3 64.4L95.2 63L96.2 61.7L97.2 60.4L98.1 59.2L99.1 58.1L100.1 57L101 56L102 55L103 54.1L103.9 53.3L104.9 52.5L105.9 51.8L106.8 51.1L107.8 50.5L108.8 50L109.7 49.5L110.7 49.1L111.7 48.7L112.6 48.5L113.6 48.2L114.6 48.1L115.5 48L116.5 47.9L117.5 48L118.4 48.1L119.4 48.2L120.4 48.5L121.3 48.7L122.3 49.1L123.3 49.5L124.2 50L125.2 50.5L126.2 51.1L127.1 51.8L128.1 52.5L129.1 53.3L130 54.1L131 55L132 56L132.9 57L133.9 58.1L134.9 59.2L135.8 60.4L136.8 61.7L137.8 63L138.7 64.4L139.7 65.8L140.7 67.3L141.6 68.8L142.6 70.4L143.6 72L144.5 73.7L145.5 75.5L146.5 77.3L147.4 79.1L148.4 81L149.4 83L150.3 85L151.3 87L152.3 89.1L153.2 91.3L154.2 93.4L155.2 95.7L156.1 97.9L157.1 100.2L158.1 102.6L159 105L160 107.4L161 109.8L161.9 112.3L162.9 114.9L163.9 117.4L164.8 120L165.8 122.7L166.8 125.3L167.7 128L168.7 130.7L169.7 133.5L170.6 136.3L171.6 139.1L172.6 141.9L173.5 144.7L174.5 147.6L175.5 150.5L176.4 153.4L177.4 156.3L178.4 159.2L179.3 162.2L180.3 165.1L181.3 168.1L182.2 171.1L183.2 174.1L184.2 177.1L185.1 180.1L186.1 183.1L187.1 186.1L188 189.1L189 192.1L190 195.2L190.9 198.2L191.9 201.2L192.9 204.2L193.8 207.2L194.8 210.2L195.8 213.2L196.7 216.2L197.7 219.2L198.7 222.1L199.6 225.1L200.6 228L201.6 230.9L202.5 233.8L203.5 236.7L204.5 239.6L205.4 242.4L206.4 245.2L207.4 248L208.3 250.8L209.3 253.5L210.3 256.3L211.2 258.9L212.2 261.6L213.2 264.2L214.1 266.8L215.1 269.4L216.1 271.9L217 274.4L218 276.9L219 279.3L219.9 281.7L220.9 284.1L221.9 286.4L222.8 288.6L223.8 290.9L224.8 293L225.7 295.2L226.7 297.3L227.7 299.3L228.6 301.3L229.6 303.2L230.6 305.1L231.5 307L232.5 308.8L233.5 310.5L234.4 312.2L235.4 313.9L236.4 315.5L237.3 317L238.3 318.5L239.3 319.9L240.2 321.3L241.2 322.6L242.2 323.9L243.1 325.1L244.1 326.2L245.1 327.3L246 328.3L247 329.3L248 330.2L248.9 331L249.9 331.8L250.9 332.5L251.8 333.2L252.8 333.8L253.8 334.3L254.7 334.8L255.7 335.2L256.7 335.5L257.6 335.8L258.6 336.1L259.6 336.2L260.5 336.3L261.5 336.3L262.5 336.3L263.4 336.2L264.4 336.1L265.4 335.8L266.3 335.5L267.3 335.2L268.3 334.8L269.2 334.3L270.2 333.8L271.2 333.2L272.1 332.5L273.1 331.8L274.1 331L275 330.2L276 329.3L277 328.3L277.9 327.3L278.9 326.2L279.9 325.1L280.8 323.9L281.8 322.6L282.8 321.3L283.7 319.9L284.7 318.5L285.7 317L286.6 315.5L287.6 313.9L288.6 312.2L289.5 310.5L290.5 308.8L291.5 307L292.4 305.1L293.4 303.2L294.4 301.3L295.3 299.3L296.3 297.3L297.3 295.2L298.2 293L299.2 290.9L300.2 288.6L301.1 286.4L302.1 284.1L303.1 281.7L304 279.3L305 276.9L306 274.4L306.9 271.9L307.9 269.4L308.9 266.8L309.8 264.2L310.8 261.6L311.8 258.9L312.7 256.3L313.7 253.5L314.7 250.8L315.6 248L316.6 245.2L317.6 242.4L318.5 239.6L319.5 236.7L320.5 233.8L321.4 230.9L322.4 228L323.4 225.1L324.3 222.1L325.3 219.2L326.3 216.2L327.2 213.2L328.2 210.2L329.2 207.2L330.1 204.2L331.1 201.2L332.1 198.2L333 195.2L334 192.1L335 189.1L335.9 186.1L336.9 183.1L337.9 180.1L338.8 177.1L339.8 174.1L340.8 171.1L341.7 168.1L342.7 165.1L343.7 162.2L344.6 159.2L345.6 156.3L346.6 153.4L347.5 150.5L348.5 147.6L349.5 144.7L350.4 141.9L351.4 139.1L352.4 136.3L353.3 133.5L354.3 130.7L355.3 128L356.2 125.3L357.2 122.7L358.2 120L359.1 117.4L360.1 114.9L361.1 112.3L362 109.8L363 107.4L364 105L364.9 102.6L365.9 100.2L366.9 97.9L367.8 95.7L368.8 93.4L369.8 91.3L370.7 89.1L371.7 87L372.7 85L373.6 83L374.6 81L375.6 79.1L376.5 77.3L377.5 75.5L378.5 73.7L379.4 72L380.4 70.4L381.4 68.8L382.3 67.3L383.3 65.8L384.3 64.4L385.2 63L386.2 61.7L387.2 60.4L388.1 59.2L389.1 58.1L390.1 57L391 56L392 55L393 54.1L393.9 53.3L394.9 52.5L395.9 51.8L396.8 51.1L397.8 50.5L398.8 50L399.7 49.5L400.7 49.1L401.7 48.7L402.6 48.5L403.6 48.2L404.6 48.1L405.5 48L406.5 47.9L407.5 48L408.4 48.1L409.4 48.2L410.4 48.5L411.3 48.7L412.3 49.1L413.3 49.5L414.2 50L415.2 50.5L416.2 51.1L417.1 51.8L418.1 52.5L419.1 53.3L420 54.1L421 55L422 56L422.9 57L423.9 58.1L424.9 59.2L425.8 60.4L426.8 61.7L427.8 63L428.7 64.4L429.7 65.8L430.7 67.3L431.6 68.8L432.6 70.4L433.6 72L434.5 73.7L435.5 75.5L436.5 77.3L437.4 79.1L438.4 81L439.4 83L440.3 85L441.3 87L442.3 89.1L443.2 91.3L444.2 93.4L445.2 95.7L446.1 97.9L447.1 100.2L448.1 102.6L449 105L450 107.4L451 109.8L451.9 112.3L452.9 114.9L453.9 117.4L454.8 120L455.8 122.7L456.8 125.3L457.7 128L458.7 130.7L459.7 133.5L460.6 136.3L461.6 139.1L462.6 141.9L463.5 144.7L464.5 147.6L465.5 150.5L466.4 153.4L467.4 156.3L468.4 159.2L469.3 162.2L470.3 165.1L471.3 168.1L472.2 171.1L473.2 174.1L474.2 177.1L475.1 180.1L476.1 183.1L477.1 186.1L478 189.1L479 192.1L480 195.2L480.9 198.2L481.9 201.2L482.9 204.2L483.8 207.2L484.8 210.2L485.8 213.2L486.7 216.2L487.7 219.2L488.7 222.1L489.6 225.1L490.6 228L491.6 230.9L492.5 233.8L493.5 236.7L494.5 239.6L495.4 242.4L496.4 245.2L497.4 248L498.3 250.8L499.3 253.5L500.3 256.3L501.2 258.9L502.2 261.6L503.2 264.2L504.1 266.8L505.1 269.4L506.1 271.9L507 274.4L508 276.9L509 279.3L509.9 281.7L510.9 284.1L511.9 286.4L512.8 288.6L513.8 290.9L514.8 293L515.7 295.2L516.7 297.3L517.7 299.3L518.6 301.3L519.6 303.2L520.6 305.1L521.5 307L522.5 308.8L523.5 310.5L524.4 312.2L525.4 313.9L526.4 315.5L527.3 317L528.3 318.5L529.3 319.9L530.2 321.3L531.2 322.6L532.2 323.9L533.1 325.1L534.1 326.2L535.1 327.3L536 328.3L537 329.3L538 330.2L538.9 331L539.9 331.8L540.9 332.5L541.8 333.2L542.8 333.8L543.8 334.3L544.7 334.8L545.7 335.2L546.7 335.5L547.6 335.8L548.6 336.1L549.6 336.2L550.5 336.3L551.5 336.3L552.5 336.3L553.4 336.2L554.4 336.1L555.4 335.8L556.3 335.5L557.3 335.2L558.3 334.8L559.2 334.3L560.2 333.8L561.2 333.2L562.1 332.5L563.1 331.8L564.1 331L565 330.2L566 329.3L567 328.3L567.9 327.3L568.9 326.2L569.9 325.1L570.8 323.9L571.8 322.6L572.8 321.3L573.7 319.9L574.7 318.5L575.7 317L576.6 315.5L577.6 313.9L578.6 312.2L579.5 310.5L580.5 308.8L581.5 307L582.4 305.1L583.4 303.2L584.4 301.3L585.3 299.3L586.3 297.3L587.3 295.2L588.2 293L589.2 290.9L590.2 288.6L591.1 286.4L592.1 284.1L593.1 281.7L594 279.3L595 276.9L596 274.4L596.9 271.9L597.9 269.4L598.9 266.8L599.8 264.2L600.8 261.6L601.8 258.9L602.7 256.3L603.7 253.5L604.7 250.8L605.6 248L606.6 245.2L607.6 242.4L608.5 239.6L609.5 236.7L610.5 233.8L611.4 230.9L612.4 228L613.4 225.1L614.3 222.1L615.3 219.2L616.3 216.2L617.2 213.2L618.2 210.2L619.2 207.2L620.1 204.2L621.1 201.2L622.1 198.2L623 195.2L624 192.1" stroke="#2e9e6b"/><path d="M44 47.9L45 48L45.9 48.1L46.9 48.2L47.9 48.5L48.8 48.7L49.8 49.1L50.8 49.5L51.7 50L52.7 50.5L53.7 51.1L54.6 51.8L55.6 52.5L56.6 53.3L57.5 54.1L58.5 55L59.5 56L60.4 57L61.4 58.1L62.4 59.2L63.3 60.4L64.3 61.7L65.3 63L66.2 64.4L67.2 65.8L68.2 67.3L69.1 68.8L70.1 70.4L71.1 72L72 73.7L73 75.5L74 77.3L74.9 79.1L75.9 81L76.9 83L77.8 85L78.8 87L79.8 89.1L80.7 91.3L81.7 93.4L82.7 95.7L83.6 97.9L84.6 100.2L85.6 102.6L86.5 105L87.5 107.4L88.5 109.8L89.4 112.3L90.4 114.9L91.4 117.4L92.3 120L93.3 122.7L94.3 125.3L95.2 128L96.2 130.7L97.2 133.5L98.1 136.3L99.1 139.1L100.1 141.9L101 144.7L102 147.6L103 150.5L103.9 153.4L104.9 156.3L105.9 159.2L106.8 162.2L107.8 165.1L108.8 168.1L109.7 171.1L110.7 174.1L111.7 177.1L112.6 180.1L113.6 183.1L114.6 186.1L115.5 189.1L116.5 192.1L117.5 195.2L118.4 198.2L119.4 201.2L120.4 204.2L121.3 207.2L122.3 210.2L123.3 213.2L124.2 216.2L125.2 219.2L126.2 222.1L127.1 225.1L128.1 228L129.1 230.9L130 233.8L131 236.7L132 239.6L132.9 242.4L133.9 245.2L134.9 248L135.8 250.8L136.8 253.5L137.8 256.3L138.7 258.9L139.7 261.6L140.7 264.2L141.6 266.8L142.6 269.4L143.6 271.9L144.5 274.4L145.5 276.9L146.5 279.3L147.4 281.7L148.4 284.1L149.4 286.4L150.3 288.6L151.3 290.9L152.3 293L153.2 295.2L154.2 297.3L155.2 299.3L156.1 301.3L157.1 303.2L158.1 305.1L159 307L160 308.8L161 310.5L161.9 312.2L162.9 313.9L163.9 315.5L164.8 317L165.8 318.5L166.8 319.9L167.7 321.3L168.7 322.6L169.7 323.9L170.6 325.1L171.6 326.2L172.6 327.3L173.5 328.3L174.5 329.3L175.5 330.2L176.4 331L177.4 331.8L178.4 332.5L179.3 333.2L180.3 333.8L181.3 334.3L182.2 334.8L183.2 335.2L184.2 335.5L185.1 335.8L186.1 336.1L187.1 336.2L188 336.3L189 336.3L190 336.3L190.9 336.2L191.9 336.1L192.9 335.8L193.8 335.5L194.8 335.2L195.8 334.8L196.7 334.3L197.7 333.8L198.7 333.2L199.6 332.5L200.6 331.8L201.6 331L202.5 330.2L203.5 329.3L204.5 328.3L205.4 327.3L206.4 326.2L207.4 325.1L208.3 323.9L209.3 322.6L210.3 321.3L211.2 319.9L212.2 318.5L213.2 317L214.1 315.5L215.1 313.9L216.1 312.2L217 310.5L218 308.8L219 307L219.9 305.1L220.9 303.2L221.9 301.3L222.8 299.3L223.8 297.3L224.8 295.2L225.7 293L226.7 290.9L227.7 288.6L228.6 286.4L229.6 284.1L230.6 281.7L231.5 279.3L232.5 276.9L233.5 274.4L234.4 271.9L235.4 269.4L236.4 266.8L237.3 264.2L238.3 261.6L239.3 258.9L240.2 256.3L241.2 253.5L242.2 250.8L243.1 248L244.1 245.2L245.1 242.4L246 239.6L247 236.7L248 233.8L248.9 230.9L249.9 228L250.9 225.1L251.8 222.1L252.8 219.2L253.8 216.2L254.7 213.2L255.7 210.2L256.7 207.2L257.6 204.2L258.6 201.2L259.6 198.2L260.5 195.2L261.5 192.1L262.5 189.1L263.4 186.1L264.4 183.1L265.4 180.1L266.3 177.1L267.3 174.1L268.3 171.1L269.2 168.1L270.2 165.1L271.2 162.2L272.1 159.2L273.1 156.3L274.1 153.4L275 150.5L276 147.6L277 144.7L277.9 141.9L278.9 139.1L279.9 136.3L280.8 133.5L281.8 130.7L282.8 128L283.7 125.3L284.7 122.7L285.7 120L286.6 117.4L287.6 114.9L288.6 112.3L289.5 109.8L290.5 107.4L291.5 105L292.4 102.6L293.4 100.2L294.4 97.9L295.3 95.7L296.3 93.4L297.3 91.3L298.2 89.1L299.2 87L300.2 85L301.1 83L302.1 81L303.1 79.1L304 77.3L305 75.5L306 73.7L306.9 72L307.9 70.4L308.9 68.8L309.8 67.3L310.8 65.8L311.8 64.4L312.7 63L313.7 61.7L314.7 60.4L315.6 59.2L316.6 58.1L317.6 57L318.5 56L319.5 55L320.5 54.1L321.4 53.3L322.4 52.5L323.4 51.8L324.3 51.1L325.3 50.5L326.3 50L327.2 49.5L328.2 49.1L329.2 48.7L330.1 48.5L331.1 48.2L332.1 48.1L333 48L334 47.9L335 48L335.9 48.1L336.9 48.2L337.9 48.5L338.8 48.7L339.8 49.1L340.8 49.5L341.7 50L342.7 50.5L343.7 51.1L344.6 51.8L345.6 52.5L346.6 53.3L347.5 54.1L348.5 55L349.5 56L350.4 57L351.4 58.1L352.4 59.2L353.3 60.4L354.3 61.7L355.3 63L356.2 64.4L357.2 65.8L358.2 67.3L359.1 68.8L360.1 70.4L361.1 72L362 73.7L363 75.5L364 77.3L364.9 79.1L365.9 81L366.9 83L367.8 85L368.8 87L369.8 89.1L370.7 91.3L371.7 93.4L372.7 95.7L373.6 97.9L374.6 100.2L375.6 102.6L376.5 105L377.5 107.4L378.5 109.8L379.4 112.3L380.4 114.9L381.4 117.4L382.3 120L383.3 122.7L384.3 125.3L385.2 128L386.2 130.7L387.2 133.5L388.1 136.3L389.1 139.1L390.1 141.9L391 144.7L392 147.6L393 150.5L393.9 153.4L394.9 156.3L395.9 159.2L396.8 162.2L397.8 165.1L398.8 168.1L399.7 171.1L400.7 174.1L401.7 177.1L402.6 180.1L403.6 183.1L404.6 186.1L405.5 189.1L406.5 192.1L407.5 195.2L408.4 198.2L409.4 201.2L410.4 204.2L411.3 207.2L412.3 210.2L413.3 213.2L414.2 216.2L415.2 219.2L416.2 222.1L417.1 225.1L418.1 228L419.1 230.9L420 233.8L421 236.7L422 239.6L422.9 242.4L423.9 245.2L424.9 248L425.8 250.8L426.8 253.5L427.8 256.3L428.7 258.9L429.7 261.6L430.7 264.2L431.6 266.8L432.6 269.4L433.6 271.9L434.5 274.4L435.5 276.9L436.5 279.3L437.4 281.7L438.4 284.1L439.4 286.4L440.3 288.6L441.3 290.9L442.3 293L443.2 295.2L444.2 297.3L445.2 299.3L446.1 301.3L447.1 303.2L448.1 305.1L449 307L450 308.8L451 310.5L451.9 312.2L452.9 313.9L453.9 315.5L454.8 317L455.8 318.5L456.8 319.9L457.7 321.3L458.7 322.6L459.7 323.9L460.6 325.1L461.6 326.2L462.6 327.3L463.5 328.3L464.5 329.3L465.5 330.2L466.4 331L467.4 331.8L468.4 332.5L469.3 333.2L470.3 333.8L471.3 334.3L472.2 334.8L473.2 335.2L474.2 335.5L475.1 335.8L476.1 336.1L477.1 336.2L478 336.3L479 336.3L480 336.3L480.9 336.2L481.9 336.1L482.9 335.8L483.8 335.5L484.8 335.2L485.8 334.8L486.7 334.3L487.7 333.8L488.7 333.2L489.6 332.5L490.6 331.8L491.6 331L492.5 330.2L493.5 329.3L494.5 328.3L495.4 327.3L496.4 326.2L497.4 325.1L498.3 323.9L499.3 322.6L500.3 321.3L501.2 319.9L502.2 318.5L503.2 317L504.1 315.5L505.1 313.9L506.1 312.2L507 310.5L508 308.8L509 307L509.9 305.1L510.9 303.2L511.9 301.3L512.8 299.3L513.8 297.3L514.8 295.2L515.7 293L516.7 290.9L517.7 288.6L518.6 286.4L519.6 284.1L520.6 281.7L521.5 279.3L522.5 276.9L523.5 274.4L524.4 271.9L525.4 269.4L526.4 266.8L527.3 264.2L528.3 261.6L529.3 258.9L530.2 256.3L531.2 253.5L532.2 250.8L533.1 248L534.1 245.2L535.1 242.4L536 239.6L537 236.7L538 233.8L538.9 230.9L539.9 228L540.9 225.1L541.8 222.1L542.8 219.2L543.8 216.2L544.7 213.2L545.7 210.2L546.7 207.2L547.6 204.2L548.6 201.2L549.6 198.2L550.5 195.2L551.5 192.1L552.5 189.1L553.4 186.1L554.4 183.1L555.4 180.1L556.3 177.1L557.3 174.1L558.3 171.1L559.2 168.1L560.2 165.1L561.2 162.2L562.1 159.2L563.1 156.3L564.1 153.4L565 150.5L566 147.6L567 144.7L567.9 141.9L568.9 139.1L569.9 136.3L570.8 133.5L571.8 130.7L572.8 128L573.7 125.3L574.7 122.7L575.7 120L576.6 117.4L577.6 114.9L578.6 112.3L579.5 109.8L580.5 107.4L581.5 105L582.4 102.6L583.4 100.2L584.4 97.9L585.3 95.7L586.3 93.4L587.3 91.3L588.2 89.1L589.2 87L590.2 85L591.1 83L592.1 81L593.1 79.1L594 77.3L595 75.5L596 73.7L596.9 72L597.9 70.4L598.9 68.8L599.8 67.3L600.8 65.8L601.8 64.4L602.7 63L603.7 61.7L604.7 60.4L605.6 59.2L606.6 58.1L607.6 57L608.5 56L609.5 55L610.5 54.1L611.4 53.3L612.4 52.5L613.4 51.8L614.3 51.1L615.3 50.5L616.3 50L617.2 49.5L618.2 49.1L619.2 48.7L620.1 48.5L621.1 48.2L622.1 48.1L623 48L624 47.9" stroke="#7c5cd6"/></g><circle cx="406.5" cy="47.9" r="4" fill="currentColor"/><text x="413.5" y="40.9" fill="currentColor">꼭대기</text><g font-size="12"><rect x="510" y="20" width="108" height="44" rx="4" fill="var(--bg-primary, #fff)" fill-opacity=".85" stroke="currentColor" stroke-opacity=".15"/><path d="M518 27h16" stroke="#2e9e6b" stroke-width="2.4"/><text x="540" y="31" fill="currentColor">y = sin(x)</text><path d="M518 45h16" stroke="#7c5cd6" stroke-width="2.4"/><text x="540" y="49" fill="currentColor">y = cos(x)</text></g></svg></div>
+<table>
+<thead>
+<tr>
+<th>줄</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>y = x^2 - 1</code>, <code>f(x) = 2x + 1</code>, <code>sqrt(x)</code></td>
+<td>곡선 (식만 써도 됩니다)</td>
+</tr>
+<tr>
+<td><code>x = 2</code></td>
+<td>세로줄</td>
+</tr>
+<tr>
+<td><code>x: -5 ~ 5</code>, <code>y: -1 ~ 1</code></td>
+<td>보이는 범위</td>
+</tr>
+<tr>
+<td><code>점 (1, 2) 이름</code></td>
+<td>점과 이름</td>
+</tr>
+<tr>
+<td><code># 설명</code></td>
+<td>주석</td>
+</tr>
+</tbody>
+</table>
+<h3 id="다이어그램-mermaid">다이어그램 (Mermaid)<a class="h-link" href="#다이어그램-mermaid" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">```mermaid
+flowchart LR
+  A[물·이산화탄소] --&gt;|빛| B(광합성)
+  B --&gt; C[포도당] &amp; D[산소]
+```
+</code></pre>
+<div class="fl-mermaid"><pre class="fl-mermaid-src">flowchart LR
+  A[물·이산화탄소] --&gt;|빛| B(광합성)
+  B --&gt; C[포도당] &amp; D[산소]
+</pre></div>
+<p><code>flowchart</code>, <code>sequenceDiagram</code>, <code>classDiagram</code>, <code>stateDiagram</code>, <code>gantt</code>, <code>pie</code>, <code>mindmap</code> 등을 쓸 수 있습니다.</p>
+<h3 id="시간표">시간표<a class="h-link" href="#시간표" aria-label="이 제목 링크">#</a></h3>
+<pre><code class="language-md">```시간표
+요일: 월, 화, 수, 목, 금
+1교시 09:00: 국어, 수학, 영어, 과학, 체육
+2교시 10:00: [[수학]], -, 국어, 음악, 미술
+점심
+3교시: 영어, 과학, 수학, 국어, 자율
+```
+</code></pre>
+<div class="fl-timetable"><table><thead><tr><th></th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th></tr></thead><tbody><tr><th>1교시<small>09:00</small></th><td style="--tt-color:#e3f2fd">국어</td><td style="--tt-color:#fce4ec">수학</td><td style="--tt-color:#e8f5e9">영어</td><td style="--tt-color:#fff3e0">과학</td><td style="--tt-color:#ede7f6">체육</td></tr><tr><th>2교시<small>10:00</small></th><td style="--tt-color:#fce4ec"><span class="wikilink">수학</span></td><td></td><td style="--tt-color:#e3f2fd">국어</td><td style="--tt-color:#e0f7fa">음악</td><td style="--tt-color:#f9fbe7">미술</td></tr><tr class="fl-tt-break"><th></th><td colspan="5">점심</td></tr><tr><th>3교시</th><td style="--tt-color:#e8f5e9">영어</td><td style="--tt-color:#fff3e0">과학</td><td style="--tt-color:#fce4ec">수학</td><td style="--tt-color:#e3f2fd">국어</td><td style="--tt-color:#fbe9e7">자율</td></tr></tbody></table></div>
+<table>
+<thead>
+<tr>
+<th>줄</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>요일: 월, 화, 수</code></td>
+<td>열 이름 (없으면 월~금)</td>
+</tr>
+<tr>
+<td><code>1교시 09:00: 국어, 수학</code></td>
+<td>교시(와 시각) · 과목을 쉼표로. 빈 시간은 <code>-</code></td>
+</tr>
+<tr>
+<td><code>점심</code></td>
+<td><code>:</code> 가 없는 줄은 가로로 한 칸</td>
+</tr>
+</tbody>
+</table>
+<p>같은 과목은 같은 색, 오늘 요일 열은 테두리로 표시됩니다. 언어 이름은 <code>timetable</code> 도 됩니다.</p>
+
+      </article>
+        <nav class="g-pager" aria-label="앞뒤 장">
+          <a class="g-prev" href="syntax-obsidian.html"><span>이전</span>Obsidian 문법</a>
+          <a class="g-next" href="syntax-html.html"><span>다음</span>HTML · 특수 문자</a>
+        </nav>
+      <p class="g-edit"><a href="https://github.com/2718challenger/fluorite/blob/main/Fluorite%20%EB%AC%B8%EB%B2%95%20%EC%A0%95%EB%A6%AC.md">이 내용의 원문 보기</a> · 앱에서는 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”로 같은 글을 엽니다.</p>
+    </main>
+    <aside class="g-toc" aria-label="이 페이지에서">
+      <p class="g-toc-title">이 페이지에서</p>
+      <ul><li><a href="#문법-겹쳐-쓰기">문법 겹쳐 쓰기</a></li><li><a href="#함수-그래프">함수 그래프</a></li><li><a href="#다이어그램-mermaid">다이어그램 (Mermaid)</a></li><li><a href="#시간표">시간표</a></li></ul>
+    </aside>
+  </div>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src="../assets/icon.svg" alt="" width="22" height="22">
+        <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
+      </div>
+      <nav class="foot-nav" aria-label="바닥글">
+        <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
+        <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
+        <a href="../app/">웹 앱</a>
+      </nav>
+      <p class="foot-legal">KaTeX, markdown-it, CodeMirror(MIT), python-hwpx 의 문서 틀(Apache-2.0)을 씁니다.</p>
+    </div>
+  </footer>
+  <script src="../nav.js"></script>
+  <script src="guide.js"></script>
+</body>
+</html>
