@@ -91,6 +91,18 @@ function fakeCapacitor(opts) {
       openSettings: async () => { window.__openedSettings = (window.__openedSettings || 0) + 1; }
     },
     WindowBackground: { setColor: async (o) => { (window.__bgLog = window.__bgLog || []).push(o.color); } },
+    // 앱 업데이트 (android/…/AppUpdatePlugin.java) – opts.update 가 있을 때만
+    AppUpdate: opts.update ? {
+      status: async () => ({ canInstall: !!window.__canInstall, sdk: 34 }),
+      addListener: async (n, fn) => { window.__updProgress = fn; return { remove() { window.__updProgress = null; } }; },
+      download: async (o) => {
+        (window.__dl = window.__dl || []).push(o);
+        if (window.__updProgress) window.__updProgress({ percent: 42 });
+        return { path: '/data/user/0/app.fluorite.notes/cache/updates/' + o.name, versionName: '10.0.0', versionCode: 100000, newer: true, signerKnown: true, sameSigner: !opts.update.otherSigner };
+      },
+      install: async (o) => { (window.__inst = window.__inst || []).push(o.path.split('/').pop() + (window.__canInstall ? ' 설치 화면' : ' 허용 필요')); return window.__canInstall ? { started: true } : { needsPermission: true }; },
+      clear: async () => { window.__cleared = (window.__cleared || 0) + 1; return { removed: 0 }; }
+    } : undefined,
     App: {
       getInfo: async () => ({ version: '9.9.9' }),
       addListener: (name, fn) => { (listeners[name] = listeners[name] || []).push(fn); return { remove() {} }; },
@@ -102,7 +114,7 @@ function fakeCapacitor(opts) {
 (async () => {
   const b = await chromium.launch();
   const ok = (m) => console.log('  ✓ ' + m);
-  const page = async (opts = {}) => {
+  const page = async (opts = {}, setup) => {
     const dev = { ...devices['Pixel 7'] };
     if (opts.land) dev.viewport = { width: dev.viewport.height, height: dev.viewport.width };   // 가로로 돌린 휴대폰
     const ctx = await b.newContext({ ...dev, locale: 'ko-KR' });
@@ -110,6 +122,7 @@ function fakeCapacitor(opts) {
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
     await p.addInitScript(fakeCapacitor, opts);
+    if (setup) await setup(p);
     await p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
     await p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 });
     await p.waitForTimeout(200);
@@ -422,6 +435,51 @@ function fakeCapacitor(opts) {
   assert.deepStrictEqual(h.errs, []);
   ok('가로로 돌린 휴대폰 (' + land.w + '×' + land.hgt + '): 휴대폰 화면 – 목록은 서랍, 편집 도구 막대, 상태 표시줄 없음');
   await h.ctx.close();
+
+  // 17. 앱 자동 업데이트: 켤 때 GitHub Releases 에서 새 APK 를 찾아 내려받고, “설치” → (처음엔 설치 허용 설정) → Android 설치 화면
+  const release = (tag, apk = true) => JSON.stringify({ tag_name: tag, assets: apk ? [{ name: 'Fluorite-' + tag.slice(1) + '.apk', size: 7000000, browser_download_url: 'https://github.com/2718challenger/fluorite/releases/download/' + tag + '/Fluorite-' + tag.slice(1) + '.apk' }] : [] });
+  let relBody = release('v10.0.0');
+  const routeRel = async (pp) => pp.route('https://api.github.com/repos/2718challenger/fluorite/releases/latest', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: relBody }));
+  const u = await page({ update: {} }, async (pp) => {
+    await routeRel(pp);
+    await pp.addInitScript(() => { if (!sessionStorage.getItem('__seenVer')) { sessionStorage.setItem('__seenVer', '1'); localStorage.setItem('fl-last-version', '9.9.8'); } });
+  });
+  const notes = () => u.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent));
+  assert.ok((await notes()).some((t) => t.includes('Fluorite 9.9.9 로 업데이트했습니다.')), '새 버전으로 처음 켜면 알림 ' + JSON.stringify(await notes()));
+  await u.p.waitForFunction(() => window.__dl && window.__dl.length, null, { timeout: 12000 });
+  assert.deepStrictEqual(await u.p.evaluate(() => window.__dl), [{ url: 'https://github.com/2718challenger/fluorite/releases/download/v10.0.0/Fluorite-10.0.0.apk', name: 'Fluorite-10.0.0.apk' }], '켤 때 새 APK 를 내려받음');
+  await u.p.waitForTimeout(200);
+  assert.ok((await notes()).some((t) => t.includes('새 버전 10.0.0 을 받았습니다.')), '받았다는 알림');
+  await u.p.tap('#notices .notice-action:has-text("설치")'); await u.p.waitForTimeout(300);
+  assert.deepStrictEqual(await u.p.evaluate(() => window.__inst), ['Fluorite-10.0.0.apk 허용 필요'], '처음에는 설치 허용 설정으로');
+  assert.ok((await notes()).some((t) => t.includes('이 출처의 앱 허용')), '허용 안내');
+  await u.p.evaluate(() => { window.__canInstall = true; });
+  await fire(u.p, 'resume'); await u.p.waitForTimeout(400);
+  assert.deepStrictEqual(await u.p.evaluate(() => window.__inst), ['Fluorite-10.0.0.apk 허용 필요', 'Fluorite-10.0.0.apk 설치 화면'], '허용하고 돌아오면 이어서 Android 설치 화면');
+  await u.p.evaluate(() => fluorite.runCommand('app:settings')); await u.p.waitForTimeout(300);
+  const ust = await u.p.evaluate(() => { const s = document.querySelector('.update-status'); return s && s.textContent; });
+  assert.ok(ust && ust.includes('10.0.0 준비됨'), '설정 → 업데이트 상태 ' + ust);
+  assert.ok(await u.p.isVisible('.settings-group button:has-text("설치")'), '설정의 설치 단추');
+  await u.p.keyboard.press('Escape'); await u.p.waitForTimeout(200);
+  // 최신이면 받아 둔 APK 정리, 릴리스에 APK 가 아직 없으면 기다림
+  relBody = release('v9.9.9');
+  await u.p.evaluate(() => { window.__cleared = 0; });
+  const u2 = await page({ update: {} }, routeRel);
+  await u2.p.evaluate(() => fluorite.runCommand('app:update-check')); await u2.p.waitForTimeout(500);
+  assert.ok((await u2.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent))).some((t) => t.includes('최신 버전입니다')), '최신 버전 알림');
+  assert.ok(await u2.p.evaluate(() => window.__cleared >= 1), '최신이면 예전 APK 정리');
+  assert.strictEqual(await u2.p.evaluate(() => (window.__dl || []).length), 0, '최신이면 내려받지 않음');
+  await u2.ctx.close();
+  // 다른 키로 서명한 APK (예전에 다른 곳에서 받은 앱) → 설치가 실패할 것을 미리 알림
+  relBody = release('v10.0.0');
+  const u3 = await page({ update: { otherSigner: true } }, routeRel);
+  await u3.p.evaluate(() => fluorite.runCommand('app:update-check')); await u3.p.waitForTimeout(500);
+  assert.ok((await u3.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent))).some((t) => t.includes('서명이 달라')), '서명이 다르면 알림');
+  assert.strictEqual(await u3.p.evaluate(() => (window.__inst || []).length), 0, '서명이 다르면 설치 화면을 열지 않음');
+  assert.deepStrictEqual([...u.errs, ...u2.errs, ...u3.errs], []);
+  await u3.ctx.close();
+  await u.ctx.close();
+  ok('앱 자동 업데이트: 켤 때 새 APK 내려받기 → 설치(처음엔 설치 허용 → 돌아오면 이어서 설치 화면), 최신이면 정리, 다른 서명이면 알림, 업데이트 뒤 첫 실행 알림');
 
   console.log('  페이지 오류 없음');
   await b.close();
