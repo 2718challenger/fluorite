@@ -5822,7 +5822,9 @@
     if (after) after();
   };
   function item(name, desc, control) {
-    return h('div', { class: 'setting-item' },
+    // 여러 줄 입력칸은 설명 아래로 내려 전체 폭을 쓴다 (옆에 두면 설명이 한 글자 폭으로 눌림)
+    const stack = control && control.tagName === 'TEXTAREA';
+    return h('div', { class: 'setting-item' + (stack ? ' setting-stack' : '') },
       h('div', { class: 'setting-info' }, h('div', { class: 'setting-name' }, name), desc ? h('div', { class: 'setting-desc', html: desc }) : null),
       h('div', { class: 'setting-control' }, control));
   }

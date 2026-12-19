@@ -1216,7 +1216,9 @@ body.no-mobile-toolbar .mobile-toolbar { display: none !important; }
 
 /* 설정 – LaTeX */
 .text-area { width: 100%; min-height: 120px; resize: vertical; font-family: var(--font-mono); font-size: var(--font-ui-small); line-height: 1.5; }
-.setting-control:has(.text-area) { flex: 1 1 100%; max-width: none; }
+/* 여러 줄 입력칸이 있는 설정: 이름·설명 위, 입력칸 아래 (옆에 두면 설명 칸이 한 글자 폭으로 눌림) */
+.setting-item.setting-stack, .setting-item:has(> .setting-control > .text-area) { flex-direction: column; align-items: stretch; gap: 10px; }
+.setting-stack .setting-control, .setting-control:has(> .text-area) { flex: none; width: 100%; max-width: none; }
 .latex-ref summary { cursor: pointer; color: var(--text-accent); font-size: var(--font-ui-small); }
 .latex-ref-grid { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin-top: 8px; max-height: 260px; overflow: auto; padding: 8px 10px; background: var(--bg-secondary); border-radius: var(--radius-s); font-size: 12px; }
 .latex-ref-key { color: var(--text-accent); }
