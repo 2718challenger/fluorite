@@ -347,6 +347,17 @@ const url = require('url');
   assert.strictEqual(await p.evaluate(() => document.documentElement.style.getPropertyValue('--font-size')), '20px');
   await p.click('[data-section="files"]');
   await p.selectOption('select[data-key="newNoteLocation"]', 'root');
+  // 모든 설정 칸: 이름·설명 칸이 입력칸에 눌려 한 글자 폭이 되지 않기 (여러 줄 입력칸은 아래로)
+  for (const sec of await p.$$eval('.settings-nav-item[data-section]', (xs) => xs.map((x) => x.dataset.section))) {
+    await p.click(`.settings-nav-item[data-section="${sec}"]`);
+    const narrow = await p.$$eval('.settings-body .setting-item', (xs) => xs.filter((x) => x.offsetParent)
+      .map((x) => [x.querySelector('.setting-info'), x.querySelector('.setting-name')]).filter(([i, n]) => i && n && n.textContent.length > 2 && i.getBoundingClientRect().width < 120)
+      .map(([, n]) => n.textContent));
+    assert.deepStrictEqual(narrow, [], `설정 ${sec}: 설명 칸이 좁게 눌림`);
+  }
+  await p.click('[data-section="links"]');
+  const ex = await p.$eval('textarea[data-key="excluded"]', (t) => { const it = t.closest('.setting-item'), i = it.querySelector('.setting-info').getBoundingClientRect(), r = t.getBoundingClientRect(); return { below: r.top >= i.bottom - 1, wide: r.width > it.getBoundingClientRect().width * 0.9 }; });
+  assert.ok(ex.below && ex.wide, '검색에서 뺄 폴더: 입력칸이 설명 아래 전체 폭');
   await p.click('[data-section="hotkeys"]');
   await p.fill('.hotkey-search', '굵게');
   await p.click('.hotkey-row .icon-btn[title="단축키 지정"]');
