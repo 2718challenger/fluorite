@@ -20,8 +20,10 @@ const server = http.createServer((req, res) => {
   const full = path.join(out, rel);
   if (!full.startsWith(out) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream' });
+  if (rel === 'sw.js' && swExtra) { res.end(fs.readFileSync(full, 'utf8') + swExtra); return; }   // 새 버전을 올린 것처럼
   fs.createReadStream(full).pipe(res);
 });
+let swExtra = '';
 const ok = (m) => console.log('  ✓ ' + m);
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FAP5FDvcfRYWgAAAAAElFTkSuQmCC';
 
@@ -174,6 +176,17 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.ok(await p.evaluate(() => !!document.querySelector('#preview .katex')), '오프라인에서도 수식 표시');
   await ctx.setOffline(false);
   ok('오프라인 실행 (서비스 워커), 수식 표시');
+
+  // 새 버전 배포: 서비스 워커가 새 파일을 받으면 보고 있는 화면에는 “다시 불러오기” 단추 (예전에는 앱을 한 번 더 껐다 켜야 바뀌었다)
+  await p.evaluate(() => { window.__beforeUpdate = true; });
+  swExtra = '\n/* 새 버전 ' + Date.now() + ' */\n';
+  await p.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+  await p.waitForFunction(() => [...document.querySelectorAll('#notices .notice')].some((n) => n.textContent.includes('새 버전을 받았습니다')), null, { timeout: 15000 });
+  await p.click('#notices .notice-action:has-text("다시 불러오기")');
+  await p.waitForFunction(() => window.fluorite && !window.__beforeUpdate, null, { timeout: 15000 });
+  await ready();
+  assert.ok(await p.evaluate(() => fluorite.files().has('아이폰/첫 노트.md')), '다시 불러온 뒤에도 노트 그대로');
+  ok('웹 앱 업데이트: 서비스 워커가 새 버전을 받으면 “다시 불러오기” 단추 → 저장하고 새 버전으로');
 
   // 휴대폰 화면: 서랍식 사이드바, 편집 도구
   await p.evaluate(() => fluorite.runCommand('view:edit'));
