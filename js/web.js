@@ -8,7 +8,17 @@
   // 오프라인 실행 – http(s) 로 열었을 때만 (file:// 은 서비스 워커를 쓸 수 없다)
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('서비스 워커 등록 실패', e); });
+      var had = !!navigator.serviceWorker.controller;     // 처음 설치는 업데이트가 아니다
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!had) { had = true; return; }
+        window.dispatchEvent(new Event('fl-sw-updated'));   // js/app.js 가 저장하고 다시 불러온다
+      });
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        // 홈 화면 앱은 페이지를 거의 새로 열지 않아 새 버전 확인이 늦다 → 앱으로 돌아올 때와 한 시간마다 확인
+        var check = function () { reg.update().catch(function () { /* 오프라인 */ }); };
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+        setInterval(check, 3600 * 1000);
+      }).catch(function (e) { console.warn('서비스 워커 등록 실패', e); });
     });
   }
 

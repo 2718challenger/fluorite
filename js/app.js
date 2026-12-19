@@ -3783,7 +3783,8 @@
     C('export:hwpx', '내보내기', '한글 문서(.hwpx)로 저장', exportHWPX, { icon: 'download', when: () => !!current && !!window.FluoriteHwp, keywords: 'export hwp hwpx hangul hancom 한글 한컴 아래아' }),
     C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && settings.mode !== 'read', keywords: 'hwp hancom equation latex 한글 수식 복사' }),
     C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
-    C('app:update-check', '앱', '업데이트 확인', () => { openSettings('general'); native.update.check(); }, { when: () => !!(native && native.update), keywords: 'update 업데이트' }),
+    C('app:update-check', '앱', '업데이트 확인', () => { if (native && native.update) { openSettings('general'); native.update.check(); } else checkMobileUpdate({ manual: true }); }, { when: () => !!(native && native.update) || !!(mobile && mobile.AppUpdate), keywords: 'update 업데이트 새 버전 apk' }),
+    C('app:update-install-mobile', '앱', '받아 둔 새 버전 설치', () => installMobileUpdate(), { when: () => !!(mobile && mobile.AppUpdate) && mUpdate.state === 'ready', keywords: 'update install apk 업데이트 설치' }),
     C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => native.update.install(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
 
     C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
@@ -5993,7 +5994,7 @@
       }, 'mod-warning')),
       item('설정 내보내기 · 가져오기', '모든 설정(단축키 · 내 스니펫 · 내 CSS 포함)을 JSON 파일로 저장하거나, 저장해 둔 파일에서 불러옵니다. 다른 컴퓨터로 옮길 때 씁니다.',
         h('div', { class: 'control-row' }, button('내보내기', exportSettings), button('가져오기', importSettings))),
-      native && native.update ? updateSection() : null
+      native && native.update ? updateSection() : mobile && mobile.AppUpdate ? mobileUpdateSection() : null
     ].filter(Boolean));
   }
   const PRIVATE_KEYS = ['tabsByVault', 'recentFiles', 'lastOpenByVault', 'lastOpen', 'recentCmds', 'bookmarks', 'collapsed'];
@@ -6062,6 +6063,144 @@
       status.innerHTML = updateLabel(updateStatus);
       installBtn.hidden = updateStatus.state !== 'ready';
     };
+    return box;
+  }
+  /* ------------------------------------------------------------------
+   * Android 앱 업데이트 – GitHub Releases 의 새 APK 를 내려받아 Android 설치 화면을 연다 (android/…/AppUpdatePlugin.java)
+   *   Play 스토어 밖의 앱은 사용자 확인 없이 바꿀 수 없다: 처음 한 번 “이 출처의 앱 허용”을 켜고, 업데이트마다 “업데이트” 를 한 번 누른다
+   *   앱을 켤 때 · 다시 돌아올 때(3시간마다) 확인하고, 모바일 데이터 절약 중이 아니면 바로 내려받아 둔다
+   * ------------------------------------------------------------------ */
+  const RELEASES_API = 'https://api.github.com/repos/2718challenger/fluorite/releases/latest';
+  const mUpdate = { state: 'idle', version: '', percent: 0, path: '', url: '', name: '', size: 0, message: '' };
+  let mUpdateWaitPermission = false;
+  const verParts = (v) => String(v || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  function newerVersion(a, b) {
+    const x = verParts(a), y = verParts(b);
+    for (let i = 0; i < Math.max(x.length, y.length, 3); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  }
+  function setMUpdate(patch) {
+    Object.assign(mUpdate, patch);
+    if (mobileUpdateSection.refresh) mobileUpdateSection.refresh();
+  }
+  const mobileUpdateDue = () => Date.now() - (+localStorage.getItem('fl-update-checked') || 0) > 3 * 3600 * 1000;
+  async function checkMobileUpdate({ manual = false } = {}) {
+    if (!mobile || !mobile.AppUpdate) return;
+    if (mUpdate.state === 'checking' || mUpdate.state === 'downloading') return;
+    if (mUpdate.state === 'ready' && newerVersion(mUpdate.version, APP_VERSION)) {         // 이미 받아 둠
+      if (manual) offerMobileInstall();
+      return;
+    }
+    setMUpdate({ state: 'checking', message: '' });
+    try {
+      const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+      if (!res.ok) throw new Error('GitHub 응답 ' + res.status + (res.status === 403 ? ' (잠시 뒤 다시)' : ''));
+      const rel = await res.json();
+      try { localStorage.setItem('fl-update-checked', String(Date.now())); } catch (e) { /* 그대로 */ }
+      const version = String(rel.tag_name || '').replace(/^v/, '');
+      const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name || ''));
+      if (!version || !newerVersion(version, APP_VERSION)) {
+        setMUpdate({ state: 'latest', version });
+        mobile.AppUpdate.clear().catch(() => {});                // 설치를 마친 예전 APK 정리
+        if (manual) notice('최신 버전입니다 (' + APP_VERSION + ').', 2500);
+        return;
+      }
+      if (!apk) {                                                // 릴리스는 생겼는데 APK 는 아직 올리는 중
+        setMUpdate({ state: 'latest', version: APP_VERSION, message: '' });
+        if (manual) notice('새 버전 ' + version + ' 의 Android 파일을 준비하는 중입니다. 조금 뒤 다시 확인하세요.', 5000);
+        return;
+      }
+      setMUpdate({ state: 'available', version, url: apk.browser_download_url, name: apk.name, size: apk.size || 0 });
+      const conn = navigator.connection || {};
+      if (manual || (settings.autoUpdate !== false && !conn.saveData)) await downloadMobileUpdate();
+      else notice('새 버전 ' + version + ' 이 있습니다 (' + Math.round(mUpdate.size / 1048576) + ' MB).', 12000, { label: '내려받기', run: () => downloadMobileUpdate() });
+    } catch (e) {
+      setMUpdate({ state: 'error', message: (e && e.message) || String(e) });
+      if (manual) notice('업데이트를 확인하지 못했습니다: ' + mUpdate.message, 5000);
+    }
+  }
+  async function downloadMobileUpdate() {
+    if (!mUpdate.url || mUpdate.state === 'downloading') return;
+    setMUpdate({ state: 'downloading', percent: 0, message: '' });
+    let sub = null;
+    try {
+      sub = await mobile.AppUpdate.addListener('progress', (p) => { if (mUpdate.state === 'downloading') setMUpdate({ percent: p.percent || 0 }); });
+      const r = await mobile.AppUpdate.download({ url: mUpdate.url, name: mUpdate.name });
+      if (r.signerKnown && !r.sameSigner) {
+        // 다른 키로 서명한 APK 는 Android 가 “앱이 설치되지 않음”으로 거절한다 (예전에 다른 곳에서 받은 APK 를 깔았을 때)
+        setMUpdate({ state: 'error', message: '지금 앱과 서명이 달라 덮어 설치할 수 없습니다. 노트를 백업한 뒤 앱을 지우고 새 APK 를 설치하세요.' });
+        notice(mUpdate.message, 9000, { label: '릴리스 열기', run: () => openExternal('https://github.com/2718challenger/fluorite/releases/latest') });
+        return;
+      }
+      if (!r.newer) { setMUpdate({ state: 'latest' }); return; }
+      setMUpdate({ state: 'ready', path: r.path, version: r.versionName || mUpdate.version, percent: 100 });
+      offerMobileInstall();
+    } catch (e) {
+      setMUpdate({ state: 'error', message: (e && e.message) || String(e) });
+    } finally {
+      if (sub && sub.remove) sub.remove();
+    }
+  }
+  function offerMobileInstall() {
+    notice('새 버전 ' + mUpdate.version + ' 을 받았습니다.', 15000, { label: '설치', run: () => installMobileUpdate() });
+  }
+  async function installMobileUpdate() {
+    if (mUpdate.state !== 'ready' || !mUpdate.path) return;
+    await flushAll();                                            // 설치하면 앱이 꺼진다 – 고치던 노트를 먼저 저장
+    try {
+      const r = await mobile.AppUpdate.install({ path: mUpdate.path });
+      if (r && r.needsPermission) {
+        mUpdateWaitPermission = true;
+        notice('“이 출처의 앱 허용”을 켜고 돌아오면 설치 화면이 열립니다.', 9000);
+      }
+    } catch (e) {
+      setMUpdate({ state: 'error', message: (e && e.message) || String(e) });
+      notice(mUpdate.message, 6000);
+    }
+  }
+  // 앱으로 돌아올 때: 설치 허용을 켜고 왔으면 이어서 설치, 아니면 3시간마다 확인
+  async function mobileUpdateOnResume() {
+    if (!mobile || !mobile.AppUpdate) return;
+    if (mUpdateWaitPermission) {
+      mUpdateWaitPermission = false;
+      let st = null;
+      try { st = await mobile.AppUpdate.status(); } catch (e) { /* 그대로 */ }
+      if (st && st.canInstall) installMobileUpdate();
+      else notice('설치가 허용되지 않았습니다. 설정 → 일반 → 업데이트에서 다시 누를 수 있습니다.', 6000);
+      return;
+    }
+    if (settings.autoUpdate !== false && mobileUpdateDue()) checkMobileUpdate();
+  }
+  function mobileUpdateLabel(s) {
+    switch (s.state) {
+      case 'checking': return '확인하는 중…';
+      case 'available': return esc('새 버전 ' + s.version + ' 이 있습니다' + (s.size ? ' (' + Math.round(s.size / 1048576) + ' MB)' : '') + '.');
+      case 'downloading': return esc('새 버전 ' + s.version + ' 내려받는 중… ' + (s.percent || 0) + '%');
+      case 'ready': return esc('새 버전 ' + s.version + ' 준비됨 – “설치”를 누르면 Android 설치 화면이 열립니다.');
+      case 'latest': return '최신 버전입니다.';
+      case 'error': return esc('업데이트하지 못했습니다: ' + (s.message || ''));
+      default: return '아직 확인하지 않았습니다.';
+    }
+  }
+  function mobileUpdateSection() {
+    const box = h('div', { class: 'settings-group' });
+    const status = h('div', { class: 'update-status', html: mobileUpdateLabel(mUpdate) });
+    const checkBtn = button('업데이트 확인', () => checkMobileUpdate({ manual: true }));
+    const getBtn = button('내려받기', () => downloadMobileUpdate());
+    const installBtn = button('설치', () => installMobileUpdate(), 'mod-cta');
+    const sync = () => {
+      status.innerHTML = mobileUpdateLabel(mUpdate);
+      installBtn.hidden = mUpdate.state !== 'ready';
+      getBtn.hidden = mUpdate.state !== 'available' && !(mUpdate.state === 'error' && mUpdate.url);
+      checkBtn.disabled = mUpdate.state === 'checking' || mUpdate.state === 'downloading';
+    };
+    sync();
+    box.append(
+      heading('업데이트'),
+      item('자동 업데이트', '앱을 켤 때 GitHub Releases 에서 새 버전을 찾아 내려받아 둡니다. 설치는 Android 설치 화면에서 “업데이트”를 한 번 누르면 됩니다 (처음 한 번은 “이 출처의 앱 허용”을 켜야 합니다). 노트는 그대로 남습니다.', toggle('autoUpdate', true)),
+      item('지금 버전', 'Fluorite ' + esc(APP_VERSION || ''), h('div', { class: 'control-col' }, status, h('div', { class: 'control-row' }, installBtn, getBtn, checkBtn)))
+    );
+    mobileUpdateSection.refresh = () => { if (status.isConnected) sync(); };
     return box;
   }
   function updateLabel(s) {
@@ -7197,6 +7336,7 @@
     mobile.App.addListener('pause', () => { flushAll(); });
     mobile.App.addListener('resume', async () => {
       rescan();
+      mobileUpdateOnResume();
       if (mobileAskedAllFiles && vault.kind === 'mobile' && !vault.isDocuments) {      // 설정에서 허용하고 돌아왔는지
         mobileAskedAllFiles = false;
         if (!(await documentsUsable())) { notice('허용되었습니다. 설정 → 일반 → “문서/Fluorite 로 옮기기”를 누르세요.', 9000); openSettings('general'); }
@@ -7215,7 +7355,29 @@
       try { await switchVault(new MobileVault(mobile.Directory.External || mobile.Directory.Data, 'Fluorite')); }
       catch (e2) { notice('보관함을 열지 못했습니다: ' + ((e2 && e2.message) || e.message), 8000); await switchVault(vault); }
     }
+    announceUpdated();
+    if (mobile.AppUpdate && settings.autoUpdate !== false) setTimeout(() => checkMobileUpdate(), 6000);
   }
+  // 새 버전으로 처음 켰을 때 한 번 알린다 (Android 앱 · 웹 앱)
+  function announceUpdated() {
+    let last = '';
+    try { last = localStorage.getItem('fl-last-version') || ''; if (APP_VERSION) localStorage.setItem('fl-last-version', APP_VERSION); } catch (e) { /* 그대로 */ }
+    if (last && APP_VERSION && newerVersion(APP_VERSION, last)) {
+      notice('Fluorite ' + APP_VERSION + ' 로 업데이트했습니다.', 7000, { label: '새 소식', run: () => openExternal('https://github.com/2718challenger/fluorite/releases/tag/v' + APP_VERSION) });
+    }
+  }
+  /* 웹 앱(아이폰 홈 화면 등): 서비스 워커가 새 버전을 받으면 (js/web.js 가 fl-sw-updated 를 보낸다)
+   *   – 앱을 보고 있지 않으면 저장하고 바로 다시 불러오고, 보고 있으면 “다시 불러오기” 단추를 띄운다
+   *   예전에는 새 버전을 받아 두기만 해서 앱을 한 번 더 껐다 켜야 바뀌었다 */
+  let swUpdatePending = false;
+  const reloadForUpdate = async () => { swUpdatePending = false; try { await flushAll(); } catch (e) { /* 그대로 */ } location.reload(); };
+  window.addEventListener('fl-sw-updated', () => {
+    if (!web) return;
+    swUpdatePending = true;
+    if (document.hidden) { reloadForUpdate(); return; }
+    notice('새 버전을 받았습니다. 다시 불러오면 바뀝니다.', 20000, { label: '다시 불러오기', run: reloadForUpdate });
+  });
+  document.addEventListener('visibilitychange', () => { if (web && swUpdatePending && document.hidden) reloadForUpdate(); });
   function onBackButton() {
     if (modal.cfg) { modal.close(); return; }
     if (settingsOpen()) { closeSettings(); return; }
@@ -7239,7 +7401,7 @@
       });
     }
     if (mobile) { await startMobile(); return; }
-    if (!native) { await switchVault(vault); return; }
+    if (!native) { await switchVault(vault); if (web) announceUpdated(); return; }
     // 데스크톱: 마지막 보관함 → 없으면 문서\Fluorite 를 만들고 안내 노트를 넣는다
     try {
       const v = await native.vault.initial();

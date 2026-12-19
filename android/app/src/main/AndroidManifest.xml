@@ -45,4 +45,6 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Android 11 이상: 문서/Fluorite 폴더에 노트를 쓰려면 "모든 파일 접근"(설정에서 사용자가 허용) 이 필요하다 -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- 앱 업데이트: 내려받은 새 APK 로 Android 설치 화면을 연다 (사용자가 "이 출처의 앱 허용"을 켜야 한다) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>
