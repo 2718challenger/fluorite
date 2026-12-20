@@ -1920,6 +1920,35 @@ const url = require('url');
     assert.strictEqual(st, 'sticky', '열린 폴더 이름은 위에 붙음');
     ok('다른 폴더로 옮기기(명령 팔레트 · 폴더 메뉴), 열린 폴더 이름은 스크롤해도 위에');
   }
+  // 검색: 결과로 가면 찾은 낱말을 칠함 · 지난 검색어 · NFD(맥) 이름 · 읽기 보기에서 Ctrl+F
+  {
+    await p.evaluate(async () => {
+      await fluorite.createFile('검색/긴 글.md', Array.from({ length: 300 }, (_, i) => '줄 ' + i + (i === 250 ? ' 반딧불이 빛' : '')).join('\n'));
+      await fluorite.createFile('검색/' + '맥 노트'.normalize('NFD') + '.md', ('맥에서 쓴 ' + '반딧불').normalize('NFD'));
+    });
+    await p.waitForTimeout(200);
+    await p.keyboard.press('Control+Shift+KeyF'); await p.waitForTimeout(200);
+    await p.keyboard.type('반딧불'); await p.waitForTimeout(250);
+    const rows = await p.$$eval('#modal-list .suggestion', (b) => b.map((x) => x.textContent.normalize('NFC')));
+    assert.ok(rows.some((t) => t.includes('맥 노트')) && rows.some((t) => t.includes('긴 글')), 'NFD 글 · 이름도 찾음 ' + JSON.stringify(rows));
+    await p.click('#modal-list .suggestion:has-text("긴 글")'); await p.waitForTimeout(500);
+    assert.strictEqual(await p.evaluate(() => CSS.highlights.has('fl-hit') && [...CSS.highlights.get('fl-hit')].map((r) => r.toString()).join()), '반딧불', '찾은 낱말을 칠함');
+    await p.keyboard.press('Control+Shift+KeyF'); await p.waitForTimeout(200);
+    assert.deepStrictEqual(await p.$eval('#modal-input', (i) => [i.value, i.selectionStart, i.selectionEnd]), ['반딧불', 0, 3], '지난 검색어를 골라 둔 채로');
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(300);
+    await p.keyboard.press('Control+KeyF'); await p.waitForTimeout(200);
+    assert.ok(await p.isVisible('.preview-find'), '읽기 보기에서 Ctrl+F → 찾기 막대');
+    await p.keyboard.type('줄 2'); await p.waitForTimeout(200);
+    const c1 = await p.$eval('.preview-find-count', (x) => x.textContent);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+    const c2 = await p.$eval('.preview-find-count', (x) => x.textContent);
+    assert.ok(/^\d+ \/ 111$/.test(c1) && c1 !== c2, '개수 · 다음 ' + c1 + ' → ' + c2);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+    assert.ok(!(await p.isVisible('.preview-find')) && !(await p.evaluate(() => CSS.highlights.has('fl-find'))), 'Esc 로 닫고 칠 지움');
+    await p.evaluate(() => fluorite.runCommand('view:edit'));
+    ok('검색: 결과로 간 곳의 낱말 칠하기, 지난 검색어, NFD(맥) 글 · 이름, 읽기 보기 Ctrl+F 찾기(개수 · 다음 · Esc)');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

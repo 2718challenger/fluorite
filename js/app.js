@@ -2290,6 +2290,7 @@
         b.appendChild(btn);
       });
       plannerDecorate(el.preview);
+      if (pfind && !pfind.bar.hidden) previewFindRun(false);
       const path = current;
       if (settings.foldHeadings !== false) addHeadingFolds();
       warmCode(text).then((changed) => { if (changed && path === current) renderPreview(); });
@@ -2613,7 +2614,7 @@
     }
     if (editorVisible()) {
       editor.scrollToLine(line, true);
-      editor.focus();
+      if (!touchScreen()) editor.focus();
     }
   }
   function scrollToHeading(text) {
@@ -2636,11 +2637,11 @@
     const re = /"([^"]+)"|\/(.+?)\/([i]?)(?=\s|$)|(\S+)/g;
     let m;
     while ((m = re.exec(q))) {
-      if (m[1]) out.terms.push(m[1].toLowerCase());
+      if (m[1]) out.terms.push(m[1].normalize('NFC').toLowerCase());
       else if (m[2]) { try { out.re = new RegExp(m[2], 'i'); } catch (e) { /* 잘못된 정규식은 무시 */ } }
       else if (/^tag:/i.test(m[4])) { const t = m[4].slice(4).replace(/^#/, '').toLowerCase(); if (t) out.tags.push(t); }
       else if (/^path:/i.test(m[4])) { const t = m[4].slice(5).toLowerCase(); if (t) out.paths.push(t); }
-      else out.terms.push(m[4].toLowerCase());
+      else out.terms.push(m[4].normalize('NFC').toLowerCase());
     }
     return out;
   }
@@ -2654,7 +2655,7 @@
     for (const p of order) {
       const text = files.get(p).content;
       if (window.FluoriteLock && FluoriteLock.isLocked(text)) { if (pq.terms.length && pq.terms.every((t) => baseName(p).toLowerCase().includes(t)) && !pq.re && !pq.tags.length) hits.push({ path: p, line: null, text: '잠긴 노트 (내용은 찾지 않습니다)', locked: true }); continue; }
-      const low = (baseName(p) + '\n' + text).toLowerCase();
+      const low = (baseName(p) + '\n' + text).normalize('NFC').toLowerCase();
       if (pq.paths.some((x) => !p.toLowerCase().includes(x))) continue;
       if (tagged.some((set) => !set.has(p))) continue;
       if (pq.terms.some((t) => !low.includes(t))) continue;
@@ -2663,7 +2664,7 @@
       const lines = text.split('\n');
       const lineHits = [];
       lines.forEach((l, i) => {
-        const ll = l.toLowerCase();
+        const ll = l.normalize('NFC').toLowerCase();
         if ((pq.terms.length && pq.terms.some((t) => ll.includes(t))) || (pq.re && pq.re.test(l))) lineHits.push(i);
       });
       if (!lineHits.length) hits.push({ path: p, line: null, text: lines.find((l) => l.trim()) || '' });
@@ -2688,9 +2689,13 @@
     return html;
   }
   function openSearch(initial) {
+    // 지난 검색어를 골라 둔 채로 연다 – 휴대폰에서 다시 치지 않게 (치면 바뀐다)
+    let last = '';
+    try { last = sessionStorage.getItem('fl-last-search') || ''; } catch (e) { /* 그대로 */ }
     modal.open({
       placeholder: '보관함 전체 검색…  (여러 단어, "구절", /정규식/, tag:태그, path:폴더)',
-      value: initial || '',
+      value: initial || last,
+      selectAll: true,
       emptyText: '찾는 내용이 있는 노트가 없습니다.',
       help: [['↑ ↓', '이동'], ['↵', '열기'], ['Ctrl ↵', '새 탭'], ['esc', '닫기']],
       items: (q) => {
@@ -2699,10 +2704,133 @@
           html: esc(baseName(h.path)) + (folderOf(h.path) ? ' <span class="s-group">' + esc(folderOf(h.path)) + '</span>' : ''),
           note: (h.line != null ? '<span class="s-line">' + (h.line + 1) + '</span> ' : '') + snippetHtml(h.text, h.pq) + (h.more ? ' <span class="s-group">… ' + h.more + '줄 더</span>' : ''),
           icon: h.locked ? 'lock' : 'file',
-          run: (e) => open(h.path, { line: h.line, newTab: !!(e && (e.ctrlKey || e.metaKey)) })
+          keepFocus: touchScreen(),          // 손가락 화면: 창을 닫으며 편집기에 초점을 돌려주면 키보드가 올라와 찾은 곳을 덮는다
+          run: (e) => {
+            if (touchScreen() && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            try { sessionStorage.setItem('fl-last-search', q); } catch (err) { /* 그대로 */ }
+            open(h.path, { line: h.line, newTab: !!(e && (e.ctrlKey || e.metaKey)) });
+            if (h.line != null) setTimeout(() => flashHits(h.line, h.pq.terms), 250);
+          }
         }));
       }
     });
+  }
+  /* 찾은 낱말을 잠깐 칠한다 – 검색 결과를 눌러 그 줄로 갔을 때 어디인지 보이게
+   *   CSS Highlight API(글자 모양을 바꾸지 않는 칠)로, 없으면 그 줄 전체를 잠깐 */
+  const canHighlight = () => typeof CSS !== 'undefined' && !!CSS.highlights && typeof Highlight === 'function';
+  function textRanges(root, terms, limit = 1000) {
+    const out = [];
+    const want = terms.map((t) => t.normalize('NFC').toLowerCase()).filter(Boolean);
+    if (!root || !want.length) return out;
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.parentElement && n.parentElement.closest('.katex-mathml, script, style, .preview-find') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+    });
+    for (let n = tw.nextNode(); n && out.length < limit; n = tw.nextNode()) {
+      const raw = n.nodeValue;
+      const s = raw.normalize('NFC').toLowerCase();
+      if (s.length !== raw.length) continue;          // NFD 글자는 자리가 어긋난다 – 칠하지 않는다
+      for (const t of want) {
+        for (let i = s.indexOf(t); i >= 0 && out.length < limit; i = s.indexOf(t, i + t.length)) {
+          const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + t.length); out.push(r);
+        }
+      }
+    }
+    return out.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+  }
+  let hitTimer = 0;
+  function flashHits(line, terms) {
+    let box = null;
+    if (previewVisible() && !editorVisible()) {
+      const blocks = previewBlocks();
+      for (const b of blocks) { if (+b.dataset.line <= line) box = b; else break; }
+    } else if (editor.view) {
+      try {
+        const v = editor.view, pos = v.state.doc.line(Math.min(line + 1, v.state.doc.lines)).from;
+        const at = v.domAtPos(pos).node;
+        box = (at.nodeType === 1 ? at : at.parentElement).closest('.cm-line');
+      } catch (e) { box = null; }
+    }
+    if (!box) return;
+    const ranges = canHighlight() ? textRanges(box, terms) : [];
+    clearTimeout(hitTimer);
+    if (ranges.length) {
+      CSS.highlights.set('fl-hit', new Highlight(...ranges));
+      hitTimer = setTimeout(() => CSS.highlights.delete('fl-hit'), 2600);
+    } else {
+      box.classList.add('is-flash');
+      hitTimer = setTimeout(() => box.classList.remove('is-flash'), 1400);
+    }
+  }
+
+  /* 읽기 보기에서 찾기 – 편집 화면은 CodeMirror 찾기 막대, 읽기 보기(휴대폰에서 많이 쓴다)에는 없었다 */
+  let pfind = null;
+  function openPreviewFind() {
+    if (!pfind) {
+      const bar = document.createElement('div');
+      bar.className = 'preview-find';
+      bar.hidden = true;
+      bar.innerHTML = '<input class="preview-find-input" type="search" placeholder="이 노트에서 찾기" enterkeyhint="search" autocomplete="off" spellcheck="false" aria-label="이 노트에서 찾기">' +
+        '<span class="preview-find-count" aria-live="polite"></span>' +
+        '<button class="icon-btn" data-pf="prev" title="이전 (Shift+Enter)" aria-label="이전">' + flIcon('arrow-up', 16) + '</button>' +
+        '<button class="icon-btn" data-pf="next" title="다음 (Enter)" aria-label="다음">' + flIcon('arrow-down', 16) + '</button>' +
+        '<button class="icon-btn" data-pf="close" title="닫기 (Esc)" aria-label="닫기">' + flIcon('x', 16) + '</button>';
+      el.previewPane.querySelector('.sizer').prepend(bar);
+      pfind = { bar, input: bar.querySelector('input'), count: bar.querySelector('.preview-find-count'), ranges: [], i: 0 };
+      pfind.input.addEventListener('input', () => previewFindRun(true));
+      pfind.input.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); previewFindStep(e.shiftKey ? -1 : 1); }
+        else if (e.key === 'Escape') { e.preventDefault(); closePreviewFind(); }
+      });
+      bar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });   // 휴대폰: 단추를 눌러도 키보드가 닫히지 않게
+      bar.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pf]');
+        if (!b) return;
+        if (b.dataset.pf === 'close') closePreviewFind(); else previewFindStep(b.dataset.pf === 'prev' ? -1 : 1);
+      });
+    }
+    pfind.bar.hidden = false;
+    const sel = String(getSelection() || '').trim();
+    if (sel && sel.length < 80 && !sel.includes('\n')) pfind.input.value = sel;
+    pfind.input.focus(); pfind.input.select();
+    previewFindRun(true);
+  }
+  function previewFindRun(reset) {
+    if (!pfind || pfind.bar.hidden) return;
+    const q = pfind.input.value.trim();
+    pfind.ranges = q ? textRanges(el.preview, [q]) : [];
+    if (reset) {
+      // 지금 화면에 보이는 곳부터
+      const top = el.previewPane.getBoundingClientRect().top;
+      const k = pfind.ranges.findIndex((r) => r.getBoundingClientRect().top >= top + 40);
+      pfind.i = k < 0 ? 0 : k;
+    } else pfind.i = Math.min(pfind.i, Math.max(0, pfind.ranges.length - 1));
+    previewFindShow(reset);
+  }
+  function previewFindStep(d) {
+    if (!pfind || !pfind.ranges.length) return;
+    pfind.i = (pfind.i + d + pfind.ranges.length) % pfind.ranges.length;
+    previewFindShow(true);
+  }
+  function previewFindShow(scroll) {
+    const n = pfind.ranges.length, q = pfind.input.value.trim();
+    pfind.count.textContent = !q ? '' : n ? (pfind.i + 1) + ' / ' + n + (n >= 1000 ? '+' : '') : '없음';
+    pfind.bar.classList.toggle('is-none', !!q && !n);
+    if (canHighlight()) {
+      if (n) { CSS.highlights.set('fl-find', new Highlight(...pfind.ranges)); CSS.highlights.set('fl-find-cur', new Highlight(pfind.ranges[pfind.i])); }
+      else { CSS.highlights.delete('fl-find'); CSS.highlights.delete('fl-find-cur'); }
+    }
+    if (!n || !scroll) return;
+    const r = pfind.ranges[pfind.i].getBoundingClientRect(), pr = el.previewPane.getBoundingClientRect();
+    const barH = pfind.bar.offsetHeight + 12;
+    if (r.top < pr.top + barH || r.bottom > pr.bottom - 20) el.previewPane.scrollTop += r.top - pr.top - Math.max(barH, el.previewPane.clientHeight / 3);
+    if (!canHighlight()) { const b = pfind.ranges[pfind.i].startContainer.parentElement; b.classList.add('is-flash'); setTimeout(() => b.classList.remove('is-flash'), 1200); }
+  }
+  function closePreviewFind() {
+    if (!pfind) return;
+    pfind.bar.hidden = true;
+    pfind.ranges = [];
+    if (canHighlight()) { CSS.highlights.delete('fl-find'); CSS.highlights.delete('fl-find-cur'); }
   }
 
   /* ------------------------------------------------------------------
@@ -3739,7 +3867,7 @@
     C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
     C('editor:toggle-focus', '편집기', '집중 모드 켜기/끄기', () => { changed('focusMode', !settings.focusMode); notice('집중 모드 ' + (settings.focusMode ? '켬' : '끔'), 1500); }, { icon: 'book', keywords: 'focus mode dim zen' }),
     C('editor:toggle-typewriter', '편집기', '타자기 스크롤 켜기/끄기', () => { changed('typewriter', !settings.typewriter); notice('타자기 스크롤 ' + (settings.typewriter ? '켬' : '끔'), 1500); }, { icon: 'keyboard', keywords: 'typewriter scroll center' }),
-    C('editor:find', '편집기', '찾기 / 바꾸기', () => { editor.focus(); run('find'); }, { hotkey: 'Mod+KeyF', when: hasEditor, icon: 'search', keywords: 'find replace search' }),
+    C('editor:find', '편집기', '이 노트에서 찾기 / 바꾸기', () => { if (!editorVisible() && previewVisible()) openPreviewFind(); else { editor.focus(); run('find'); } }, { hotkey: 'Mod+KeyF', when: () => hasEditor() || previewVisible(), icon: 'search', keywords: 'find replace search 찾기 바꾸기 읽기' }),
 
     C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { cell: ['**'], hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
     C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { cell: ['*'], hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),

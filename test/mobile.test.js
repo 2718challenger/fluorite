@@ -402,6 +402,9 @@ function fakeCapacitor(opts) {
   assert.strictEqual(await fsGet(f.p, 'DOCUMENTS:Fluorite/Fluorite 문법 안내.md'), '예전', '예전 파일은 건드리지 않음');
   await f.p.evaluate(async () => { await fluorite.createFile('남아야 할 메모.md', '지워지면 안 됨'); }); await f.p.waitForTimeout(150);
   const firstN = (await fInfo()).n;
+  // 다시 켜기 전에 모든 노트가 (가짜) 파일에 쓰였는지 기다린다 – 쓰기는 비동기라 바로 새로고침하면 가끔 하나가 덜 쓰였다
+  await f.p.evaluate(() => fluorite.flushAll());
+  await f.p.waitForFunction((n) => Object.entries(JSON.parse(localStorage.getItem('__fakefs') || '{}')).filter(([k, e]) => k.startsWith('EXTERNAL:Fluorite/') && e.type === 'file' && /\.md$/.test(k)).length >= n, firstN, { timeout: 10000 });
   await f.p.reload();
   await f.p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 }); await f.p.waitForTimeout(200);
   fi = await fInfo();
@@ -526,6 +529,29 @@ function fakeCapacitor(opts) {
     assert.deepStrictEqual(m.errs, []);
     await m.ctx.close();
     ok('휴대폰에서 노트 · 폴더 관리: 길게 누르면 메뉴(떼도 노트가 열리지 않음 · 스크롤하면 취소), 다른 폴더로 옮기기(노트 · 폴더째 맨 위로, 자기 안은 고를 수 없음)');
+  }
+
+  // 19. 휴대폰 검색: 결과를 눌러도 편집기에 초점을 주지 않는다(키보드가 올라와 화면을 덮지 않게), 읽기 보기에서 찾기 막대
+  {
+    const m = await page();
+    await m.p.evaluate(async () => { await fluorite.createFile('긴 글.md', Array.from({ length: 300 }, (_, i) => '줄 ' + i + (i === 250 ? ' 반딧불이 빛' : '')).join('\n')); fluorite.runCommand('view:edit'); });
+    await m.p.waitForTimeout(300);
+    await m.p.evaluate(() => fluorite.runCommand('search:vault')); await m.p.waitForTimeout(200);
+    await m.p.keyboard.type('반딧불이'); await m.p.waitForTimeout(250);
+    await m.p.tap('#modal-list .suggestion >> nth=0'); await m.p.waitForTimeout(600);
+    assert.strictEqual(await m.p.evaluate(() => fluorite.current), '긴 글.md');
+    assert.ok(!(await m.p.evaluate(() => fluorite.editor.view.hasFocus)), '편집기에 초점 없음 (키보드가 올라오지 않음)');
+    assert.ok(await m.p.evaluate(() => { const l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.includes('반딧불이')); if (!l) return false; const r = l.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }), '찾은 줄이 화면에');
+    await m.p.evaluate(() => fluorite.runCommand('view:read')); await m.p.waitForTimeout(300);
+    assert.ok(await m.p.evaluate(() => { const c = fluorite.commands.find((x) => x.id === 'editor:find'); return c.when(); }), '읽기 보기에서도 찾기 명령');
+    await m.p.evaluate(() => fluorite.runCommand('editor:find')); await m.p.waitForTimeout(200);
+    await m.p.keyboard.type('반딧불이'); await m.p.waitForTimeout(250);
+    assert.strictEqual(await m.p.$eval('.preview-find-count', (x) => x.textContent), '1 / 1', '읽기 보기 찾기');
+    await m.p.tap('.preview-find [data-pf="close"]'); await m.p.waitForTimeout(150);
+    assert.ok(!(await m.p.isVisible('.preview-find')));
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('휴대폰 검색: 결과를 눌러도 키보드가 올라오지 않고 찾은 줄이 화면에, 읽기 보기에서 찾기 막대');
   }
 
   console.log('  페이지 오류 없음');
