@@ -3044,13 +3044,16 @@
     }
     const collapsed = new Set(settings.collapsed);
     const cmp = treeCollator.compare;
+    // 휴대폰: 끌기 대신 길게 누르기 → 메뉴(다른 폴더로 옮기기). 둘이 같은 몸짓(길게 누르기)을 두고 다퉜다
+    //   (아이패드 같은 큰 손가락 화면은 화면 안 끌어 놓기가 되므로 그대로 둔다)
+    const treeDrag0 = isPhone() && touchScreen() ? 'false' : 'true';
     const draw = (node, depth) => {
       let html = '';
       Array.from(node.folders.keys()).sort(cmp).forEach((name) => {
         const f = node.folders.get(name);
         const isOpen = !collapsed.has(f.path);
         const fst = treeStyleOf(f.path, true);
-        html += '<div class="tree-item is-folder' + (isOpen ? ' is-open' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
+        html += '<div class="tree-item is-folder' + (isOpen ? ' is-open' : '') + '" role="treeitem" draggable="' + treeDrag0 + '" style="--depth:' + depth +
           '" data-folder="' + escAttr(f.path) + '"' + (fst && fst.c ? ' data-tc="' + fst.c + '"' : '') + '>' + flIcon('chevron', 14).replace('svg-icon', 'svg-icon chev') +
           (fst && fst.i ? '<span class="tree-icon">' + flIcon(fst.i, 14) + '</span>' : '') +
           '<span class="name">' + esc(name) + '</span></div>';
@@ -3060,7 +3063,7 @@
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
         const pst = treeStyleOf(p, false);
-        html += '<div class="tree-item is-file" role="treeitem" draggable="true" style="--depth:' + depth +
+        html += '<div class="tree-item is-file" role="treeitem" draggable="' + treeDrag0 + '" style="--depth:' + depth +
           '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"' + (pst && pst.c ? ' data-tc="' + pst.c + '"' : '') + '>' + (pst && pst.i ? '<span class="tree-icon">' + flIcon(pst.i, 14) + '</span>' : '') + '<span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">' + flIcon('lock', 12) + '</span>' : '') + '</div>';
       });
       return html;
@@ -3670,6 +3673,7 @@
     C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today' }),
     C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename' }),
     C('note:add-property', '노트', '속성 추가 (YAML 머리말)', addProperty, { when: () => !!current, icon: 'list', keywords: 'property properties frontmatter yaml metadata 속성 머리말 태그 별칭' }),
+    C('note:move', '노트', '현재 노트를 다른 폴더로 옮기기…', () => pickMoveTarget({ path: current }), { icon: 'folder-open', when: () => !!current, keywords: 'move file folder 이동 옮기기 폴더' }),
     C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', hotkey: IS_MAC ? 'Mod+Alt+Backspace' : 'Alt+Delete', when: () => !!current, keywords: 'delete remove 지우기 삭제' }),
     C('file:pdf', '노트', 'PDF 열기 (형광펜·메모)', () => openPdfPicker(), { icon: 'pdf', keywords: 'pdf open highlight annotate 형광펜 메모 인용 읽기' }),
     C('study:open', '보관함', '공부 기록 보기 (잔디)', () => openStudyLog(), { icon: 'activity', keywords: 'study log streak heatmap 잔디 공부 기록 연속 통계 시간' }),
@@ -7056,8 +7060,38 @@
     $$('.tree-item.is-drag-source', el.tree).forEach((n) => n.classList.remove('is-drag-source'));
   });
   el.tree.addEventListener('contextmenu', (e) => {
-    const item = e.target.closest('.tree-item');
     e.preventDefault();
+    if (Date.now() - treeLongPressAt < 1200) return;      // Android: 길게 누르기로 이미 연 메뉴 – 브라우저의 contextmenu 는 무시
+    treeMenu(e.target.closest('.tree-item'), e.clientX, e.clientY);
+  });
+  /* 손가락: 목록을 길게 누르면 같은 메뉴 (아이폰 Safari · 홈 화면 앱은 길게 눌러도 contextmenu 가 오지 않는다) */
+  let treeLongPressAt = 0, treePress = null;
+  el.tree.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { treePress = null; return; }
+    const t = e.touches[0];
+    const item = e.target.closest('.tree-item');
+    clearTimeout(treePress && treePress.timer);
+    treePress = { x: t.clientX, y: t.clientY, item, timer: setTimeout(() => {
+      if (!treePress) return;
+      treeLongPressAt = Date.now();
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch (err) { /* 그대로 */ }
+      treeMenu(treePress.item, treePress.x, treePress.y);
+      treePress = null;
+    }, 520) };
+  }, { passive: true });
+  const cancelPress = () => { if (treePress) { clearTimeout(treePress.timer); treePress = null; } };
+  el.tree.addEventListener('touchmove', (e) => {
+    if (!treePress) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - treePress.x, t.clientY - treePress.y) > 10) cancelPress();      // 스크롤하면 취소
+  }, { passive: true });
+  el.tree.addEventListener('touchend', (e) => {
+    cancelPress();
+    if (Date.now() - treeLongPressAt < 700) e.preventDefault();       // 메뉴를 연 손가락을 뗄 때 노트가 열리지 않게
+  });
+  el.tree.addEventListener('touchcancel', cancelPress, { passive: true });
+  el.tree.addEventListener('dragstart', cancelPress);
+  function treeMenu(item, x, y) {
     if (!item) {
       showMenu(e.clientX, e.clientY, [
         { title: '새 노트', icon: 'file-plus', run: () => newNote('') },
@@ -7067,30 +7101,48 @@
     }
     if (item.dataset.path) {
       const p = item.dataset.path;
-      showMenu(e.clientX, e.clientY, [
+      showMenu(x, y, [
         { title: '열기', icon: 'file', run: () => open(p) },
         { title: '새 탭에서 열기', icon: 'plus', run: () => open(p, { newTab: true }) },
         { title: '옆에 열기 (화면 나누기)', icon: 'columns', run: () => openSide(p) },
         { title: '이름 바꾸기', icon: 'rename', run: () => { open(p); focusTitle(); } },
         { title: '같은 폴더에 새 노트', icon: 'file-plus', run: () => newNote(folderOf(p)) },
+        { title: '다른 폴더로 옮기기…', icon: 'folder-open', run: () => pickMoveTarget({ path: p }) },
         { title: isBookmarked(p) ? '북마크 지우기' : '북마크', icon: 'bookmark', run: () => toggleBookmark(p) },
-        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(p, false, e.clientX, e.clientY) },
+        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(p, false, x, y) },
         { title: '노트 기록 보기', icon: 'history', run: () => openHistory(p) },
         '-',
         { title: '삭제', icon: 'trash', danger: true, run: () => askDelete(p) }
       ]);
     } else {
       const f = item.dataset.folder;
-      showMenu(e.clientX, e.clientY, [
+      showMenu(x, y, [
         { title: '이 폴더에 새 노트', icon: 'file-plus', run: () => newNote(f) },
         { title: '하위 폴더 만들기', icon: 'folder-plus', run: () => newFolder(f) },
         { title: '폴더 이름 바꾸기', icon: 'rename', run: () => renameFolder(f) },
-        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(f, true, e.clientX, e.clientY) },
+        { title: '다른 폴더로 옮기기…', icon: 'folder-open', run: () => pickMoveTarget({ folder: f }) },
+        { title: '색 · 아이콘…', icon: 'palette', run: () => pickTreeStyle(f, true, x, y) },
         '-',
         { title: '폴더 삭제', icon: 'trash', danger: true, run: () => deleteFolder(f) }
       ]);
     }
-  });
+  }
+  /* 다른 폴더로 옮기기 – 끌어 놓기 대신 폴더를 골라서 (휴대폰은 끌어 놓기가 안 된다) */
+  function pickMoveTarget(drag) {
+    const src = drag.path != null ? drag.path : drag.folder;
+    const here = folderOf(src);
+    const all = new Set(knownFolders());
+    for (const p of files.keys()) { let f = folderOf(p); while (f) { all.add(f); f = folderOf(f); } }
+    const targets = [''].concat([...all].sort(treeCollator.compare)).filter((f) => f !== here &&
+      !(drag.folder != null && (f === drag.folder || f.startsWith(drag.folder + '/'))));       // 폴더는 자기 안으로 옮길 수 없다
+    modal.open({
+      placeholder: '“' + baseName(src) + '” 을(를) 옮길 폴더…',
+      help: [['↑ ↓', '이동'], ['↵', '옮기기'], ['esc', '닫기']],
+      items: (q) => targets.map((f) => ({ f, m: q.trim() ? fuzzy(q, f || '맨 위') : { idx: [] } })).filter((x) => x.m)
+        .sort((a, b) => (b.m.score || 0) - (a.m.score || 0)).slice(0, 200)
+        .map(({ f, m }) => ({ html: f ? markHits(f, m.idx) : '맨 위 (보관함)', icon: f ? 'folder' : 'vault', run: () => moveIntoFolder(drag, f) }))
+    });
+  }
   function renameFolder(folder) {
     ask('폴더의 새 이름', folder.split('/').pop(), async (name) => {
       // “위/아래” 처럼 / 를 쓰면 하위 폴더로 (새 폴더 만들기와 같게)

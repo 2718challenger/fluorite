@@ -1906,6 +1906,20 @@ const url = require('url');
     assert.deepStrictEqual((await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n'))).slice(4).filter((l) => l.startsWith('|')).map((l) => l.split('|')[1].trim()), ['10:15~11:15', '~12:15', '~1:15'], '원문 표에서도 명령');
     ok('계획표: 알아보기 · 모두 밀기 · 이 행부터 당기기 · 끝낸 일 · 다음 시간 행 · 요약 · 읽기 보기 · 틀 넣기(자정 넘김) · 원문 표 명령');
   }
+  // 명령 팔레트 “현재 노트를 다른 폴더로 옮기기…” · 파일 목록 메뉴 · 열린 폴더 이름은 스크롤해도 위에
+  {
+    await p.evaluate(async () => { await fluorite.createFile('옮길 곳/안쪽/빈자리.md', ''); await fluorite.createFile('옮길 노트.md', '[[옮길 노트]]'); fluorite.open('옮길 노트.md'); });
+    await p.waitForTimeout(300);
+    await p.evaluate(() => fluorite.runCommand('note:move')); await p.waitForTimeout(250);
+    await p.keyboard.type('안쪽'); await p.waitForTimeout(150); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
+    assert.strictEqual(await p.evaluate(() => fluorite.current), '옮길 곳/안쪽/옮길 노트.md', '명령으로 다른 폴더로 옮김 (열린 노트도 따라감)');
+    await p.click('.tree-item.is-folder[data-folder="옮길 곳"]', { button: 'right' }); await p.waitForTimeout(150);
+    assert.ok(await p.isVisible('#menu .menu-item:has-text("다른 폴더로 옮기기")'), '폴더 메뉴에도');
+    await p.keyboard.press('Escape'); await p.mouse.click(700, 500); await p.waitForTimeout(100);
+    const st = await p.$eval('.tree-item.is-folder.is-open', (x) => getComputedStyle(x).position);
+    assert.strictEqual(st, 'sticky', '열린 폴더 이름은 위에 붙음');
+    ok('다른 폴더로 옮기기(명령 팔레트 · 폴더 메뉴), 열린 폴더 이름은 스크롤해도 위에');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

@@ -481,6 +481,53 @@ function fakeCapacitor(opts) {
   await u.ctx.close();
   ok('앱 자동 업데이트: 켤 때 새 APK 내려받기 → 설치(처음엔 설치 허용 → 돌아오면 이어서 설치 화면), 최신이면 정리, 다른 서명이면 알림, 업데이트 뒤 첫 실행 알림');
 
+  // 18. 많은 노트를 휴대폰에서 관리: 목록을 길게 누르면 메뉴(아이폰은 contextmenu 가 오지 않는다), 끌기 대신 “다른 폴더로 옮기기…”
+  {
+    const m = await page();
+    await m.p.evaluate(async () => { for (let i = 0; i < 30; i++) await fluorite.createFile('보관/상자 ' + (i % 3) + '/메모 ' + i + '.md', '메모 ' + i, { batch: i < 29 }); });
+    await m.p.evaluate(() => fluorite.runCommand('app:toggle-left-sidebar')); await m.p.waitForTimeout(500);
+    const cdp = await m.ctx.newCDPSession(m.p);
+    const longPress = async (sel) => {
+      await m.p.evaluate((sel) => document.querySelector(sel).scrollIntoView({ block: 'center' }), sel); await m.p.waitForTimeout(150);
+      const bb = await (await m.p.$(sel)).boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + 60, y: bb.y + bb.height / 2 }] });
+      await m.p.waitForTimeout(700);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await m.p.waitForTimeout(250);
+    };
+    const menu = () => m.p.$$eval('#menu .menu-item', (b) => b.map((x) => x.textContent.trim()));
+    assert.strictEqual(await m.p.$eval('.tree-item.is-file', (x) => x.getAttribute('draggable')), 'false', '손가락 화면: 끌기 대신 길게 누르기');
+    const before = await m.p.evaluate(() => fluorite.current);
+    await longPress('.tree-item.is-file[data-path="광물 노트/형석.md"]');
+    assert.ok((await menu()).includes('다른 폴더로 옮기기…'), '노트를 길게 누르면 메뉴 ' + JSON.stringify(await menu()));
+    assert.strictEqual(await m.p.evaluate(() => fluorite.current), before, '메뉴를 연 손가락을 떼도 노트가 열리지 않음');
+    await m.p.tap('#menu .menu-item:has-text("다른 폴더로 옮기기")'); await m.p.waitForTimeout(250);
+    await m.p.keyboard.type('상자 2'); await m.p.waitForTimeout(150);
+    await m.p.tap('#modal-list .suggestion >> nth=0'); await m.p.waitForTimeout(500);
+    assert.ok(await m.p.evaluate(() => fluorite.files().has('보관/상자 2/형석.md') && !fluorite.files().has('광물 노트/형석.md')), '노트를 다른 폴더로 옮김');
+    assert.ok(await fsGet(m.p, 'DOCUMENTS:Fluorite/보관/상자 2/형석.md'), '파일도 옮겨짐');
+    await m.p.evaluate(() => { if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); }); await m.p.waitForTimeout(400);
+    await longPress('.tree-item.is-folder[data-folder="보관/상자 1"]');
+    assert.ok((await menu()).includes('다른 폴더로 옮기기…'), '폴더를 길게 누르면 메뉴');
+    await m.p.tap('#menu .menu-item:has-text("다른 폴더로 옮기기")'); await m.p.waitForTimeout(250);
+    const opts = await m.p.$$eval('#modal-list .suggestion', (b) => b.map((x) => x.textContent.trim()));
+    assert.ok(!opts.includes('보관/상자 1') && !opts.includes('보관'), '자기 자신 · 지금 있는 폴더는 고를 수 없음 ' + JSON.stringify(opts));
+    await m.p.tap('#modal-list .suggestion:has-text("맨 위")'); await m.p.waitForTimeout(600);
+    assert.strictEqual(await m.p.evaluate(() => [...fluorite.files().keys()].filter((k) => k.startsWith('상자 1/')).length), 10, '폴더째 맨 위로');
+    // 길게 누르다 움직이면(스크롤) 메뉴가 뜨지 않는다
+    await m.p.evaluate(() => { if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); }); await m.p.waitForTimeout(400);
+    await m.p.evaluate(() => { const mm = document.querySelector('#menu'); if (mm) mm.hidden = true; });
+    const bb = await (await m.p.$('.tree-item.is-folder')).boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: bb.x + 60, y: bb.y + 10 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: bb.x + 60, y: bb.y + 60 }] });
+    await m.p.waitForTimeout(700);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.ok(!(await m.p.isVisible('#menu')), '움직이면(스크롤) 메뉴를 열지 않음');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('휴대폰에서 노트 · 폴더 관리: 길게 누르면 메뉴(떼도 노트가 열리지 않음 · 스크롤하면 취소), 다른 폴더로 옮기기(노트 · 폴더째 맨 위로, 자기 안은 고를 수 없음)');
+  }
+
   console.log('  페이지 오류 없음');
   await b.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
