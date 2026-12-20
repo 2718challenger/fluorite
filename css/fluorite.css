@@ -1723,3 +1723,7 @@ table.fl-planner tr.is-done > td:not(.fl-planner-time) { opacity: .6; }
 table.fl-planner tr.is-now > td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 table.fl-planner tr.is-now > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 @media (pointer: coarse) { .cm-fl-planner-chip { padding: 5px 12px 5px 10px; } }
+
+/* 노트가 수천 개인 보관함: 화면 밖 목록 줄은 배치 · 그리기를 건너뛴다 (노트를 만들 때마다 목록 전체 배치에 수십 ms 걸렸다) */
+.file-tree .tree-item { content-visibility: auto; contain-intrinsic-size: auto 28px; }
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) { .file-tree .tree-item { contain-intrinsic-size: auto 36px; } }

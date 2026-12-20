@@ -472,6 +472,50 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     ok('파일 · 폴더(브라우저 보관함): 폴더 이름 바꾸기 · 빈 폴더 이름 바꾸기 · 끌기 · 지우기 · 되살리기 · 새로고침 뒤 빈 폴더');
   }
 
+  // 노트 · 폴더가 많은 보관함: 폴더 이름 바꾸기 · 옮기기 · 지우기가 노트마다 화면 전체를 다시 그리지 않고, 휴지통에서 폴더째 되살린다
+  {
+    const pm = await (await b.newContext({ viewport: { width: 1300, height: 900 } })).newPage(); pm.on('pageerror', (e) => errs.push(e.message));
+    await pm.goto(base); await pm.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    const N = 1500, F = 15;          // 폴더 15개 × 노트 100개
+    await pm.evaluate(async ([N, F]) => {
+      for (let i = 0; i < N; i++) await fluorite.createFile('많은/묶음 ' + (i % F) + '/노트 ' + i + '.md', '# 노트 ' + i + '\n\n[[노트 ' + ((i + 1) % N) + ']] 와 [[많은/묶음 3/노트 3]]\n', { batch: true });
+      await fluorite.createFile('많은/목차.md', '[묶음 3](묶음%203/노트%203.md) · [[많은/묶음 3/노트 3]]');
+    }, [N, F]);
+    await pm.waitForTimeout(500);
+    const menuOn = async (folder, label) => {
+      await pm.evaluate((f) => document.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(f) + '"]').scrollIntoView({ block: 'center' }), folder);
+      await pm.click('.tree-item.is-folder[data-folder="' + folder + '"]', { button: 'right' }); await pm.waitForTimeout(150);
+      await pm.click('#menu .menu-item:has-text("' + label + '")'); await pm.waitForTimeout(150);
+    };
+    const count = (pre) => pm.evaluate((pre) => [...fluorite.files().keys()].filter((k) => k.startsWith(pre)).length, pre);
+    await menuOn('많은/묶음 3', '이름 바꾸기');
+    await pm.keyboard.press('Control+a'); await pm.keyboard.type('셋째 묶음');
+    let t0 = Date.now(); await pm.keyboard.press('Enter');
+    await pm.waitForFunction(() => ![...fluorite.files().keys()].some((k) => k.startsWith('많은/묶음 3/')), null, { timeout: 60000 });
+    const renameMs = Date.now() - t0;
+    assert.strictEqual(await count('많은/셋째 묶음/'), 100, '폴더 이름 바꾸기: 노트 100개');
+    assert.strictEqual(await pm.evaluate(() => fluorite.files().get('많은/목차.md').content), '[묶음 3](셋째%20묶음/노트%203.md) · [[많은/셋째 묶음/노트 3]]', '경로 링크 · [글](…) 링크를 새 이름으로');
+    assert.ok((await pm.evaluate(() => fluorite.files().get('많은/묶음 7/노트 7.md').content)).includes('[[많은/셋째 묶음/노트 3]]'), '다른 폴더 노트의 경로 링크도');
+    await menuOn('많은/묶음 9', '삭제');
+    // 지우는 동안 파일 목록을 몇 번 다시 만드는지 (예전에는 노트마다 – 100번)
+    await pm.evaluate(() => { window.__treeRebuilds = 0; window.__treeObs = new MutationObserver((ms) => { if (ms.some((m) => m.target.id === 'tree' && m.addedNodes.length)) window.__treeRebuilds++; }); window.__treeObs.observe(document.querySelector('#tree'), { childList: true }); });
+    t0 = Date.now(); await pm.click('#modal-list .suggestion >> nth=0');
+    await pm.waitForFunction(() => ![...fluorite.files().keys()].some((k) => k.startsWith('많은/묶음 9/')), null, { timeout: 60000 });
+    const delMs = Date.now() - t0;
+    await pm.waitForTimeout(300);
+    const rebuilds = await pm.evaluate(() => { window.__treeObs.disconnect(); return window.__treeRebuilds; });
+    assert.ok(rebuilds <= 3, '폴더를 지우는 동안 파일 목록을 다시 만든 횟수 ' + rebuilds);
+    await pm.waitForTimeout(400);
+    await pm.evaluate(() => fluorite.runCommand('file:trash')); await pm.waitForTimeout(400);
+    assert.ok((await pm.textContent('#modal-list .suggestion')).includes('“많은/묶음 9” 폴더 – 노트 100개 모두 되살리기'), '휴지통: 폴더째 지운 노트는 한 줄로');
+    t0 = Date.now(); await pm.click('#modal-list .suggestion:has-text("모두 되살리기")');
+    await pm.waitForFunction(() => [...fluorite.files().keys()].filter((k) => k.startsWith('많은/묶음 9/')).length === 100, null, { timeout: 60000 });
+    const restoreMs = Date.now() - t0;
+    // 예전에는 노트 하나 지울 때마다 화면 전체(목록 1500줄)를 다시 그려 수십 초씩 걸렸다 – 넉넉하게 잡는다
+    assert.ok(renameMs < 15000 && delMs < 15000 && restoreMs < 15000, '폴더 작업 시간 ' + JSON.stringify({ renameMs, delMs, restoreMs }));
+    await pm.close();
+    ok('많은 노트(' + N + '개): 폴더 이름 바꾸기 ' + renameMs + 'ms · 지우기 ' + delMs + 'ms(목록 다시 만들기 ' + rebuilds + '번) · 휴지통에서 폴더째 되살리기 ' + restoreMs + 'ms, 경로 링크 · [글](…) 링크 고침');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
   fs.rmSync(out, { recursive: true, force: true });
