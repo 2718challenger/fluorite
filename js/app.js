@@ -808,7 +808,7 @@
     scheduleSave(path, 50);
   }
 
-  async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null, tally = null } = {}) {
+  async function renamePath(from, to, { updateLinks = true, skipDisk = false, folderMap = null, tally = null, batch = false } = {}) {
     if (from === to) return to;
     // Windows · macOS 는 대소문자만 다른 이름을 같은 파일로 본다 (Note.md 가 있으면 note.md 로 바꿀 수 없다)
     if (files.has(to) || hasPathCI(to, from)) { notice('같은 이름의 노트가 이미 있습니다.'); return null; }
@@ -835,7 +835,7 @@
     if (sideEditor) sideEditor.rename(from, to);
     if (sideState && sideState.path === from) { sideState.path = to; saveSide(); }
     noteHistory.rename(from, to);
-    rebuildIndex();
+    if (!batch) rebuildIndex();          // 폴더째 옮길 때는 끝에 한 번 (endBatchMove)
 
     // 다른 노트의 [[링크]]와 [글](노트.md) 링크 고치기
     let count = 0;
@@ -846,6 +846,9 @@
       const nameChanged = baseName(from) !== baseName(to);
       const toNoExt = to.replace(/\.md$/i, '');
       for (const [p, file] of files) {
+        // 바뀔 수 없는 노트는 건너뛴다 – 폴더째 옮기면 노트마다 보관함 전체를 글자 단위로 훑어 노트가 수천 개면 몇 초씩 걸렸다
+        //   [글](…) 링크가 없고, [[…]] 도 없거나 (이름은 그대로이고 [[폴더/노트]] 꼴도 없으면) 이 노트의 링크는 바뀌지 않는다
+        if (p !== to && !file.content.includes('](') && !(file.content.includes('[[') && (nameChanged || /\[\[[^\]\n]*\//.test(file.content)))) continue;
         // 코드 블록 · `코드` 안의 링크는 글자 그대로 둔다
         const next = outsideCode(file.content, (part) => {
           let t = rewriteMdLinks(part, p === to ? folderOf(from) : folderOf(p), p === to ? folderOf(to) : folderOf(p), from, to, () => count++, folderMap);
@@ -958,14 +961,14 @@
     });
   }
 
-  async function deletePath(path, { quiet = false } = {}) {
+  async function deletePath(path, { quiet = false, batch = false, group = null } = {}) {
     clearTimeout(pending.get(path)); pending.delete(path);
     moveTreeStyle(path, null, false);
     keepFolder(folderOf(path));
     const gone = files.get(path);
     let kept = false;
-    if (gone) { try { await trash.put(path, gone.content); kept = !!gone.content.trim(); } catch (e) { /* 휴지통을 못 쓰는 환경 – 지우기는 그대로 */ } }
-    if (kept && !quiet) {
+    if (gone) { try { await trash.put(path, gone.content, group); kept = !!gone.content.trim(); } catch (e) { /* 휴지통을 못 쓰는 환경 – 지우기는 그대로 */ } }
+    if (kept && !quiet && !batch) {
       notice('“' + baseName(path) + '” 을(를) 휴지통으로 옮겼습니다.', 6000, {
         label: '되살리기',
         run: async () => { const list = await trash.list(); const r = list.find((x) => x.path === path); if (r) trash.restore(r); }
@@ -973,7 +976,7 @@
     }
     files.delete(path);
     try { await vault.remove(path); } catch (e) { notice('삭제하지 못했습니다: ' + e.message); }
-    rebuildIndex();
+    if (!batch) rebuildIndex();          // 폴더째 지울 때는 끝에 한 번 (노트마다 하면 노트 수 × 보관함 크기)
     editor.forget(path); unlocked.delete(path); if (sideEditor) sideEditor.forget(path);
     if (sideState && sideState.path === path) setTimeout(closeSide, 0);
     settings.recentFiles = settings.recentFiles.filter((p) => p !== path);
@@ -984,7 +987,7 @@
       h.i = Math.min(h.i, h.stack.length - 1);
       if (tb.path === path) tb.path = h.stack[h.i] || null;
     });
-    activateTab(activeTab);
+    if (!batch) activateTab(activeTab);
   }
 
   /* ------------------------------------------------------------------
@@ -1029,9 +1032,11 @@
   const sideKey = () => vaultKey(vault);
 
   const trash = {
-    async put(path, content) {
+    async put(path, content, group) {
       if (!content || !content.trim()) return;   // 빈 노트는 남기지 않는다
-      await side.tx('trash', 'readwrite', (os) => { os.add({ vault: sideKey(), path, content, deletedAt: Date.now() }); });
+      const rec = { vault: sideKey(), path, content, deletedAt: Date.now() };
+      if (group) rec.group = group;                // 폴더째 지운 노트들 – 휴지통에서 한 번에 되살린다
+      await side.tx('trash', 'readwrite', (os) => { os.add(rec); });
     },
     async list() {
       const all = await side.byIndex('trash', 'vault', sideKey());
@@ -1054,6 +1059,20 @@
       open(target);
       notice('되살렸습니다: ' + baseName(target));
       return target;
+    },
+    // 폴더째 지운 노트들을 한 번에 – 노트마다 화면을 다시 그리지 않고 끝에 한 번
+    async restoreMany(recs) {
+      let renamed = 0, first = null;
+      for (const rec of recs) {
+        let target = rec.path;
+        if (files.has(target)) { target = uniquePath(folderOf(rec.path), baseName(rec.path) + ' (되살림)'); renamed++; }
+        await createFile(target, rec.content, { batch: true });
+        first = first || target;
+      }
+      await side.tx('trash', 'readwrite', (os) => { recs.forEach((r) => os.delete(r.id)); });
+      if (first) expandTo(first);
+      rebuildIndex(); renderAll();
+      notice('노트 ' + recs.length + '개를 되살렸습니다.' + (renamed ? ' 같은 이름이 있던 ' + renamed + '개는 “(되살림)”을 붙였습니다.' : ''), 5000);
     }
   };
 
@@ -1161,14 +1180,25 @@
       emptyText: '휴지통이 비었습니다. 지운 노트는 ' + TRASH_DAYS + '일 동안 여기에 남습니다.',
       help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
       items: (q) => {
-        const rows = list.map((r) => ({ r, m: q.trim() ? fuzzy(q, baseName(r.path)) : { idx: [] } })).filter((x) => x.m).map(({ r, m }) => {
+        // 폴더째 지운 노트는 찾는 말이 없을 때 한 줄로 묶어 보인다 (노트 수백 개가 목록을 덮지 않게)
+        const groups = new Map();
+        if (!q.trim()) for (const r of list) if (r.group) { const g = groups.get(r.group) || []; g.push(r); groups.set(r.group, g); }
+        const grouped = [...groups.values()].filter((g) => g.length > 1);
+        const inGroup = new Set(grouped.flat());
+        const groupRows = grouped.map((g) => {
+          const folder = g[0].group.split('\u0000')[0];
+          const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - g[0].deletedAt) / DAY));
+          return { html: esc('“' + folder + '” 폴더 – 노트 ' + g.length + '개 모두 되살리기'), icon: 'folder', note: esc(whenLabel(g[0].deletedAt) + ' 삭제 · ' + left + '일 뒤 비움'),
+            run: () => trash.restoreMany(g).catch((e) => notice('되살리지 못했습니다: ' + e.message, 5000)) };
+        });
+        const rows = groupRows.concat(list.filter((r) => !inGroup.has(r)).map((r) => ({ r, m: q.trim() ? fuzzy(q, baseName(r.path)) : { idx: [] } })).filter((x) => x.m).map(({ r, m }) => {
           const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - r.deletedAt) / DAY));
           return {
             html: markHits(baseName(r.path), m.idx), icon: 'file',
             note: esc((folderOf(r.path) ? folderOf(r.path) + ' · ' : '') + whenLabel(r.deletedAt) + ' 삭제 · ' + left + '일 뒤 비움'),
             run: () => setTimeout(() => trashActions(r), 0)
           };
-        });
+        }));
         if (!q.trim() && list.length) rows.push({ html: '휴지통 비우기 (' + list.length + '개)', icon: 'trash', run: () => setTimeout(emptyTrash, 0) });
         return rows;
       }
@@ -3013,7 +3043,7 @@
       }
     }
     const collapsed = new Set(settings.collapsed);
-    const cmp = (a, b) => a.localeCompare(b, 'ko', { numeric: true, sensitivity: 'base' });
+    const cmp = treeCollator.compare;
     const draw = (node, depth) => {
       let html = '';
       Array.from(node.folders.keys()).sort(cmp).forEach((name) => {
@@ -3030,14 +3060,24 @@
       const mt = (x) => (files.get(x) || {}).mtime || 0;
       node.files.sort((a, b) => fs === 'name-desc' ? cmp(baseName(b), baseName(a)) : fs === 'mtime' ? mt(b) - mt(a) : fs === 'mtime-asc' ? mt(a) - mt(b) : cmp(baseName(a), baseName(b))).forEach((p) => {
         const pst = treeStyleOf(p, false);
-        html += '<div class="tree-item is-file' + (p === current ? ' is-active' : '') + '" role="treeitem" draggable="true" style="--depth:' + depth +
+        html += '<div class="tree-item is-file" role="treeitem" draggable="true" style="--depth:' + depth +
           '" data-path="' + escAttr(p) + '" title="' + escAttr(p) + '"' + (pst && pst.c ? ' data-tc="' + pst.c + '"' : '') + '>' + (pst && pst.i ? '<span class="tree-icon">' + flIcon(pst.i, 14) + '</span>' : '') + '<span class="name">' + esc(baseName(p)) + '</span>' + (isLockedNote(p) ? '<span class="tree-lock" title="잠긴 노트" aria-label="잠긴 노트">' + flIcon('lock', 12) + '</span>' : '') + '</div>';
       });
       return html;
     };
-    el.tree.innerHTML = files.size || root.folders.size ? draw(root, 0) : '<div class="tree-empty">노트가 없습니다.<br>새 노트를 만들어 보세요.</div>';
+    const html = files.size || root.folders.size ? draw(root, 0) : '<div class="tree-empty">노트가 없습니다.<br>새 노트를 만들어 보세요.</div>';
+    // 목록이 그대로면(노트를 열거나 글을 고칠 때 등) DOM 을 다시 만들지 않는다 – 노트가 수천 개면 다시 만들고 배치를 다시 계산하는 데 수십~수백 ms 씩 걸렸다
+    if (el.tree._html !== html || !el.tree.firstChild) { el.tree.innerHTML = html; el.tree._html = html; el.tree._active = null; }
+    // 지금 노트 표시는 따로 (목록 HTML 에 넣으면 노트를 열 때마다 목록 전체를 다시 그려야 한다)
+    const act = current ? el.tree.querySelector('.tree-item.is-file[data-path="' + CSS.escape(current) + '"]') : null;
+    if (el.tree._active !== act) {
+      el.tree.querySelectorAll('.tree-item.is-active').forEach((n) => n.classList.remove('is-active'));
+      if (act) act.classList.add('is-active');
+      el.tree._active = act;
+    }
     markTreeTarget();
   }
+  const treeCollator = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });   // localeCompare(…, 옵션) 은 부를 때마다 비교기를 새로 만들어 느렸다
 
   function renderRight() {
     $$('[data-rtab]').forEach((b) => b.classList.toggle('is-active', b.dataset.rtab === settings.rightTab));
@@ -6961,12 +7001,13 @@
       // 데스크톱·휴대폰: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
       await flushAll();
       try { await vault.renameFolder(from, to); } catch (e) { notice('폴더를 옮기지 못했습니다: ' + e.message, 6000); return; }
-      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to }, tally });
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { skipDisk: true, folderMap: { from, to }, tally, batch: true });
     } else {
       if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
-      for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to }, tally });
+      for (const p of moving) await renamePath(p, to + p.slice(from.length), { folderMap: { from, to }, tally, batch: true });
       if (vault.removeFolder) await vault.removeFolder(from);
     }
+    endBatchMove();
     moveKnownFolder(from, to);
     moveTreeStyle(from, to, true);
     fixFolderAssetLinks(from, to);
@@ -7073,7 +7114,8 @@
         // 데스크톱: 폴더째 옮겨서 그림 등 다른 파일도 함께 간다
         await flushAll();
         try { await vault.renameFolder(folder, to); } catch (e) { notice('폴더 이름을 바꾸지 못했습니다: ' + e.message, 6000); return; }
-        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to }, tally });
+        for (const p of moving) await renamePath(p, to + p.slice(folder.length), { skipDisk: true, folderMap: { from: folder, to }, tally, batch: true });
+        endBatchMove();
         fixFolderAssetLinks(folder, to);
         moveKnownFolder(folder, to);
         keepCollapsed();
@@ -7082,7 +7124,8 @@
         return;
       }
       if (vault.makeFolder) { try { await vault.makeFolder(to); } catch (e) { /* 노트를 옮기면서 생긴다 */ } }
-      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to }, tally });
+      for (const p of moving) await renamePath(p, to + p.slice(folder.length), { folderMap: { from: folder, to }, tally, batch: true });
+      endBatchMove();
       fixFolderAssetLinks(folder, to);
       if (vault.removeFolder) await vault.removeFolder(folder);
       moveKnownFolder(folder, to);
@@ -7091,6 +7134,8 @@
       said();
     });
   }
+  // 폴더째 옮긴 뒤: 노트마다 미뤄 둔 이름 색인을 한 번 만들고, 열린 편집기의 링크 색도 다시
+  function endBatchMove() { rebuildIndex(); if (editor.refresh) editor.refresh(); if (sideEditor && sideEditor.refresh) sideEditor.refresh(); }
   // 폴더를 옮긴 뒤: 그 폴더 안의 그림·PDF 를 경로로 가리키던 링크 (![](폴더/그림.png), ![[폴더/그림.png]])
   function fixFolderAssetLinks(from, to) {
     const map = { from, to };
@@ -7108,7 +7153,9 @@
     const question = inside.length || assets ? '“' + folder + '” 폴더와 노트 ' + inside.length + '개' + (assets ? ', 그림 · PDF ' + assets + '개' : '') + '를 삭제할까요?' + (assets ? where : '') : '빈 폴더 “' + folder + '”를 삭제할까요?';
     confirmAsk(question, inside.length || assets ? '모두 삭제' : '삭제', async () => {
       await flushAll();
-      for (const p of inside) await deletePath(p, { quiet: true });
+      const group = folder + '\u0000' + Date.now();          // 휴지통에서 폴더째 되살리기
+      for (const p of inside) await deletePath(p, { quiet: true, batch: true, group });
+      if (inside.length) { rebuildIndex(); activateTab(activeTab); }
       let r = null;
       if (vault.removeFolder) { try { r = await vault.removeFolder(folder, { deep: true }); } catch (e) { notice('폴더를 지우지 못했습니다: ' + e.message, 6000); } }
       const kept = r && r.removed === false;
