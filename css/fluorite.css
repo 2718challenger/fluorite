@@ -1735,3 +1735,18 @@ table.fl-planner tr.is-now > td:first-child { box-shadow: inset 3px 0 0 var(--ac
 .file-tree .tree-item.is-folder.is-open { position: sticky; top: calc(var(--depth, 0) * var(--tree-row-h)); z-index: 1; background-color: var(--bg-secondary); box-shadow: 0 -6px 0 var(--bg-secondary); }   /* 그림자: 목록 위쪽 여백으로 비치던 줄을 가림 */
 .file-tree .tree-item.is-folder.is-open:hover { background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--bg-secondary); }
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) { .file-tree .tree-item { --tree-row-h: max(36px, calc(1lh + 8px)); } }
+
+/* 검색: 결과로 간 곳의 낱말 · 읽기 보기에서 찾기 */
+::highlight(fl-hit) { background-color: color-mix(in srgb, var(--accent) 38%, transparent); }
+::highlight(fl-find) { background-color: rgba(var(--yellow-rgb), .32); }
+::highlight(fl-find-cur) { background-color: rgba(var(--yellow-rgb), .85); color: #111; }
+.cm-line.is-flash { background: color-mix(in srgb, var(--accent) 18%, transparent); transition: background .4s; }
+.preview-find { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 8px; margin: 0 0 10px;
+  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-m); box-shadow: var(--shadow-s); font-family: var(--font-interface); }
+.preview-find[hidden] { display: none; }
+.preview-find-input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--bg-primary); color: var(--text-normal); font: inherit; font-size: var(--font-ui-small); outline: none; }
+.preview-find-input:focus { border-color: var(--accent); }
+.preview-find-count { min-width: 4.5em; text-align: center; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.preview-find.is-none .preview-find-input { border-color: var(--text-error, #e5484d); }
+@media (pointer: coarse) { .preview-find .icon-btn { width: 36px; height: 36px; } .preview-find-input { min-height: 36px; } }
+.preview-find-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
