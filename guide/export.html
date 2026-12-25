@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX) – Fluorite 안내서</title>
+  <meta name="description" content="글은 저절로 저장됩니다. 다른 사람에게 보내거나 제출할 때는 내보내기 를 씁니다. Ctrl+P 에서 이름을 치면 됩니다.">
+  <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../assets/icon.svg">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../app/js/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body class="is-guide">
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="../" aria-label="Fluorite 처음으로">
+        <img src="../assets/icon.svg" alt="" width="28" height="28">
+        <span>Fluorite</span>
+      </a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-menu"><span class="menu-icon" aria-hidden="true"></span><span class="menu-label">메뉴</span></button>
+    </div>
+  </header>
+  <div class="drawer-scrim" aria-hidden="true"></div>
+  <nav class="drawer" id="site-menu" aria-label="사이트 메뉴">
+    <div class="drawer-head">
+      <span class="drawer-title">메뉴</span>
+      <button class="drawer-close" type="button"><span class="sr">메뉴 닫기</span><span aria-hidden="true">×</span></button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h2 class="drawer-h">둘러보기</h2>
+        <ul>
+          <li><a href="../">처음 화면</a></li>
+          <li><a href="../#features">기능</a></li>
+          <li><a href="../#download">다운로드</a></li>
+          <li><a href="../#start">처음 시작하기</a></li>
+          <li><a href="../#faq">자주 묻는 질문</a></li>
+        </ul>
+      </section>
+      <section class="drawer-sec drawer-guide">
+        <h2 class="drawer-h"><a href="../guide/">안내서</a></h2>
+        <p class="drawer-note">사용 설명서와 문법 사전</p>
+          <p class="drawer-sub">시작하기</p>
+          <ul><li><a href="../guide/about.html">Fluorite 는 무엇인가요</a></li><li><a href="../guide/screen.html">화면 둘러보기</a></li><li><a href="../guide/notes.html">노트와 폴더 다루기</a></li><li><a href="../guide/views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul>
+          <p class="drawer-sub">쓰기</p>
+          <ul><li><a href="../guide/markdown.html">마크다운 첫걸음</a></li><li><a href="../guide/math.html">수식(LaTeX) 처음 쓰기</a></li></ul>
+          <p class="drawer-sub">정리와 내보내기</p>
+          <ul><li><a href="../guide/links.html">노트를 찾고 서로 잇기</a></li><li><a href="../guide/export.html" aria-current="page">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="../guide/settings.html">설정 바꾸기</a></li></ul>
+          <p class="drawer-sub">도움말</p>
+          <ul><li><a href="../guide/faq.html">자주 묻는 질문</a></li><li><a href="../guide/shortcuts.html">단축키 한눈에 보기</a></li></ul>
+          <p class="drawer-sub">문법 사전</p>
+          <ul><li><a href="../guide/syntax-basic.html">기본 문법</a></li><li><a href="../guide/syntax-code.html">코드</a></li><li><a href="../guide/syntax-math.html">수식 (LaTeX)</a></li><li><a href="../guide/syntax-tables.html">표 · 각주</a></li><li><a href="../guide/syntax-obsidian.html">Obsidian 문법</a></li><li><a href="../guide/syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="../guide/syntax-html.html">HTML · 특수 문자</a></li></ul>
+      </section>
+      <section class="drawer-sec">
+        <ul class="drawer-out">
+          <li><a href="../app/">웹 앱 열기</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite/releases">변경 내역</a></li>
+          <li><a href="https://github.com/2718challenger/fluorite">GitHub</a></li>
+        </ul>
+      </section>
+    </div>
+  </nav>
+  <div class="wrap guide">
+    <aside class="g-side" aria-label="안내서 차례">
+      <div class="g-search" role="search">
+        <label class="sr" for="g-q">안내서에서 찾기</label>
+        <input id="g-q" type="search" placeholder="안내서에서 찾기" autocomplete="off" spellcheck="false" aria-controls="g-results">
+        <kbd class="g-search-key" aria-hidden="true">/</kbd>
+        <div class="g-results" id="g-results" hidden></div>
+      </div>
+      <details class="g-toggle" open>
+        <summary>차례</summary>
+        <nav class="g-nav"><a class="g-home" href="./">안내서 처음</a><div class="g-group"><p class="g-group-name">시작하기</p><ul><li><a href="about.html">Fluorite 는 무엇인가요</a></li><li><a href="screen.html">화면 둘러보기</a></li><li><a href="notes.html">노트와 폴더 다루기</a></li><li><a href="views.html">보기 방식 – 편집 · 분할 · 읽기</a></li></ul></div><div class="g-group"><p class="g-group-name">쓰기</p><ul><li><a href="markdown.html">마크다운 첫걸음</a></li><li><a href="math.html">수식(LaTeX) 처음 쓰기</a></li></ul></div><div class="g-group"><p class="g-group-name">정리와 내보내기</p><ul><li><a href="links.html">노트를 찾고 서로 잇기</a></li><li><a href="export.html" aria-current="page">저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</a></li><li><a href="settings.html">설정 바꾸기</a></li></ul></div><div class="g-group"><p class="g-group-name">도움말</p><ul><li><a href="faq.html">자주 묻는 질문</a></li><li><a href="shortcuts.html">단축키 한눈에 보기</a></li></ul></div><div class="g-group"><p class="g-group-name">문법 사전</p><ul><li><a href="syntax-basic.html">기본 문법</a></li><li><a href="syntax-code.html">코드</a></li><li><a href="syntax-math.html">수식 (LaTeX)</a></li><li><a href="syntax-tables.html">표 · 각주</a></li><li><a href="syntax-obsidian.html">Obsidian 문법</a></li><li><a href="syntax-fluorite.html">Fluorite 만의 문법</a></li><li><a href="syntax-html.html">HTML · 특수 문자</a></li></ul></div></nav>
+      </details>
+    </aside>
+    <main id="main" class="g-main">
+      <article class="doc">
+        <p class="g-crumb"><a href="./">안내서</a> <span aria-hidden="true">/</span> 정리와 내보내기</p>
+        <h1>저장 · 내보내기 · 동기화 (PDF · Word · 한글 · LaTeX)</h1>
+<p>글은 저절로 저장됩니다. 다른 사람에게 보내거나 제출할 때는 <strong>내보내기</strong>를 씁니다. <code>Ctrl+P</code> 에서 이름을 치면 됩니다.</p>
+<table>
+<thead>
+<tr>
+<th>명령</th>
+<th>만들어지는 파일</th>
+<th>이럴 때</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>PDF 파일로 저장</strong></td>
+<td><code>.pdf</code></td>
+<td>그대로 보여 주거나 인쇄할 때 (수식·색 그대로)</td>
+</tr>
+<tr>
+<td><strong>Word 문서(.docx)로 저장</strong></td>
+<td><code>.docx</code></td>
+<td>워드에서 더 고칠 때 (수식은 Word 수식으로 들어가 두 번 눌러 고칠 수 있음)</td>
+</tr>
+<tr>
+<td><strong>한글 문서(.hwpx)로 저장</strong></td>
+<td><code>.hwpx</code></td>
+<td>한컴 한글로 제출할 때. <strong>수식이 한글 수식으로</strong> 들어가 한글에서 두 번 눌러 고칠 수 있습니다</td>
+</tr>
+<tr>
+<td><strong>LaTeX 파일(.tex)로 저장</strong></td>
+<td><code>.tex</code> (그림이 있으면 <code>.zip</code>)</td>
+<td>Overleaf 로 보고서를 마무리할 때. Overleaf → <strong>New Project → Upload Project</strong> 로 올리고 <strong>Menu → Compiler 를 XeLaTeX</strong> 로 고르세요</td>
+</tr>
+<tr>
+<td><strong>HTML 파일로 내보내기</strong></td>
+<td><code>.html</code></td>
+<td>웹 페이지로</td>
+</tr>
+<tr>
+<td><strong>인쇄</strong></td>
+<td>–</td>
+<td>바로 인쇄</td>
+</tr>
+</tbody>
+</table>
+<div class="callout" data-callout="tip" style="--callout-color: 83, 223, 221"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/></svg></span><span class="callout-title-inner">한글(.hwp) 파일이 꼭 필요하면</span></div><div class="callout-content">
+<p>한글에서 <code>.hwpx</code> 파일을 연 다음 <strong>파일 → 다른 이름으로 저장 → 파일 형식: 한글 문서(*.hwp)</strong> 를 고르세요.</p>
+</div></div>
+<h3 id="한글-문서-가져오기-hwpx-노트">한글 문서 가져오기 (.hwpx → 노트)<a class="h-link" href="#한글-문서-가져오기-hwpx-노트" aria-label="이 제목 링크">#</a></h3>
+<p>받은 한글 문서를 노트로 바꿀 수 있습니다. <code>Ctrl+P</code> → <strong>한글 문서(.hwpx) 가져오기</strong> 에서 파일을 고르면(여러 개도 됨) 새 노트가 만들어지고 바로 열립니다. <strong>백업·노트 가져오기</strong> 에서 <code>.hwpx</code> 를 골라도 됩니다.</p>
+<table>
+<thead>
+<tr>
+<th>한글 문서</th>
+<th>노트</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>개요 1~7 문단, 본문보다 크고 굵은 한 줄</td>
+<td><code>#</code> ~ <code>######</code> 제목</td>
+</tr>
+<tr>
+<td>글머리표 · 문단 번호, “• ◦ ▪ -” 로 시작하는 문단</td>
+<td><code>-</code> · <code>1.</code> 목록 (들여쓰기는 겹친 목록으로)</td>
+</tr>
+<tr>
+<td>굵게 · 기울임 · 밑줄 · 취소선 · 위/아래 첨자 · 음영</td>
+<td><code>**굵게**</code> · <code>*기울임*</code> · <code>++밑줄++</code> · <code>~~취소~~</code> · <code>^위^</code> <code>~아래~</code> · <code>==형광==</code></td>
+</tr>
+<tr>
+<td>고정폭 글꼴(굴림체 · Consolas …)</td>
+<td><code>`코드`</code> (회색 바탕 문단은 코드 블록)</td>
+</tr>
+<tr>
+<td>표 (합친 칸은 빈칸으로, 칸 안 줄바꿈은 <code>&lt;br&gt;</code>)</td>
+<td>마크다운 표</td>
+</tr>
+<tr>
+<td>수식 (한글 수식 편집기)</td>
+<td><code>$LaTeX$</code> – 수식만 있는 문단은 <code>$$ … $$</code></td>
+</tr>
+<tr>
+<td>그림</td>
+<td>첨부 폴더에 저장하고 <code>![[그림]]</code></td>
+</tr>
+<tr>
+<td>각주 · 미주</td>
+<td><code>[^1]</code> 과 노트 끝의 각주</td>
+</tr>
+</tbody>
+</table>
+<div class="callout" data-callout="note" style="--callout-color: 2, 122, 255"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h3.5"/></svg></span><span class="callout-title-inner">옛 한글 파일(.hwp)은</span></div><div class="callout-content">
+<p>한글에서 열어 <strong>다른 이름으로 저장 → 파일 형식: HWPX</strong> 로 저장한 뒤 가져오세요. 머리말·꼬리말·글상자 위치·쪽 나눔 같은 쪽 모양은 옮기지 않습니다. 수식은 <code>{a} over {b}</code> → <code>\frac{a}{b}</code>, <code>sum from {k=1} to {n}</code> → <code>\sum_{k=1}^{n}</code> 처럼 바꾸고, 바꾸지 못한 수식은 원래 글을 코드로 남깁니다.</p>
+</div></div>
+<div class="callout" data-callout="tip" style="--callout-color: 83, 223, 221"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/></svg></span><span class="callout-title-inner">LaTeX 내보내기에서 바뀌는 것</span></div><div class="callout-content">
+<p>수식은 그대로, 제목은 <code>\section</code>, 굵게·기울임·형광펜·표·콜아웃·각주·할 일은 같은 모양의 LaTeX 명령으로 바뀝니다. Mermaid 다이어그램과 함수 그래프는 옮기지 않으니 그림으로 저장해 넣으세요.</p>
+</div></div>
+<div class="callout" data-callout="tip" style="--callout-color: 83, 223, 221"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/></svg></span><span class="callout-title-inner">수식 하나만 한글로 옮기고 싶다면</span></div><div class="callout-content">
+<p>편집 중 <code>$…$</code> 안에 커서를 두고 <code>Ctrl+P</code> → <strong>수식을 한글 수식으로 복사</strong>. 한글의 수식 편집기(<code>Ctrl+N, M</code>)에 붙여 넣으면 됩니다.</p>
+</div></div>
+<h3 id="pc-휴대폰-노트-맞추기-동기화">PC · 휴대폰 노트 맞추기 (동기화)<a class="h-link" href="#pc-휴대폰-노트-맞추기-동기화" aria-label="이 제목 링크">#</a></h3>
+<p>PC 와 휴대폰에서 같은 노트를 쓰려면 <strong>GitHub 비공개 저장소</strong>를 하나 만들어 두고 기기마다 연결합니다. (처음 한 번만 하면 됩니다.)</p>
+<ol>
+<li><a href="https://github.com">github.com</a> 에 로그인 → 오른쪽 위 <strong>+</strong> → <strong>New repository</strong> → 이름(예: <code>my-notes</code>)을 쓰고 <strong>Private</strong> 을 고른 뒤 <strong>Create repository</strong>.</li>
+<li>오른쪽 위 프로필 사진 → <strong>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</strong>.
+<ul>
+<li><strong>Repository access</strong>: <em>Only select repositories</em> → 방금 만든 저장소</li>
+<li><strong>Permissions → Repository permissions → Contents</strong>: <em>Read and write</em></li>
+<li>만든 토큰(<code>github_pat_…</code>)을 복사합니다.</li>
+</ul>
+</li>
+<li>Fluorite 에서 <code>설정 → 동기화</code> → <strong>저장소</strong>에 <code>내아이디/my-notes</code>, <strong>토큰</strong>에 복사한 토큰을 넣고 <strong>지금 동기화</strong>.</li>
+<li>휴대폰·다른 PC 에서도 같은 저장소와 토큰을 넣습니다.</li>
+</ol>
+<p>그다음부터는 앱을 켤 때, 5분마다, 휴대폰에서 다른 앱으로 넘어갈 때 저절로 맞춥니다. 아래 상태 표시줄의 <strong>동기화</strong>를 누르면 바로 맞춥니다.</p>
+<table>
+<thead>
+<tr>
+<th>이럴 때</th>
+<th>Fluorite 는</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>한쪽에서만 고쳤을 때</td>
+<td>고친 판으로 맞춥니다</td>
+</tr>
+<tr>
+<td>양쪽에서 같은 노트를 고쳤을 때</td>
+<td>이 기기 판은 그대로 두고, 다른 판을 <code>노트 (충돌 날짜 시각).md</code> 로 남깁니다. 둘을 비교해 합친 뒤 사본을 지우세요</td>
+</tr>
+<tr>
+<td>다른 기기에서 노트를 지웠을 때</td>
+<td>이 기기에서도 지우되 <strong>휴지통</strong>에 넣습니다 (30일 동안 되살릴 수 있음)</td>
+</tr>
+<tr>
+<td>한쪽에서 지웠는데 다른 쪽에서 고쳤을 때</td>
+<td>고친 판을 살립니다</td>
+</tr>
+<tr>
+<td>한꺼번에 많이 지우게 될 때</td>
+<td>다른 폴더를 잘못 연 것일 수 있으므로 먼저 묻습니다</td>
+</tr>
+</tbody>
+</table>
+<div class="callout" data-callout="warning" style="--callout-color: 236, 117, 0"><div class="callout-title"><span class="callout-icon"><svg class="callout-icon-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 12l-9 9-9-9 9-9Z"/><path d="M12 8v5M12 16h.01"/></svg></span><span class="callout-title-inner">토큰은 비밀번호처럼</span></div><div class="callout-content">
+<p>토큰이 있으면 그 저장소를 읽고 쓸 수 있습니다. 노트나 메시지에 붙여 넣지 말고, 잃어버렸으면 GitHub 에서 지우고 새로 만드세요. 토큰은 각 기기에만 저장되고 노트·저장소에는 들어가지 않습니다.</p>
+</div></div>
+
+      </article>
+        <nav class="g-pager" aria-label="앞뒤 장">
+          <a class="g-prev" href="links.html"><span>이전</span>노트를 찾고 서로 잇기</a>
+          <a class="g-next" href="settings.html"><span>다음</span>설정 바꾸기</a>
+        </nav>
+      <p class="g-edit"><a href="https://github.com/2718challenger/fluorite/blob/main/docs/%EC%82%AC%EC%9A%A9%20%EC%84%A4%EB%AA%85%EC%84%9C.md">이 내용의 원문 보기</a> · 앱에서는 <kbd>Ctrl</kbd>+<kbd>P</kbd> → “사용 설명서 열기”로 같은 글을 엽니다.</p>
+    </main>
+    <aside class="g-toc" aria-label="이 페이지에서">
+      <p class="g-toc-title">이 페이지에서</p>
+      <ul><li><a href="#한글-문서-가져오기-hwpx-노트">한글 문서 가져오기 (.hwpx → 노트)</a></li><li><a href="#pc-휴대폰-노트-맞추기-동기화">PC · 휴대폰 노트 맞추기 (동기화)</a></li></ul>
+    </aside>
+  </div>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-brand">
+        <img src="../assets/icon.svg" alt="" width="22" height="22">
+        <p>Fluorite 는 형광펜의 어원이 된 광물, 형석의 이름을 땄습니다.</p>
+      </div>
+      <nav class="foot-nav" aria-label="바닥글">
+        <a href="https://github.com/2718challenger/fluorite">소스 코드</a>
+        <a href="https://github.com/2718challenger/fluorite/releases">릴리스</a>
+        <a href="https://github.com/2718challenger/fluorite/issues">문제 신고</a>
+        <a href="../app/">웹 앱</a>
+      </nav>
+      <p class="foot-legal">KaTeX, markdown-it, CodeMirror(MIT), python-hwpx 의 문서 틀(Apache-2.0)을 씁니다.</p>
+    </div>
+  </footer>
+  <script src="../nav.js"></script>
+  <script src="guide.js"></script>
+</body>
+</html>
