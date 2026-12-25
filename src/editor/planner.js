@@ -7,7 +7,8 @@
 
 const TIME = /(\d{1,2}):([0-5]\d)/g;
 // 시각 칸: 서식(** == ~~ 등)을 걷어 낸 뒤 “10:00”, “10:00~10:15”, “~11:25”, “10:00 - 11:00”, “10:00~” 꼴
-const TIME_CELL = /^~?\s*\d{1,2}:[0-5]\d\s*(?:[~\-–—]\s*(?:\d{1,2}:[0-5]\d)?)?\s*$/;
+//   물결은 ~ 말고 ～(전각) · 〜 도 – 휴대폰 자판에 따라 다르게 들어온다
+const TIME_CELL = /^[~～〜]?\s*\d{1,2}:[0-5]\d\s*(?:[~～〜\-–—]\s*(?:\d{1,2}:[0-5]\d)?)?\s*$/;
 const bare = (s) => String(s || '').replace(/<br\s*\/?>/gi, ' ').replace(/(\*\*|__|==(?:\{[a-z]+\})?|~~|\*|`)/g, '').replace(/\\/g, '').trim();
 
 /** 시각이 든 열 (몸통 칸의 반 넘게 · 둘 이상이 시각 칸이면) – 없으면 -1 */
@@ -60,8 +61,8 @@ export function readTimes(model, tc = timeColumn(model)) {
     const cell = bare(model.body[i][tc]);
     if (r.tokens.length >= 2) { r.start = r.tokens[0].abs; r.end = r.tokens[1].abs; }
     else if (r.tokens.length === 1) {
-      if (/^~/.test(cell)) { r.start = lastEnd; r.end = r.tokens[0].abs; }       // ~11:25 : 앞 행 끝 ~ 11:25
-      else if (/[~\-–—]\s*$/.test(cell)) { r.start = r.tokens[0].abs; r.end = null; }   // 10:00~ : 끝 모름
+      if (/^[~～〜]/.test(cell)) { r.start = lastEnd; r.end = r.tokens[0].abs; }       // ~11:25 : 앞 행 끝 ~ 11:25
+      else if (/[~～〜\-–—]\s*$/.test(cell)) { r.start = r.tokens[0].abs; r.end = null; }   // 10:00~ : 끝 모름
       else { r.start = r.tokens[0].abs; r.end = null; }                                 // 10:00 : 시작만
     }
     if (r.end == null && r.start != null) {
@@ -104,7 +105,7 @@ export function shiftTimes(model, minutes, fromRow = 0) {
 
 /** 줄글로 쓴 분(10 · -15 · +1:30 · 90분 · 1시간 · 1시간 30분) → 분 (모르면 null) */
 export function parseMinutes(s) {
-  s = String(s || '').trim().replace(/\s+/g, '');
+  s = String(s || '').normalize('NFKC').replace(/[−–—]/g, '-').replace(/\s+/g, '');   // 전각 숫자 · 빼기 기호(−)도
   const m = /^([+-]?)(\d+):(\d{1,2})$/.exec(s);
   if (m) return (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]);
   const k = /^([+-]?)(?:(\d+)(?:시간|h))?(?:(\d+)(?:분|m(?:in)?)?)?$/i.exec(s);
@@ -132,14 +133,17 @@ export function addRow(model, i = model.body.length - 1) {
 export function isDone(model, i, tc = timeColumn(model)) {
   const c = taskColumn(model, tc);
   const s = String((model.body[i] || [])[c] || '').trim();
-  return c >= 0 && /^~~[\s\S]+~~$/.test(s);
+  return c >= 0 && DONE.test(s);
 }
+// 칸 전체가 취소선 하나 (“~~가~~ 나 ~~다~~” 는 아니다)
+const DONE = /^~~(?:(?!~~)[\s\S])+~~$/;
 /** 끝낸 일 표시 켜기 · 끄기 (할 일 칸 전체를 ~~ ~~) */
 export function toggleDone(model, i) {
   const c = taskColumn(model);
   if (c < 0 || !model.body[i]) return false;
   const s = String(model.body[i][c] || '').trim();
-  model.body[i][c] = /^~~[\s\S]+~~$/.test(s) ? s.slice(2, -2) : s ? '~~' + s + '~~' : s;
+  // 일부만 그은 칸은 안쪽 ~~ 를 걷고 전체에 – 그대로 감싸면 ~~~~가~~ 나~~ 로 깨진다
+  model.body[i][c] = DONE.test(s) ? s.slice(2, -2) : s ? '~~' + s.replace(/~~/g, '') + '~~' : s;
   return true;
 }
 
