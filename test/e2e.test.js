@@ -1949,6 +1949,61 @@ const url = require('url');
     await p.evaluate(() => fluorite.runCommand('view:edit'));
     ok('검색: 결과로 간 곳의 낱말 칠하기, 지난 검색어, NFD(맥) 글 · 이름, 읽기 보기 Ctrl+F 찾기(개수 · 다음 · Esc)');
   }
+  // 파일 목록: 빈 곳 메뉴 · 빠르게 두 번 누르기 · 붙어 있던 폴더 접기 · 긴 목록에서 현재 노트 보기, 빈 노트가 든 폴더 되살리기
+  {
+    await p.evaluate(async () => {
+      for (let i = 0; i < 80; i++) await fluorite.createFile('목록시험/가/노트 ' + i + '.md', '가', { batch: true });
+      for (let i = 0; i < 80; i++) await fluorite.createFile('목록시험/나/노트 ' + i + '.md', '나', { batch: true });
+      await fluorite.createFile('목록시험/빈폴더시험/이름만.md', ''); await fluorite.createFile('목록시험/빈폴더시험/글.md', '글');
+      if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar');
+      fluorite.runCommand('explorer:collapse');
+    });
+    await p.waitForTimeout(400);
+    const tb = await (await p.$('#tree')).boundingBox();
+    await p.evaluate(() => document.querySelector('#tree').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 400 }))); await p.waitForTimeout(150);
+    assert.deepStrictEqual(await p.$$eval('#menu .menu-item', (x) => x.map((n) => n.textContent.trim())), ['새 노트', '새 폴더'], '빈 곳 오른쪽 클릭');
+    await p.keyboard.press('Escape'); await p.mouse.click(tb.x + tb.width + 300, 500); await p.waitForTimeout(100);
+    const F = (f) => '.tree-item.is-folder[data-folder="' + f + '"]';
+    await p.click(F('목록시험')); await p.waitForTimeout(350);
+    if (!(await p.$('.tree-item[data-path="목록시험/가/노트 3.md"]'))) { await p.click(F('목록시험/가')); await p.waitForTimeout(350); }
+    await p.click(F('목록시험/가')); await p.waitForTimeout(25); await p.click(F('목록시험/가')); await p.waitForTimeout(400);
+    assert.ok(await p.$eval(F('목록시험/가'), (n) => n.classList.contains('is-open') && !n.nextElementSibling.classList.contains('is-closing') && n.nextElementSibling.offsetHeight > 500), '접다가 바로 다시 누르면 펼친 채로');
+    if (!(await p.$('.tree-item[data-path="목록시험/나/노트 3.md"]'))) { await p.click(F('목록시험/나')); await p.waitForTimeout(350); }
+    await p.evaluate(() => document.querySelector('.tree-item[data-path="목록시험/가/노트 60.md"]').scrollIntoView({ block: 'center' })); await p.waitForTimeout(150);
+    const topOf = (f) => p.$eval(F(f), (n) => Math.round(n.getBoundingClientRect().top - document.querySelector('#tree').getBoundingClientRect().top));
+    const t0 = await topOf('목록시험/가');
+    await p.click(F('목록시험/가')); await p.waitForTimeout(400);
+    assert.ok(Math.abs(await topOf('목록시험/가') - t0) < 12, '위에 붙어 있던 폴더를 접으면 그 자리에 ' + t0 + ' → ' + await topOf('목록시험/가'));
+    const h0 = await p.$eval('#tree', (t) => t.scrollHeight);
+    await p.evaluate(() => { fluorite.open('목록시험/나/노트 45.md'); fluorite.runCommand('explorer:reveal'); }); await p.waitForTimeout(400);
+    assert.ok(await p.evaluate(() => { const b = document.querySelector('.tree-item.is-active').getBoundingClientRect(); const c = document.elementFromPoint(b.left + 70, b.top + b.height / 2); return !!(c && c.closest('.is-active')); }), '긴 목록에서 현재 노트 보기');
+    assert.strictEqual(await p.$eval('#tree', (t) => t.scrollHeight), h0, '아직 안 그린 줄도 같은 높이로 셈');
+    await p.evaluate(() => document.querySelector('.tree-item.is-folder[data-folder="목록시험/빈폴더시험"]').scrollIntoView({ block: 'center' }));
+    await p.click(F('목록시험/빈폴더시험'), { button: 'right' }); await p.waitForTimeout(120); await p.click('#menu .menu-item:has-text("폴더 삭제")'); await p.waitForTimeout(150);
+    await p.click('#modal-list .suggestion >> nth=0'); await p.waitForTimeout(400);
+    await p.evaluate(() => fluorite.runCommand('file:trash')); await p.waitForTimeout(200); await p.keyboard.type('빈폴더'); await p.waitForTimeout(150);
+    await p.click('#modal-list .suggestion:has-text("모두 되살리기")'); await p.waitForTimeout(400);
+    assert.ok(await p.evaluate(() => fluorite.files().has('목록시험/빈폴더시험/이름만.md') && fluorite.files().has('목록시험/빈폴더시험/글.md')), '빈 노트도 되살아남');
+    ok('파일 목록: 빈 곳 메뉴 · 빠르게 두 번 누르기 · 붙어 있던 폴더 접기 · 긴 목록에서 현재 노트 보기, 휴지통에서 폴더 이름으로 찾아 빈 노트까지 되살리기');
+  }
+  // 읽기 보기 찾기: 서식이 섞인 글 · 루비 · NFD · 줄 나눔 · 접힌 제목과 콜아웃 속
+  {
+    await p.evaluate(async () => {
+      await fluorite.createFile('찾기 시험.md', ['이것은 **굵은** 글자', '', '{螢石|형석} 은 돌', '', '앞줄<br>뒷줄', '', '맥에서 한글 **메모**'.normalize('NFD') + ' 끝', '', '## 접을 곳', '', '### 안쪽', '', '숨은 낱말', '', '## 다음', '', '> [!note]- 접힌', '> 콜아웃 속 낱말'].join('\n'));
+      fluorite.open('찾기 시험.md'); fluorite.runCommand('view:read');
+    });
+    await p.waitForTimeout(300);
+    await p.evaluate(() => fluorite.runCommand('editor:find')); await p.waitForTimeout(80);
+    const find = async (q) => { await p.keyboard.press('Control+a'); await p.keyboard.type(q); await p.waitForTimeout(100); return p.$eval('.preview-find-count', (x) => x.textContent); };
+    const got = {}; for (const q of ['굵은 글자', '螢石', '형석', '앞줄뒷줄', '한글 메모 끝', '낱말']) got[q] = await find(q);
+    assert.deepStrictEqual(got, { '굵은 글자': '1 / 1', '螢石': '1 / 1', '형석': '1 / 1', '앞줄뒷줄': '없음', '한글 메모 끝': '1 / 1', '낱말': '1 / 2' });
+    await p.evaluate(() => { for (const t of ['안쪽', '접을 곳']) [...document.querySelectorAll('#preview h2, #preview h3')].find((x) => x.textContent.includes(t)).querySelector('.heading-fold').click(); }); await p.waitForTimeout(300);
+    await find('낱말'); const shown = [];
+    for (let i = 0; i < 2; i++) { await p.keyboard.press('Enter'); await p.waitForTimeout(120); shown.push(await p.evaluate(() => [...CSS.highlights.get('fl-find-cur')][0].getBoundingClientRect().height > 0)); }
+    assert.deepStrictEqual(shown, [true, true], '접힌 제목 · 콜아웃 속이면 펼쳐서 간다');
+    await p.keyboard.press('Escape'); await p.evaluate(() => fluorite.runCommand('view:edit'));
+    ok('읽기 보기 찾기: 서식이 섞인 글 · 루비 · NFD · 줄 나눔, 접힌 제목과 콜아웃은 펼쳐서');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

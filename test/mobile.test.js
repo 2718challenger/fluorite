@@ -554,6 +554,27 @@ function fakeCapacitor(opts) {
     ok('휴대폰 검색: 결과를 눌러도 키보드가 올라오지 않고 찾은 줄이 화면에, 읽기 보기에서 찾기 막대');
   }
 
+  // 20. 가로 휴대폰 · 깊은 폴더: 위에 붙는 폴더 이름은 세 줄까지 – 지금 노트를 가리지 않는다. 빈 곳을 길게 눌러도 메뉴
+  {
+    const m = await page({ land: true });
+    await m.p.evaluate(async () => { for (let i = 0; i < 40; i++) await fluorite.createFile('1단/2단/3단/4단/5단/6단/7단/8단/노트 ' + i + '.md', '노트', { batch: i < 39 }); fluorite.open('1단/2단/3단/4단/5단/6단/7단/8단/노트 20.md'); fluorite.runCommand('explorer:reveal'); });
+    await m.p.waitForTimeout(500);
+    const deep = await m.p.evaluate(() => {
+      const t = document.querySelector('#tree'), r = t.getBoundingClientRect(), b = t.querySelector('.is-active').getBoundingClientRect();
+      const c = document.elementFromPoint(b.left + 70, b.top + b.height / 2);
+      return { 가림: Math.round(Math.max(...[...t.querySelectorAll('.is-folder.is-open')].map((x) => x.getBoundingClientRect()).filter((x) => x.top < r.bottom).map((x) => x.bottom)) - r.top), 보임: !!(c && c.closest('.is-active')) };
+    });
+    assert.ok(deep.가림 <= 120 && deep.보임, '깊은 폴더 ' + JSON.stringify(deep));
+    await m.p.evaluate(() => fluorite.runCommand('explorer:collapse')); await m.p.waitForTimeout(300);
+    const tb = await (await m.p.$('#tree')).boundingBox(), cdp = await m.ctx.newCDPSession(m.p);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tb.x + 100, y: tb.y + tb.height - 8 }] }); await m.p.waitForTimeout(650);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await m.p.waitForTimeout(200);
+    assert.deepStrictEqual(await m.p.$$eval('#menu .menu-item', (b) => b.map((x) => x.textContent.trim())), ['새 노트', '새 폴더'], '빈 곳을 길게 누르면');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('가로 휴대폰 · 8단 폴더: 붙은 폴더 이름이 지금 노트를 가리지 않음, 빈 곳 길게 누르기 메뉴');
+  }
+
   console.log('  페이지 오류 없음');
   await b.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

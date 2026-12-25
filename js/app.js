@@ -1033,8 +1033,9 @@
 
   const trash = {
     async put(path, content, group) {
-      if (!content || !content.trim()) return;   // 빈 노트는 남기지 않는다
-      const rec = { vault: sideKey(), path, content, deletedAt: Date.now() };
+      // 빈 노트는 남기지 않는다 – 폴더째 지울 때는 남긴다 (이름만 적어 둔 노트가 사라져 “모두 되살리기” 를 해도 덜 돌아왔다)
+      if (!group && (!content || !content.trim())) return;
+      const rec = { vault: sideKey(), path, content: content || '', deletedAt: Date.now() };
       if (group) rec.group = group;                // 폴더째 지운 노트들 – 휴지통에서 한 번에 되살린다
       await side.tx('trash', 'readwrite', (os) => { os.add(rec); });
     },
@@ -1180,11 +1181,11 @@
       emptyText: '휴지통이 비었습니다. 지운 노트는 ' + TRASH_DAYS + '일 동안 여기에 남습니다.',
       help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
       items: (q) => {
-        // 폴더째 지운 노트는 찾는 말이 없을 때 한 줄로 묶어 보인다 (노트 수백 개가 목록을 덮지 않게)
+        // 폴더째 지운 노트는 한 줄로 묶어 보인다 (노트 수백 개가 목록을 덮지 않게). 찾는 말이 있으면 폴더 이름이 맞는 묶음과, 이름이 맞는 노트를 낱개로
         const groups = new Map();
-        if (!q.trim()) for (const r of list) if (r.group) { const g = groups.get(r.group) || []; g.push(r); groups.set(r.group, g); }
-        const grouped = [...groups.values()].filter((g) => g.length > 1);
-        const inGroup = new Set(grouped.flat());
+        for (const r of list) if (r.group) { const g = groups.get(r.group) || []; g.push(r); groups.set(r.group, g); }
+        const grouped = [...groups.values()].filter((g) => g.length > 1 && (!q.trim() || fuzzy(q, g[0].group.split('\u0000')[0])));
+        const inGroup = new Set(q.trim() ? [] : grouped.flat());
         const groupRows = grouped.map((g) => {
           const folder = g[0].group.split('\u0000')[0];
           const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - g[0].deletedAt) / DAY));
@@ -2718,22 +2719,62 @@
   /* 찾은 낱말을 잠깐 칠한다 – 검색 결과를 눌러 그 줄로 갔을 때 어디인지 보이게
    *   CSS Highlight API(글자 모양을 바꾸지 않는 칠)로, 없으면 그 줄 전체를 잠깐 */
   const canHighlight = () => typeof CSS !== 'undefined' && !!CSS.highlights && typeof Highlight === 'function';
+  // 문단 · 목록 칸 · 표 칸 같은 블록마다 글자 노드를 이어 붙여 찾는다 – 노드마다 찾으면 “**굵은** 글자” 처럼 서식이 섞인 글을 못 찾는다
+  const FIND_BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, td, th, dt, dd, pre, blockquote, summary, figcaption, div, .cm-line';
+  // NFD(맥) 글: 글자 뭉치마다 NFC 로 모으고, 모은 글자가 원래 어디였는지 기억한다
+  function foldText(raw) {
+    const low = raw.toLowerCase();
+    if (low.length === raw.length && raw.normalize('NFC') === raw) return { s: low, at: null };
+    let out = ''; const at = [];
+    const re = /[^\u0300-\u036f\u1160-\u11ff][\u0300-\u036f\u1160-\u11ff]*|[\u0300-\u036f\u1160-\u11ff]+/g;
+    for (let m; (m = re.exec(raw));) {
+      const c = m[0].normalize('NFC').toLowerCase();
+      for (let i = 0; i < c.length; i++) at.push([m.index, m.index + m[0].length]);
+      out += c;
+    }
+    return { s: out, at };
+  }
   function textRanges(root, terms, limit = 1000) {
     const out = [];
-    const want = terms.map((t) => t.normalize('NFC').toLowerCase()).filter(Boolean);
+    const want = [...new Set(terms.map((t) => t.normalize('NFC').toLowerCase()).filter(Boolean))];
     if (!root || !want.length) return out;
-    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.parentElement && n.parentElement.closest('.katex-mathml, script, style, .preview-find') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
-    });
-    for (let n = tw.nextNode(); n && out.length < limit; n = tw.nextNode()) {
-      const raw = n.nodeValue;
-      const s = raw.normalize('NFC').toLowerCase();
-      if (s.length !== raw.length) continue;          // NFD 글자는 자리가 어긋난다 – 칠하지 않는다
+    let parts = [], text = '', block = null;
+    const spot = (i, end) => {            // 이어 붙인 글의 i 번째 → (글자 노드, 자리)
+      let lo = 0, hi = parts.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (parts[mid].from <= i) lo = mid; else hi = mid - 1; }
+      const q = parts[lo], k = i - q.from;
+      return [q.node, q.at ? q.at[k][end ? 1 : 0] : k + (end ? 1 : 0)];
+    };
+    const flushBlock = () => {
       for (const t of want) {
-        for (let i = s.indexOf(t); i >= 0 && out.length < limit; i = s.indexOf(t, i + t.length)) {
-          const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + t.length); out.push(r);
+        for (let i = text.indexOf(t); i >= 0 && out.length < limit; i = text.indexOf(t, i + t.length)) {
+          const r = document.createRange(), a = spot(i, false), z = spot(i + t.length - 1, true);
+          r.setStart(a[0], a[1]); r.setEnd(z[0], z[1]); out.push(r);
         }
       }
+      parts = []; text = '';
+    };
+    const add = (n) => { const f = foldText(n.nodeValue); if (!f.s) return; parts.push({ node: n, from: text.length, at: f.at }); text += f.s; };
+    const readings = [];                  // 루비의 읽기(rt)는 본문 사이에 끼지 않게 따로 찾는다
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (n) => {
+        if (n.nodeType === 3) return NodeFilter.FILTER_ACCEPT;
+        if (n.matches('.katex-mathml, script, style, .preview-find, .heading-fold, rp')) return NodeFilter.FILTER_REJECT;
+        if (n.localName === 'rt') { readings.push(n); return NodeFilter.FILTER_REJECT; }
+        return n.localName === 'br' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      }
+    });
+    for (let n = tw.nextNode(); n && out.length < limit; n = tw.nextNode()) {
+      if (n.nodeType === 1) { flushBlock(); continue; }                 // <br> 은 줄을 나눈다
+      const b = n.parentElement && n.parentElement.closest(FIND_BLOCK);
+      if (b !== block) { flushBlock(); block = b; }
+      add(n);
+    }
+    flushBlock();
+    for (const rt of readings) {
+      if (out.length >= limit) break;
+      for (const n of rt.childNodes) if (n.nodeType === 3) add(n);
+      flushBlock();
     }
     return out.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
   }
@@ -2764,6 +2805,7 @@
 
   /* 읽기 보기에서 찾기 – 편집 화면은 CodeMirror 찾기 막대, 읽기 보기(휴대폰에서 많이 쓴다)에는 없었다 */
   let pfind = null;
+  const FIND_MAX = 5000;
   function openPreviewFind() {
     if (!pfind) {
       const bar = document.createElement('div');
@@ -2798,12 +2840,9 @@
   function previewFindRun(reset) {
     if (!pfind || pfind.bar.hidden) return;
     const q = pfind.input.value.trim();
-    pfind.ranges = q ? textRanges(el.preview, [q]) : [];
+    pfind.ranges = q ? textRanges(el.preview, [q], FIND_MAX) : [];
     if (reset) {
-      // 지금 화면에 보이는 곳부터
-      const top = el.previewPane.getBoundingClientRect().top;
-      const k = pfind.ranges.findIndex((r) => r.getBoundingClientRect().top >= top + 40);
-      pfind.i = k < 0 ? 0 : k;
+      pfind.i = firstShown(pfind.ranges);
     } else pfind.i = Math.min(pfind.i, Math.max(0, pfind.ranges.length - 1));
     previewFindShow(reset);
   }
@@ -2812,15 +2851,50 @@
     pfind.i = (pfind.i + d + pfind.ranges.length) % pfind.ranges.length;
     previewFindShow(true);
   }
+  // 지금 화면에 보이는 곳부터의 첫 번째 (접힌 제목 · 콜아웃 속은 건너뛴다 – 다음으로 넘기면 펼쳐서 간다)
+  //   찾은 곳마다 자리를 재지 않는다: 긴 문서는 화면 밖 블록의 배치를 미뤄 두어(content-visibility), 재는 만큼 배치를 새로 해 몇 초가 걸렸다
+  function firstShown(ranges) {
+    const top = el.previewPane.getBoundingClientRect().top + 40;
+    const at = Array.from(el.preview.children).find((k) => { const r = k.getBoundingClientRect(); return r.height && r.bottom > top; });
+    const open = (r) => { const e = r.startContainer.parentElement; return !e.closest('.fl-fold-hidden, details:not([open]) > :not(summary)'); };
+    let first = -1;
+    for (let i = 0; i < ranges.length; i++) {
+      const node = ranges[i].startContainer;
+      const inside = at && at.contains(node);
+      const after = at && (inside || (at.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+      if (after || first < 0) {
+        if (!open(ranges[i])) continue;
+        if (first < 0) first = i;
+        if (after && (!inside || ranges[i].getBoundingClientRect().top >= top)) return i;
+      }
+    }
+    return Math.max(0, first);
+  }
+  // 접힌 콜아웃 · 접힌 제목 속이면 펼친다
+  function revealInPreview(node) {
+    const from = node.nodeType === 1 ? node : node.parentElement;
+    for (let d = from && from.closest('details:not([open])'); d; d = d.parentElement && d.parentElement.closest('details:not([open])')) d.open = true;
+    const top = Array.from(el.preview.children).find((k) => k.contains(from));
+    if (!top || !top.classList.contains('fl-fold-hidden')) return;
+    let lv = 7;                                          // 위로 올라가며 이 자리를 접고 있는 제목만
+    for (let h = top; h && lv > 1; h = h.previousElementSibling) {
+      if (!/^H[1-6]$/.test(h.tagName) || h === top && !h.classList.contains('fl-fold-hidden')) continue;
+      const l = +h.tagName[1];
+      if (h !== top && l < lv && h.classList.contains('is-folded')) toggleHeadingFold(h, false);
+      lv = Math.min(lv, l);
+    }
+    applyHeadingFolds();
+  }
   function previewFindShow(scroll) {
     const n = pfind.ranges.length, q = pfind.input.value.trim();
-    pfind.count.textContent = !q ? '' : n ? (pfind.i + 1) + ' / ' + n + (n >= 1000 ? '+' : '') : '없음';
+    pfind.count.textContent = !q ? '' : n ? (pfind.i + 1) + ' / ' + n + (n >= FIND_MAX ? '+' : '') : '없음';
     pfind.bar.classList.toggle('is-none', !!q && !n);
     if (canHighlight()) {
       if (n) { CSS.highlights.set('fl-find', new Highlight(...pfind.ranges)); CSS.highlights.set('fl-find-cur', new Highlight(pfind.ranges[pfind.i])); }
       else { CSS.highlights.delete('fl-find'); CSS.highlights.delete('fl-find-cur'); }
     }
     if (!n || !scroll) return;
+    if (!pfind.ranges[pfind.i].getBoundingClientRect().height) revealInPreview(pfind.ranges[pfind.i].startContainer);
     const r = pfind.ranges[pfind.i].getBoundingClientRect(), pr = el.previewPane.getBoundingClientRect();
     const barH = pfind.bar.offsetHeight + 12;
     if (r.top < pr.top + barH || r.bottom > pr.bottom - 20) el.previewPane.scrollTop += r.top - pr.top - Math.max(barH, el.previewPane.clientHeight / 3);
@@ -4518,7 +4592,7 @@
     const n = el.tree.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(folder) + '"]');
     if (!n) return;
     treeTarget = { folder }; markTreeTarget();
-    n.scrollIntoView({ block: 'nearest' });
+    n.scrollIntoView({ block: 'nearest' });          // 위에 붙은 폴더 이름에 가리지 않게: css 의 scroll-padding-top
     n.classList.add('is-flash'); setTimeout(() => n.classList.remove('is-flash'), 1200);
   }
   // 오늘의 노트 경로 (없으면 만든다) → Promise<경로>
@@ -7081,10 +7155,18 @@
       saveSettings();
       const kids = item.nextElementSibling && item.nextElementSibling.classList.contains('tree-children') ? item.nextElementSibling : null;
       const redraw = () => {
+        // 접히는 동안(110ms) 다시 눌러 뒤집혔으면 앞의 것은 그만둔다 – 펼쳐 놓고 접힌 모양으로 남았다
+        if (settings.collapsed.includes(f) === opening) return;
+        el.tree._html = null;             // 접는 애니메이션이 목록을 직접 고쳤으므로 같은 내용이어도 다시 만든다
         renderTree();
-        if (!animOn()) return;
         const it = el.tree.querySelector('.tree-item.is-folder[data-folder="' + CSS.escape(f) + '"]');
         if (!it) return;
+        if (!opening) {
+          // 위에 붙어 있던 폴더를 접으면 그 폴더는 원래 자리(한참 위)로 돌아가 화면에서 사라진다 → 눌렀던 자리에 보이게
+          const up = el.tree.getBoundingClientRect().top + Math.min(+it.style.getPropertyValue('--depth') || 0, 2) * it.offsetHeight - it.getBoundingClientRect().top;
+          if (up > 0) el.tree.scrollTop -= up;
+        }
+        if (!animOn()) return;
         // 화살표가 돌아가도록 이전 상태에서 시작
         it.classList.toggle('is-open', !opening);
         void it.offsetWidth;
@@ -7193,15 +7275,16 @@
     treeMenu(e.target.closest('.tree-item'), e.clientX, e.clientY);
   });
   /* 손가락: 목록을 길게 누르면 같은 메뉴 (아이폰 Safari · 홈 화면 앱은 길게 눌러도 contextmenu 가 오지 않는다) */
-  let treeLongPressAt = 0, treePress = null;
+  let treeLongPressAt = 0, treePress = null, treeMenuTouch = false;
   el.tree.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) { treePress = null; return; }
+    treeMenuTouch = false;
+    if (e.touches.length !== 1) { cancelPress(); return; }
     const t = e.touches[0];
     const item = e.target.closest('.tree-item');
     clearTimeout(treePress && treePress.timer);
     treePress = { x: t.clientX, y: t.clientY, item, timer: setTimeout(() => {
       if (!treePress) return;
-      treeLongPressAt = Date.now();
+      treeLongPressAt = Date.now(); treeMenuTouch = true;
       try { if (navigator.vibrate) navigator.vibrate(12); } catch (err) { /* 그대로 */ }
       treeMenu(treePress.item, treePress.x, treePress.y);
       treePress = null;
@@ -7215,13 +7298,13 @@
   }, { passive: true });
   el.tree.addEventListener('touchend', (e) => {
     cancelPress();
-    if (Date.now() - treeLongPressAt < 700) e.preventDefault();       // 메뉴를 연 손가락을 뗄 때 노트가 열리지 않게
+    if (treeMenuTouch) { treeMenuTouch = false; e.preventDefault(); }       // 메뉴를 연 손가락을 뗄 때 노트가 열리지 않게
   });
   el.tree.addEventListener('touchcancel', cancelPress, { passive: true });
   el.tree.addEventListener('dragstart', cancelPress);
   function treeMenu(item, x, y) {
     if (!item) {
-      showMenu(e.clientX, e.clientY, [
+      showMenu(x, y, [
         { title: '새 노트', icon: 'file-plus', run: () => newNote('') },
         { title: '새 폴더', icon: 'folder-plus', run: () => newFolder('') }
       ]);

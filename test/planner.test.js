@@ -39,6 +39,17 @@ const fs = require('fs');
     const got = ['10', '-15', '+1:30', '90분', '1시간', '1시간 30분', '-0:20', 'abc'].map((s) => P.parseMinutes(s));
     assert.deepStrictEqual(got, [10, -15, 90, 90, 60, 90, -20, null]);
   });
+  t('전각 물결 ～ 〜 · 빼기 기호 − · 전각 숫자', () => {
+    for (const w of ['～', '〜']) { const m = mk(['9:00' + w + '10:00', w + '11:00']); assert.strictEqual(P.isPlanner(m), true, w); P.shiftTimes(m, 30); assert.strictEqual(col(m), '9:30' + w + '10:30 ' + w + '11:30'); assert.strictEqual(P.readTimes(m).rows[1].start, 630, w + ' 는 앞 행 끝부터'); }
+    assert.deepStrictEqual(['−30', '２０', '−1:30'].map((s) => P.parseMinutes(s)), [-30, 20, -90]);
+  });
+  t('일부만 취소선인 칸을 끝낸 일로', () => {
+    const m = mk(['9:00~10:00', '~11:00']); m.body[0][1] = '~~가~~ 나'; m.body[1][1] = '~~가~~ 나 ~~다~~';
+    assert.deepStrictEqual([P.isDone(m, 0), P.isDone(m, 1)], [false, false]);
+    P.toggleDone(m, 0); P.toggleDone(m, 1);
+    assert.deepStrictEqual(m.body.map((r) => r[1]), ['~~가 나~~', '~~가 나 다~~']);
+    P.toggleDone(m, 0); assert.strictEqual(m.body[0][1], '가 나');
+  });
   t('다음 시간 행', () => {
     let m = mk(pic); P.addRow(m);
     assert.strictEqual(m.body[m.body.length - 1][0], '~1:40');
