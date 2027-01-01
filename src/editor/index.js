@@ -1214,6 +1214,13 @@ const phrases = EditorState.phrases.of({
 /* ------------------------------------------------------------------
  * 편집기 만들기
  * ------------------------------------------------------------------ */
+// 초점이 편집기에 없는데 온 편집 사건은 막는다
+function outOfFocus(e, view) {
+  if (view.dom.contains(view.root.activeElement)) return false;
+  e.preventDefault();
+  return true;
+}
+
 export function create(opts) {
   const o = Object.assign({
     livePreview: true,
@@ -1375,6 +1382,8 @@ export function create(opts) {
       if (u.docChanged && !silent && currentPath != null) o.onChange(currentPath, u.state.doc.toString());
       if (u.selectionSet && !u.docChanged && o.onSelection) o.onSelection(u.state.selection.main);
     }),
+    // 초점이 편집기 밖(떠 있는 창의 단추 · 파일 목록)인데도 Chrome 은 Ctrl+Z 를 “마지막에 고친 글”로, Ctrl+X 를 고른 자리가 남은 글로 보낸다 – 보지 않는 노트가 바뀌었다
+    Prec.highest(EditorView.domEventHandlers({ beforeinput: outOfFocus, cut: outOfFocus })),
     EditorView.domEventHandlers({
       // 그림 붙여넣기 · 파일 끌어다 놓기 → 앱이 보관함에 저장하고 ![[…]] 를 넣는다
       paste(e, view) {
@@ -1441,11 +1450,24 @@ export function create(opts) {
 
   const view = new EditorView({ parent: o.parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
 
+  // 상태를 통째로 갈아 끼운다 (노트 바꾸기)
+  //   안드로이드 크롬 · 웹뷰에서는 자판과 EditContext 로 글을 주고받는데, view.setState 는 그 안의 글 · 커서를 앞 노트 것으로 둔다
+  //   → 노트를 바꾸고 화면을 짚지 않은 채 치면 글자가 사라지거나 엉뚱한 자리에 들어갔고, 자판은 앞 노트의 글을 보고 낱말을 고쳤다
+  //   떼면서 치던 글자(조합)를 끝내고, 새 글로 맞춘 다음 다시 붙인다
+  const setState = (state) => {
+    const ec = view.observer && view.observer.editContext, dom = view.contentDOM;
+    if (ec) dom.editContext = null;
+    view.setState(state);
+    if (!ec) return;
+    ec.composing = ec.pendingContextChange = null;
+    ec.reset(view.state);
+    if (view.state.facet(EditorView.editable)) dom.editContext = ec.editContext;
+  };
   // 편집기를 비운다 – 닫거나 다시 잠근 노트의 글이 화면 뒤에 남지 않게
   const blank = () => {
     currentPath = null;
     silent = true;
-    view.setState(EditorState.create({ doc: '', extensions: extensions() }));
+    setState(EditorState.create({ doc: '', extensions: extensions() }));
     silent = false;
   };
   const api = {
@@ -1459,11 +1481,11 @@ export function create(opts) {
       let st = states.get(path);
       silent = true;
       if (st) {
-        view.setState(st);
+        setState(st);
         const old = st.doc.toString();
         if (old !== text) view.dispatch({ changes: textChanges(old, text), annotations: Transaction.addToHistory.of(false) });
       } else {
-        view.setState(EditorState.create({ doc: text, extensions: extensions() }));
+        setState(EditorState.create({ doc: text, extensions: extensions() }));
       }
       // 새 상태는 포커스를 모른다 – 편집기에 포커스가 있는 채로 노트를 바꾸면(링크 클릭 등) 알려 줘야 커서 줄이 원문으로 보인다
       if (view.state.field(focusField, false) !== view.hasFocus) view.dispatch({ effects: setFocus.of(view.hasFocus) });

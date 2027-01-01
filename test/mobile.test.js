@@ -629,7 +629,7 @@ function fakeCapacitor(opts) {
     assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'Study/글.md': two }, '공간이 생기면 저절로');
 
     await fail({ write: 'half' }); await put('\n쓰는 도중에 꺼짐'); await m.p.waitForTimeout(700); await reopen();
-    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': two }, two], '반만 쓴 임시 파일은 버리고 앞의 글이 남는다');
+    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': two + '\n쓰는 도중에 꺼짐' }, two + '\n쓰는 도중에 꺼짐'], '반만 쓴 임시 파일은 버리고, 따로 적어 둔 글로 마저 쓴다');
     // 다 쓴 임시 파일을 제자리로 옮기는 사이에 꺼짐 – 옛 파일은 이미 지워졌다
     await m.p.evaluate((R) => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs[R + 'Study/글.md.fluorite-tmp'] = Object.assign({}, fs[R + 'Study/글.md'], { data: '새로 쓴 판' }); delete fs[R + 'Study/글.md']; localStorage.setItem('__fakefs', JSON.stringify(fs)); }, R); await reopen();
     assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': '새로 쓴 판' }, '새로 쓴 판'], '임시 파일에서 되살린다');
@@ -731,6 +731,26 @@ function fakeCapacitor(opts) {
     assert.deepStrictEqual(m.errs, []);
     await m.ctx.close();
     ok('좁은 화면: 설정 분류 줄은 보던 자리에, 찾기 막대 세 줄, 그래프는 이름까지 화면 안 · 가만히 있으면 쉼');
+  }
+
+  // 25. 안드로이드의 글 넣기(EditContext): 노트를 바꾼 직후 화면을 짚지 않고 친 글자도 그 노트의 커서 자리에, 창을 열면 자판이 내려가고 닫아도 튀어 오르지 않음
+  {
+    const m = await page(), doc = () => m.p.evaluate(() => fluorite.editor.view.state.doc.toString());
+    const ime = () => m.p.evaluate(() => { const c = fluorite.editor.view.contentDOM.editContext; return c ? [c.text, c.selectionStart, c.selectionEnd] : null; });
+    await m.p.evaluate(async () => { await fluorite.createFile('긴 글.md', '하나 둘 셋 넷 다섯 여섯 일곱'); await fluorite.createFile('짧은 글.md', '가나'); fluorite.open('긴 글.md'); fluorite.runCommand('view:edit'); });
+    await m.p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); }); await m.p.keyboard.type('끝'); await m.p.waitForTimeout(80);
+    assert.deepStrictEqual(await ime(), ['하나 둘 셋 넷 다섯 여섯 일곱끝', 18, 18]);
+    await m.p.evaluate(() => fluorite.open('짧은 글.md')); await m.p.waitForTimeout(150); assert.deepStrictEqual(await ime(), ['가나', 0, 0], '자판이 아는 글도 새 노트로');
+    await m.p.keyboard.type('다라'); await m.p.waitForTimeout(80); assert.strictEqual(await doc(), '다라가나', '바꾸자마자 친 글자');
+    await m.p.evaluate(() => fluorite.open('긴 글.md')); await m.p.waitForTimeout(150); await m.p.keyboard.type('!'); await m.p.waitForTimeout(80); assert.strictEqual(await doc(), '하나 둘 셋 넷 다섯 여섯 일곱끝!', '돌아오면 쓰던 자리에');
+    for (const id of ['ink:new', 'app:settings', 'study:open', 'graph:open']) {
+      await m.p.evaluate(() => fluorite.editor.view.focus()); await m.p.evaluate((c) => fluorite.runCommand(c), id); await m.p.waitForTimeout(200);
+      assert.ok(!(await m.p.evaluate(() => document.activeElement.isContentEditable)), id + ': 자판이 내려감'); await fire(m.p, 'backButton'); await m.p.waitForTimeout(200);
+      assert.ok(!(await m.p.evaluate(() => document.activeElement.isContentEditable)), id + ': 닫아도 자판이 튀어 오르지 않음');
+    }
+    assert.strictEqual(await doc(), '하나 둘 셋 넷 다섯 여섯 일곱끝!'); assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('안드로이드 글 넣기: 노트를 바꾼 직후 친 글자도 그 노트에, 창을 여닫아도 자판이 튀지 않음');
   }
 
   console.log('  페이지 오류 없음');

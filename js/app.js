@@ -913,14 +913,15 @@
       : settings.attachmentLocation === 'noteSub' ? [folderOf(notePath), sub || '첨부'].filter(Boolean).join('/')
       : sub;
   }
-  async function attachFiles(list, pos, pasted) {
-    if (!current) { notice('먼저 노트를 여세요.'); return; }
+  async function attachFiles(list, pos, pasted, E = ed()) {
+    const path = E === editor ? current : E.path;          // 붙여 넣은 창의 노트
+    if (!path) { notice('먼저 노트를 여세요.'); return; }
     if (!vault.writeBinary) {
       notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000);
       return;
     }
-    const note = files.get(current), before = noteText(current), noteName = baseName(current);
-    const where = attachDirFor(current), start = pos == null ? editor.view.state.selection.main.head : pos;
+    const note = files.get(path), before = noteText(path), noteName = baseName(path);
+    const where = attachDirFor(path), start = pos == null ? E.view.state.selection.main.head : pos;
     const inserts = [];
     let shrunk = 0;
     for (const f of list) {
@@ -946,16 +947,17 @@
       inserts.push('![[' + (dup ? rel : base) + ']]');
     }
     if (!inserts.length) return;
-    const target = files.get(current) === note ? current : (Array.from(files).find(([, f]) => f === note) || [])[0];
+    const target = files.get(path) === note ? path : (Array.from(files).find(([, f]) => f === note) || [])[0];
     if (!target) { notice('첨부 파일은 보관함에 넣었지만, 넣을 노트가 없어졌습니다: ' + inserts.join(' '), 7000); return; }
     const text = inserts.join('\n'), now = noteText(target);
     // 저장하는 동안 더 쓴 글만큼 자리를 옮긴다
     let at = start;
     for (const c of FluoriteText.changes(before, now)) if (c.from <= start) at += c.insert.length - (Math.min(c.to, start) - c.from);
     at = Math.max(0, Math.min(at, now.length));
-    if (editor.path === target) {
-      editor.view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
-      editor.focus();
+    const into = [E, editor, sideEditor].find((x) => x && x.path === target);
+    if (into) {
+      into.view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+      if (!touchScreen() && !topLayer()) into.focus();          // 손가락 화면: 손글씨를 넣은 뒤 자판이 튀어 오르지 않게
     } else setNoteText(target, now.slice(0, at) + text + now.slice(at));
     memoMap.clear();
     notice((inserts.length === 1 ? '첨부했습니다: ' + inserts[0] : '파일 ' + inserts.length + '개를 첨부했습니다.') + (shrunk ? ' (큰 그림은 긴 변 ' + (settings.pasteMaxSize == null ? 1920 : settings.pasteMaxSize) + 'px 로 줄임)' : ''));
@@ -963,13 +965,18 @@
 
   /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
   const assetBust = new Map();      // 다시 쓴 첨부(손글씨 고치기) – 주소 뒤에 ?v= 를 붙여 낡은 그림이 보이지 않게
+  // 상대 경로(img/그림.png)는 그 링크가 적힌 노트의 폴더부터 찾는다 – 옆 창 · 임베드 · 미리보기 창처럼 주 창의 노트가 아닐 때는 within 으로 정한다
+  let linkBase = null;
+  const baseNote = () => linkBase || current;
+  function within(path, fn) { const was = linkBase; linkBase = path; try { return fn(); } finally { linkBase = was; } }
   // 링크 → 보관함 안의 첨부 경로 (없으면 null)
   function findAsset(link) {
     if (!link || /^(https?:|data:|blob:|file:)/i.test(link)) return null;
     let rel;
     try { rel = decodeURI(link).replace(/^\.\//, ''); } catch (e) { rel = link; }
     const assets = vault.assets || new Map();
-    if (current) { const near = (folderOf(current) ? folderOf(current) + '/' : '') + rel; if (assets.has(near)) return near; }
+    const from = baseNote() && folderOf(baseNote()), near = (from ? from + '/' : '') + rel;
+    if (assets.has(near)) return near;
     if (assets.has(rel)) return rel;
     const name = rel.split('/').pop().toLowerCase();
     for (const p of assets.keys()) if (p.split('/').pop().toLowerCase() === name) return p;
@@ -1750,7 +1757,7 @@
         '<div class="study-body"></div>' +
         '<div class="history-foot">노트를 고친 분(分)과 글자 수를 이 기기에만 남깁니다. 설정 → 휴지통 · 노트 기록에서 끌 수 있습니다.</div></div>';
       document.body.appendChild(studyBox);
-      const close = () => hideNode(studyBox);
+      const close = () => { hideNode(studyBox); leaveLayer(studyBox); };
       studyBox.addEventListener('mousedown', (e) => { if (e.target === studyBox) close(); });
       studyBox.querySelector('.study-close').addEventListener('click', close);
       studyBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
@@ -1758,7 +1765,7 @@
         const cell = e.target.closest('[data-day]');
         if (cell) { renderStudy(cell.dataset.day); return; }
         const note = e.target.closest('[data-note]');
-        if (note && files.has(note.dataset.note)) { hideNode(studyBox); open(note.dataset.note); }
+        if (note && files.has(note.dataset.note)) { close(); open(note.dataset.note); }
       });
     }
     renderStudy(studyLog.dayKey(new Date()));
@@ -1766,7 +1773,7 @@
     // 좁은 화면에서는 잔디가 옆으로 넘친다 → 최근(오른쪽 끝)이 보이게. 숨긴 채로는 폭이 0 이라 보인 뒤에 민다
     const graph = studyBox.querySelector('.study-graph');
     graph.scrollLeft = graph.scrollWidth;
-    studyBox.querySelector('.study-close').focus({ preventScroll: true });
+    enterLayer(studyBox, studyBox.querySelector('.study-close'));
   }
   function renderStudy(selected) {
     const old = studyBox.querySelector('.study-graph'), keep = old ? old.scrollLeft : null;   // 날짜를 눌러 다시 그릴 때 보던 자리 그대로
@@ -1865,7 +1872,7 @@
   function closeHistory() {
     if (!historyBox || historyBox.hidden) return;
     hideNode(historyBox);
-    if (historyBox._focus && document.contains(historyBox._focus)) historyBox._focus.focus({ preventScroll: true });
+    leaveLayer(historyBox);
   }
   async function openHistory(path = current) {
     if (!path || !files.has(path)) return;
@@ -1880,7 +1887,7 @@
     b._secret = !!u;
     const cur = noteText(path);
     list = list.filter((r, i) => !(i === 0 && r.content === cur) || list.length === 1);   // 맨 위가 지금과 같으면 빼고
-    b._path = path; b._list = list; b._sel = 0; b._view = b._view || 'diff'; b._focus = document.activeElement;
+    b._path = path; b._list = list; b._sel = 0; b._view = b._view || 'diff';
     b.querySelector('.history-title').textContent = '노트 기록 – ' + baseName(path);
     b.querySelector('.history-int').textContent = String(Math.max(1, +settings.historyMinutes || 5));
     const L = b.querySelector('.history-list');
@@ -1901,7 +1908,8 @@
       b.querySelector('.history-restore').disabled = false;
     }
     showNode(b);
-    if (list.length) selectHistory(0); else b.querySelector('.history-close').focus();
+    enterLayer(b, b.querySelector('.history-item') || b.querySelector('.history-close'));
+    if (list.length) selectHistory(0);
   }
   function selectHistory(i) {
     const b = historyBox;
@@ -2238,11 +2246,10 @@
     b.querySelector('.pdf-page input').max = doc.numPages;
     b.querySelector('.pdf-pop').hidden = true;
     b.querySelector('.pdf-memo-box').hidden = true;
-    if (b.hidden) b._focus = document.activeElement;
     showNode(b);
     pdfLayout();
     pdfGo(page || 1);
-    b.querySelector('.pdf-pages').focus({ preventScroll: true });
+    enterLayer(b, b.querySelector('.pdf-pages'));
   }
   function closePdf() {
     if (!pdfBox || pdfBox.hidden) return;
@@ -2251,7 +2258,7 @@
     if (pdfState.doc) { try { pdfState.doc.destroy(); } catch (e) { /* 무시 */ } }
     pdfState.doc = null; pdfState.path = null; pdfState.pages = [];
     pdfBox.querySelector('.pdf-pages').innerHTML = '';
-    if (pdfBox._focus && document.contains(pdfBox._focus)) pdfBox._focus.focus({ preventScroll: true });
+    leaveLayer(pdfBox);
   }
   const pdfLink = (p, n) => '[[' + pdfName(p) + '#page=' + n + '|' + n + '쪽]]';
   // 형광펜(메모는 있으면) → 메모 노트 끝에 더한다
@@ -2398,6 +2405,7 @@
    * ------------------------------------------------------------------ */
   function open(path, { push = true, line = null, heading = null, newTab: inNewTab = false } = {}) {
     if (!files.has(path)) return;
+    usePane(false);
     if (inNewTab) { saveScroll(); tabs.splice(activeTab + 1, 0, newTabObj()); activeTab++; }
     saveScroll();
     const tb = tab();
@@ -2485,19 +2493,23 @@
     if (!sc) { sc = FluoriteSyntax.calcScope(doc.toString()); calcScopes.set(doc, sc); }
     return sc;
   }
+  // 그림이 든 글은 노트의 폴더에 따라 결과가 다르다 (폴더마다 img/그림.png 가 있을 때)
+  const hereKey = (src) => (src.includes('![') || /<img/i.test(src) ? folderOf(baseNote() || '') + '\u0001' + src : src);
+  // 그린 글에 적어 두는 첨부의 자리 (보관함 안의 경로 – 나중에 어느 노트에서 읽어도 같은 파일)
+  const assetName = (target) => findAsset(target.split('#')[0]) || target.split('#')[0];
   let embedDepth = 0;
   function renderEmbed(target, alias) {
     if (FluoriteSyntax.IMAGE_EXT.test(target.split('#')[0])) {
       // ![[그림.png|300]] 폭, ![[그림.png|300|설명]] · ![[그림.png|설명]] 그림 아래 설명
       const im = FluoriteSyntax.imageAlias(alias);
       const size = im.size;
-      const tag = '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(im.caption || target) + '" data-asset="' + escAttr(target.split('#')[0]) + '"' +
+      const tag = '<img src="' + escAttr(resolveAsset(target)) + '" alt="' + escAttr(im.caption || target) + '" data-asset="' + escAttr(assetName(target)) + '"' +
         (size ? ' width="' + size[0] + '"' + (size[1] ? ' height="' + size[1] + '"' : '') : '') + '>';
       return im.caption && settings.imageCaption !== false ? '<span class="fl-figure">' + tag + '<span class="fl-figcaption">' + esc(im.caption) + '</span></span>' : tag;
     }
     // 소리 · 영상 첨부 – 재생기로
     const media = /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(target.split('#')[0]) ? 'audio' : /\.(mp4|webm|mov|ogv|m4v)$/i.test(target.split('#')[0]) ? 'video' : '';
-    if (media) return '<' + media + ' class="media-embed" controls preload="metadata" src="' + escAttr(resolveAsset(target.split('#')[0])) + '" title="' + escAttr(alias || target) + '"></' + media + '>';
+    if (media) return '<' + media + ' class="media-embed" controls preload="metadata" src="' + escAttr(resolveAsset(target.split('#')[0])) + '" data-asset="' + escAttr(assetName(target)) + '" title="' + escAttr(alias || target) + '"></' + media + '>';
     if (PDF_RE.test(target.split('#')[0])) {
       return '<div class="markdown-embed pdf-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + flIcon('pdf', 15) + ' ' + esc(alias || target.split('#')[0].split('/').pop()) +
         (/#page=\d+/i.test(target) ? ' · ' + esc(target.split('#page=')[1]) + '쪽' : '') + ' <span class="pdf-embed-open">열기</span></div></div>';
@@ -2513,7 +2525,9 @@
     if (hash >= 0) text = sectionOf(text, target.slice(hash + 1));
     embedDepth++;
     let body;
-    try { body = md.render(text, { resolve: linkResolve, embed: renderEmbed, embedded: true }); } finally { embedDepth--; }
+    try {
+      body = within(path, () => { const html = md.render(text, { resolve: linkResolve, embed: renderEmbed, embedded: true }); return /<img/i.test(html) ? sanitize(html) : html; });
+    } finally { embedDepth--; }
     return '<div class="markdown-embed" data-href="' + escAttr(target) + '"><div class="markdown-embed-title">' + esc(alias || baseName(path)) +
       '</div><div class="markdown-embed-content">' + body + '</div></div>';
   }
@@ -2565,7 +2579,7 @@
     renderEmbed: (target, alias) => {
       const path = resolve(target.split('#')[0]);
       const stamp = path && files.get(path) ? files.get(path).mtime : 0;
-      return memo('e', target + '|' + alias + '|' + stamp, () => sanitize(renderEmbed(target, alias)));
+      return memo('e', target + '|' + alias + '|' + stamp + '|' + folderOf(baseNote() || ''), () => sanitize(renderEmbed(target, alias)));
     },
     renderMath: (tex, display, doc) => {
       // = 로 끝난 수식은 노트의 정의에 따라 답이 달라지므로, 보이는 정의까지 열쇠에 넣는다
@@ -2582,8 +2596,8 @@
         ? '<div class="fl-properties is-collapsed"><div class="fl-properties-title">속성 ' + fm.entries.length + '개 (숨김 · 누르면 편집)</div></div>'
         : sanitize(FluoriteSyntax.renderProperties(fm, { resolve: linkResolve })));
     },
-    renderInline: (src) => memo('i', src, () => sanitize(md.renderInline(src, { resolve: linkResolve }))),
-    renderBlock: (src) => memo('b', src, () => sanitize(md.render(src, { resolve: linkResolve, embed: renderEmbed }))),
+    renderInline: (src) => memo('i', hereKey(src), () => sanitize(md.renderInline(src, { resolve: linkResolve }))),
+    renderBlock: (src) => memo('b', hereKey(src), () => sanitize(md.render(src, { resolve: linkResolve, embed: renderEmbed }))),
     highlightColor: FluoriteSyntax.highlightColor,
     calloutInfo: FluoriteSyntax.calloutInfo,
     calloutIcon: FluoriteSyntax.calloutIconSvg,
@@ -2603,23 +2617,7 @@
     tableGrid: settings.tableGrid !== false,
     showMenu: (x, y, items) => showMenu(x, y, items),
     plannerItems: (grid, r) => plannerMenuItems({ model: grid.model, row: r == null || r < 1 ? null : r - 1, apply: (fn, focus) => grid.edit(fn, focus), grid }),
-    onChange(path, text) {
-      const f = files.get(path);
-      if (!f) return;
-      if (unlocked.has(path)) { lockedEdit(path, text); if (path === current) schedulePreview(); if (sideState && sideState.path === path) scheduleSide(); return; }
-      if (f.content !== text) { noteHistory.beforeEdit(path, f.content); studyLog.record(path, f.content, text); }
-      const hadDef = TEX_DEF_RE.test(f.content);
-      f.content = text;
-      f.mtime = Date.now(); stamp(f);
-      scheduleSave(path);
-      if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
-      // 수식 정의를 고치는 중이면 잠시 뒤 보관함의 정의를 다시 모은다
-      if (hadDef || TEX_DEF_RE.test(text)) { clearTimeout(texDefTimer); texDefTimer = setTimeout(() => { if (refreshTexMacros()) { editor.refresh && editor.refresh(); if (sideState) scheduleSide(); } }, 900); }
-      if (path === current && (!!rain) !== MATRIX_RE.test(text)) updateRain();
-      if (path === current) schedulePreview();
-      if (sideEditor) sideEditor.replaceText(path, text);
-      if (sideState && sideState.path === path) scheduleSide();
-    },
+    onChange: (path, text) => edited(path, text, sideEditor),
     onLink({ type, target, newTab: nt }) {
       if (type === 'internal') navigate(target, { newTab: nt || !!settings.linkNewTab });
       else openExternal(target);
@@ -2634,6 +2632,26 @@
     // 글자를 고르거나 풀면 상태 표시줄의 단어·글자 수를 고른 부분 기준으로 (잦은 호출은 묶는다)
     onSelection: (() => { let t = 0, was = false; return (r) => { const now = !r.empty; if (!now && !was) return; was = now; clearTimeout(t); t = setTimeout(renderStatus, 120); }; })()
   };
+  // 편집기에서 글이 바뀌었다 (주 창 · 옆 창이 같이 쓴다). other: 그 노트를 기억하고 있을 수 있는 다른 편집기
+  function edited(path, text, other) {
+    const f = files.get(path);
+    if (!f) return;
+    if (other) other.replaceText(path, text);
+    if (unlocked.has(path)) lockedEdit(path, text);
+    else {
+      if (f.content !== text) { noteHistory.beforeEdit(path, f.content); studyLog.record(path, f.content, text); }
+      const hadDef = TEX_DEF_RE.test(f.content);
+      f.content = text;
+      f.mtime = Date.now(); stamp(f);
+      scheduleSave(path);
+      if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
+      // 수식 정의를 고치는 중이면 잠시 뒤 보관함의 정의를 다시 모은다
+      if (hadDef || TEX_DEF_RE.test(text)) { clearTimeout(texDefTimer); texDefTimer = setTimeout(() => { if (refreshTexMacros()) { editor.refresh && editor.refresh(); if (sideState) scheduleSide(); } }, 900); }
+      if (path === current && (!!rain) !== MATRIX_RE.test(text)) updateRain();
+    }
+    if (path === current) schedulePreview();
+    if (sideState && sideState.path === path) scheduleSide();
+  }
   const editor = editorLib.create(editorOpts);
   // 두 번째 편집기(화면 나누기)에도 같은 설정이 가도록
   ['setOptions', 'setLivePreview', 'setAutoPair', 'refresh'].forEach((m) => {
@@ -2641,7 +2659,26 @@
     if (typeof orig !== 'function') return;
     editor[m] = function () { const r = orig.apply(editor, arguments); if (sideEditor && typeof sideEditor[m] === 'function') sideEditor[m].apply(sideEditor, arguments); return r; };
   });
-  const run = (name, ...args) => editor.run(name, ...args);
+  /* 화면을 나누었을 때 지금 글을 쓰는 쪽 – 마지막으로 누르거나 커서를 둔 창.
+   *   편집기 명령(단축키 · 팔레트 · / 메뉴) · 붙여 넣기 · 템플릿은 그 창의 노트에 먹는다 (예전에는 옆 창에서 누른 Ctrl+B · Ctrl+Z 가 왼쪽 노트를 바꿨다) */
+  let inSide = false;
+  const ed = () => (inSide && sideEditor && sideEditor.path ? sideEditor : editor);
+  const edPath = () => (ed() === editor ? current : sideEditor.path);
+  const inSideEl = (n) => !!sideEl && sideEl.contains(n);
+  function usePane(side) {
+    if (inSide === side || (!side && !sideEl.hidden && inSideEl(document.activeElement))) return;      // 커서가 옆 창에 있으면 옆 창을 쓰는 것이다
+    inSide = side;
+    if (sideEl) sideEl.classList.toggle('is-active', side);
+    renderStatus();
+  }
+  // 누른 곳 · 초점이 간 곳이 어느 창인가 (단추 · 상태 표시줄 · 사이드바 · 떠 있는 창은 쓰던 창을 바꾸지 않는다)
+  document.addEventListener('focusin', (e) => {
+    if (inSideEl(e.target)) usePane(true); else if (inSide && el.view.contains(e.target)) usePane(false);
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (inSideEl(e.target)) usePane(true); else if (inSide && e.target.closest('#view, .tab-bar')) setTimeout(() => usePane(false), 0);      // 초점이 옮겨 간 뒤에
+  }, true);
+  const run = (name, ...args) => ed().run(name, ...args);
   // 렌더 결과 기억 (오래된 것부터 지운다)
   function memo(kind, key, make) {
     const k = kind + '\u0000' + key;
@@ -2724,7 +2761,9 @@
       }
       // 보관함 안의 그림은 실제 위치로
       if (n.tagName === 'IMG' && n.getAttribute('src') && !/^(https?:|data:|blob:|file:)/i.test(n.getAttribute('src'))) {
-        n.setAttribute('src', resolveAsset(n.getAttribute('src')));
+        const src = n.getAttribute('src'), hit = findAsset(src);
+        if (hit && !n.dataset.asset) n.dataset.asset = hit;
+        n.setAttribute('src', resolveAsset(src));
       }
     });
     return t;
@@ -2774,20 +2813,24 @@
       el.preview.replaceChildren(sanitizeTemplate(md.renderer.render(tokens, md.options, env)).content);
       // 긴 문서: 화면 밖 블록은 배치 · 그리기를 미룬다 (수천 개 블록을 한꺼번에 배치하느라 몇 초씩 멈추던 것)
       el.preview.classList.toggle('is-long', el.preview.childElementCount > 300);
-      // 코드 블록: 복사 버튼, 강조가 아직 없으면 받아서 다시 그린다
-      $$('.fl-code', el.preview).forEach((b) => {
-        const btn = document.createElement('button');
-        btn.className = 'fl-code-copy';
-        btn.textContent = '복사';
-        b.appendChild(btn);
-      });
-      plannerDecorate(el.preview);
+      dressPreview(el.preview);
       if (pfind && !pfind.bar.hidden) previewFindRun(false);
+      // 강조가 아직 없는 코드 블록은 받아서 다시 그린다
       const path = current;
       if (settings.foldHeadings !== false) addHeadingFolds();
       warmCode(text).then((changed) => { if (changed && path === current) renderPreview(); });
     }
     renderRight();
+  }
+  // 그린 글에 덧붙이는 것: 코드 블록의 복사 단추 · 계획표 표시 (주 창 · 옆 창)
+  function dressPreview(root) {
+    $$('.fl-code', root).forEach((b) => {
+      const btn = document.createElement('button');
+      btn.className = 'fl-code-copy';
+      btn.textContent = '복사';
+      b.appendChild(btn);
+    });
+    plannerDecorate(root);
   }
   /* ```mermaid 다이어그램 – mermaid(5MB 남짓)는 다이어그램이 처음 보일 때만 불러온다 */
   let mermaidLoad = null, mermaidTheme = '', mermaidSeq = 0;
@@ -2833,10 +2876,13 @@
       for (const box of $$('.fl-mermaid:not([data-done])')) {
         box.dataset.done = '1';
         const srcEl = box.querySelector('.fl-mermaid-src');
-        const src = srcEl ? srcEl.textContent : '';
+        const src = srcEl ? srcEl.textContent : box.dataset.src || '';
         box.dataset.src = src;
-        try { box.innerHTML = await mermaidSvg(src, theme); box.classList.add('is-drawn'); }
-        catch (e) {
+        try {
+          const svg = await mermaidSvg(src, theme);
+          if (!box.dataset.done) continue;                 // 그리는 사이 테마가 바뀌었다 – 아래에서 다시 그린다
+          box.innerHTML = svg; box.classList.add('is-drawn');
+        } catch (e) {
           box.innerHTML = '<div class="fl-mermaid-error">다이어그램을 그리지 못했습니다: ' + esc(String(e.message || e).split('\n')[0]) + '</div><pre class="fl-mermaid-src">' + esc(src) + '</pre>';
         }
       }
@@ -2868,6 +2914,7 @@
       box.classList.remove('is-drawn');
       box.innerHTML = '<pre class="fl-mermaid-src">' + esc(src) + '</pre>';
     });
+    drawMermaid();                       // 위의 지켜보기는 새로 붙은 자리만 본다 – 여기서 부르지 않아 테마를 바꾸면 모두 원문으로 남았다
   }
 
   /* 내보내기용 그림: 다이어그램은 밝은 테마 SVG 로, Word·한글에는 PNG 그림으로 */
@@ -3042,13 +3089,13 @@
   const previewVisible = () => !!current && (settings.mode === 'read' || (settings.mode === 'split' && window.innerWidth > 900));
 
   /* 스크롤 동기화 / 이동 */
-  function previewBlocks() {
-    return $$('[data-line]', el.preview).filter((n) => n.parentElement === el.preview || n.parentElement.classList.contains('fl-block'));
+  function previewBlocks(root = el.preview) {
+    return $$('[data-line]', root).filter((n) => n.parentElement === root || n.parentElement.classList.contains('fl-block'));
   }
-  function previewTopFor(line) {
-    const blocks = previewBlocks();
+  function previewTopFor(line, root = el.preview, pane = el.previewPane) {
+    const blocks = previewBlocks(root);
     if (!blocks.length) return 0;
-    const base = el.previewPane.getBoundingClientRect().top - el.previewPane.scrollTop;
+    const base = pane.getBoundingClientRect().top - pane.scrollTop;
     let prev = null, next = null;
     for (const b of blocks) {
       const l = +b.dataset.line;
@@ -3620,12 +3667,13 @@
       view.k = k; view.x = r.width / 2 - (b.x0 + b.x1) / 2; view.y = r.height / 2 - (b.y0 + b.y1) / 2;
     };
     wrap.querySelector('.graph-close').addEventListener('click', closeGraph);
-    wrap.querySelector('.graph-local').addEventListener('change', (e) => { settings.graphLocal = e.target.checked; saveSettings(); openGraph(); });
+    wrap.querySelector('.graph-local').addEventListener('change', (e) => { settings.graphLocal = e.target.checked; saveSettings(); openGraph(); graph.wrap.querySelector('.graph-local').focus(); });
     const ro = new ResizeObserver(size);
     ro.observe(canvas);
     size();
     raf = requestAnimationFrame(tick);
     graph = { wrap, stop() { cancelAnimationFrame(raf); ro.disconnect(); N.forEach((n) => graphPos.set(n.p, { x: n.x, y: n.y })); }, nodes: N, view };
+    enterLayer(wrap);
   }
   let pixelCanvas = null;
   function pixelSprite() {
@@ -3638,11 +3686,13 @@
   }
   function closeGraph() {
     if (!graph) return;
+    const { wrap } = graph;
     graph.stop();
-    graph.wrap.remove();
+    wrap.remove();
     graph = null;
+    leaveLayer(wrap);
   }
-  window.addEventListener('keydown', (e) => { if (graph && e.key === 'Escape' && !modal.cfg) { e.preventDefault(); closeGraph(); } }, true);
+  window.addEventListener('keydown', (e) => { if (graph && e.key === 'Escape' && topLayer() === graph.wrap) { e.preventDefault(); closeGraph(); } }, true);
 
   /* 태그 – 같은 태그가 있는 노트 목록 */
   // 노트의 태그 (본문 #태그 + 속성 tags). 코드 안은 빼고, 대소문자만 다른 것은 하나로. 값은 처음 나온 표기
@@ -3999,6 +4049,8 @@
     pop.setAttribute('aria-label', '색 · 아이콘');
     const draw = () => {
       const st = treeStyleOf(path, isFolder) || {};
+      const a = pop.contains(document.activeElement) ? document.activeElement : null;      // 다시 그려도 누른 단추에 초점이 남게
+      const at = !a ? '' : a.dataset.c != null ? '[data-c="' + a.dataset.c + '"]' : a.dataset.i != null ? '[data-i="' + a.dataset.i + '"]' : a.classList.contains('ts-reset') ? '.ts-reset' : '';
       pop.innerHTML = '<div class="ts-title">' + flIcon(st.i || (isFolder ? 'folder' : 'file'), 14) + '<span>' + esc(isFolder ? path.split('/').pop() : baseName(path)) + '</span></div>' +
         '<div class="menu-label">색</div><div class="ts-colors">' +
         '<button class="ts-color is-none' + (!st.c ? ' is-on' : '') + '" data-c="" title="색 없음" aria-label="색 없음">' + flIcon('x', 12) + '</button>' +
@@ -4007,6 +4059,7 @@
         '<button class="ts-icon' + (!st.i ? ' is-on' : '') + '" data-i="" title="기본" aria-label="기본 아이콘">' + flIcon('x', 14) + '</button>' +
         TREE_ICONS.map((i) => '<button class="ts-icon' + (st.i === i ? ' is-on' : '') + '" data-i="' + i + '" title="' + i + '" aria-label="' + i + '"' + (st.c ? ' data-tc="' + st.c + '"' : '') + '>' + flIcon(i, 16) + '</button>').join('') + '</div>' +
         '<div class="ts-foot"><button class="mod-button ts-reset">모두 지우기</button><button class="mod-button mod-cta ts-done">닫기</button></div>';
+      if (at) pop.querySelector(at).focus({ preventScroll: true });
     };
     draw();
     pop.addEventListener('click', (e) => {
@@ -4016,13 +4069,14 @@
       if (e.target.closest('.ts-reset')) { setTreeStyle(path, isFolder, { c: '', i: '' }); draw(); return; }
       if (e.target.closest('.ts-done')) close();
     });
-    const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); };
+    const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); leaveLayer(pop); };
     const outside = (e) => { if (!pop.contains(e.target)) close(); };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
     document.body.appendChild(pop);
     const r = pop.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
     pop.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+    enterLayer(pop);
     setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', onKey, true); }, 0);
     return pop;
   }
@@ -4047,10 +4101,10 @@
     setBookmarks(list);
   }
   function headingAtCursor() {
-    if (!current || !editorVisible()) return null;
-    const line = editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number - 1;
+    if (!current || !canEdit()) return null;
+    const st = ed().view.state, line = st.doc.lineAt(st.selection.main.head).number - 1;
     let h = null;
-    for (const o of headingsOf(current)) if (o.line <= line) h = o;
+    for (const o of headingsOf(edPath())) if (o.line <= line) h = o;
     return h;
   }
   function renderBookmarks() {
@@ -4144,14 +4198,14 @@
     const failed = unsaved.size ? '<button data-cmd="note:save" class="is-error" title="' + escAttr('저장하지 못한 이유: ' + unsaved.values().next().value.why + ' – 누르면 다시 저장합니다') + '">저장 안 됨' + (unsaved.size > 1 ? ' ' + unsaved.size : '') + '</button>' : '';
     if (!current) { el.status.innerHTML = failed; el.status.hidden = !failed; return; }
     el.status.hidden = false;
-    const text = noteText(current);
-    const sel = editorVisible() && editor.view ? editor.view.state.selection.main : null;
-    const picked = sel && !sel.empty ? editor.view.state.sliceDoc(sel.from, sel.to) : '';
+    const E = ed(), path = edPath(), text = noteText(path);
+    const sel = canEdit() && E.view ? E.view.state.selection.main : null;
+    const picked = sel && !sel.empty ? E.view.state.sliceDoc(sel.from, sel.to) : '';
     // 긴 문서(10만 자 넘게)는 치는 동안 세지 않고 멈춘 뒤에 센다 – 그동안은 지난 수를 보인다
     let st;
     if (!picked && text.length > 100000 && statCache.text !== text && statCache.stats) {
       st = statCache.stats;
-      clearTimeout(statTimer); statTimer = setTimeout(() => { statsOf(noteText(current) || ''); renderStatus(); }, 600);
+      clearTimeout(statTimer); statTimer = setTimeout(() => { statsOf(noteText(path) || ''); renderStatus(); }, 600);
     } else st = picked ? textStats(picked) : statsOf(text);
     const whole = picked ? statsOf(text) : st;
     const words = st.words, chars = st.chars;
@@ -4220,6 +4274,75 @@
     if (on ? innerWidth >= 1000 : noticeCovers.size) return;
     for (const n of el.notices.children) if (!on || Date.now() - (n._at || 0) > 600) n.classList.toggle('is-tucked', on);
   }
+
+  /* ------------------------------------------------------------------
+   * 떠 있는 창과 글쇠 – 창이 떠 있는 동안 글쇠는 그 창의 것이다
+   *   열면 초점이 창으로 가고, Tab 은 창 안에서만 돌고, 닫으면 쓰던 자리(편집기 · 고치던 표 칸 · 글 칸)로 돌아간다
+   *   (예전에는 손글씨 · 그래프 · 공부 기록 · 빠른 메모를 띄운 채 친 글자나 Ctrl+Z 가 뒤에 가려진 노트를 바꿨다)
+   * ------------------------------------------------------------------ */
+  // 위에 뜨는 것부터 – Esc 와 뒤로 가기 단추가 닫는 차례
+  const LAYERS = ['.lock-dialog-wrap, .img-zoom, .ink-overlay, .ts-pop', '#menu', '#modal', '#settings', '.pdf-backdrop, .history-backdrop, .study-backdrop'];
+  function topLayer() {
+    let top = null, rank = LAYERS.length;
+    for (const n of document.body.children) {
+      if (n === el.app || n.hidden) continue;
+      const k = LAYERS.findIndex((s) => n.matches(s));
+      if (k >= 0 && k <= rank && isShown(n)) { top = n; rank = k; }
+    }
+    return top || (graph ? graph.wrap : null);                 // 그래프는 창이 아니라 편집 영역을 덮는 보기 – 맨 아래
+  }
+  function closeTopLayer() {
+    const n = topLayer();
+    if (!n) return false;
+    if (n === el.menu) hideMenu();
+    else if (n === el.modal) modal.close();
+    else if (n === sEl.root) closeSettings();
+    else if (graph && n === graph.wrap) closeGraph();
+    else n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));      // 나머지는 그 창에 Esc 를 누른 것처럼
+    return true;
+  }
+  const editsText = (n) => !!n && (n.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(n.tagName) && !n.readOnly && !/^(checkbox|radio|button|range|color|file)$/.test(n.type)));
+  // 창을 열 때: 쓰던 자리를 적어 두고 초점을 창(to)으로. 마우스로 누른 단추는 쓰던 자리로 치지 않는다 (닫은 뒤 Enter · 스페이스에 또 눌린다)
+  function enterLayer(node, to = node) {
+    const a = document.activeElement;
+    if (!node._home) node._home = { el: a && a !== document.body && !node.contains(a) && (editsText(a) || a === el.tree || a.matches(':focus-visible')) ? a : null, cell: activeCell() };
+    if (!to) return;
+    if (to === node) node.tabIndex = -1;
+    to.focus({ preventScroll: true });
+    // 초점만 옮기면 고른 자리는 뒤의 편집기에 남아 Ctrl+X 가 가려진 글을 잘랐다 (닫으면 편집기가 제 자리를 되살린다)
+    const sel = getSelection(), at = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (at && at.closest('.cm-editor')) sel.removeAllRanges();
+  }
+  // 닫을 때: 초점이 그 창에 있었으면 쓰던 자리로. 손가락 화면에서는 글 칸으로 돌려놓지 않는다 (자판이 튀어 오른다)
+  function leaveLayer(node) {
+    const a = document.activeElement, home = node._home;
+    node._home = null;
+    if (a && a !== document.body) { if (!node.contains(a)) return; a.blur(); }
+    if (!home || !home.el || (touchScreen() && (home.cell || editsText(home.el)))) return;
+    if (!(home.cell && backToCell(home.cell)) && home.el.isConnected) home.el.focus({ preventScroll: true });
+  }
+  // 고치던 표 칸으로 – 초점을 잃으면 칸 편집이 끝나므로 다시 열고 고른 자리를 되살린다
+  function backToCell(cell) {
+    const g = cell.grid;
+    if (!g.dom.isConnected || !g.startEdit(cell.r, cell.c, 'end')) return false;
+    if (cell.range) g.setCaret(g.cellEl(cell.r, cell.c), cell.range.start, cell.range.end);
+    return true;
+  }
+  const tabStops = (box) => $$('a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]', box)
+    .filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || !e.isTrusted || e.isComposing || (e.key !== 'Tab' && e.key !== 'Escape')) return;
+    const top = topLayer(), a = document.activeElement;
+    if (!top || (graph && top === graph.wrap)) return;
+    const inside = top.contains(a);
+    if (e.key === 'Escape') { if (!inside) { e.preventDefault(); closeTopLayer(); } return; }      // 창의 빈 곳을 눌러 초점이 없어도 닫힌다
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const list = tabStops(top), way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (inside && a !== top && list.some((n) => n !== a && (a.compareDocumentPosition(n) & way))) return;      // 창 안에 다음 칸이 있으면 브라우저에 맡긴다
+    e.preventDefault();
+    const to = e.shiftKey ? list[list.length - 1] : list[0];
+    if (to) to.focus();
+  });
   // 잠깐 붙였다 떼는 애니메이션 표시 (is-opening 등)
   function flash(node, cls, ms = 260) {
     if (!node || !animOn()) return;
@@ -4262,11 +4385,12 @@
   function showMenu(x, y, items) {
     const anyIcon = items.some((it) => it && it.icon);
     el.menu.innerHTML = items.map((it, i) => {
-      if (it === '-') return '<div class="menu-sep"></div>';
+      if (it === '-') return '<div class="menu-sep" role="separator"></div>';
       if (it.label && !it.run) return '<div class="menu-label">' + esc(it.label) + '</div>';
-      return '<button class="menu-item' + (it.danger ? ' is-danger' : '') + '" data-i="' + i + '">' + (it.icon ? flIcon(it.icon, 15) : anyIcon ? '<span class="menu-icon-gap"></span>' : '') +
+      return '<button role="menuitem" class="menu-item' + (it.danger ? ' is-danger' : '') + '" data-i="' + i + '">' + (it.icon ? flIcon(it.icon, 15) : anyIcon ? '<span class="menu-icon-gap"></span>' : '') +
         '<span>' + esc(it.title) + '</span>' + (it.checked ? '<span class="check">' + flIcon('check', 14) + '</span>' : '') + '</button>';
     }).join('');
+    enterLayer(el.menu, null);                          // 마우스 · 손가락으로 연 메뉴는 초점을 옮기지 않는다 (↓ 를 누르면 옮긴다)
     showNode(el.menu);
     // 크기는 offsetWidth/Height 로 – 나타나는 애니메이션(작게 시작)의 크기로 재면 화면 아래로 몇 px 넘쳤다
     // 왼쪽 · 위도 막는다 – 닫힌 휴대폰 서랍의 단추처럼 화면 밖에 있는 것을 기준으로 열면 메뉴가 통째로 화면 밖에 떴다
@@ -4280,7 +4404,19 @@
       items[+b.dataset.i].run();
     };
   }
-  const hideMenu = () => hideNode(el.menu, 90);
+  function hideMenu() { hideNode(el.menu, 90); leaveLayer(el.menu); }
+  el.menu.addEventListener('mousedown', (e) => e.preventDefault());      // 메뉴를 눌러도 편집기 · 표 칸의 초점이 그대로 있게
+  // 메뉴가 떠 있을 때의 글쇠: ↑ ↓ Home End Tab 으로 고르고 Enter 로 누른다. 글자를 치면 메뉴를 닫고 하던 일로
+  function menuKey(e) {
+    const items = $$('.menu-item', el.menu), n = items.length, at = items.indexOf(document.activeElement), plain = !(e.ctrlKey || e.metaKey || e.altKey);
+    const up = at < 0 ? n - 1 : at - 1, to = { ArrowDown: at + 1, ArrowUp: up, Home: 0, End: n - 1, Tab: e.shiftKey ? up : at + 1 }[e.key];
+    if (e.key === 'Escape') hideMenu();
+    else if (to != null && plain) { if (n) items[(to + n) % n].focus(); }
+    else if ((e.key === 'Enter' || e.key === ' ') && plain) { if (at >= 0) items[at].click(); }
+    else { if (e.key.length === 1 || /^(Backspace|Delete|Process)$/.test(e.key)) hideMenu(); return false; }
+    e.preventDefault(); e.stopPropagation();
+    return true;
+  }
 
   /* 퍼지 검색 (한글 초성 지원) */
   const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
@@ -4326,9 +4462,9 @@
   }
 
   const modal = {
-    cfg: null, items: [], sel: 0, returnFocus: null,
+    cfg: null, items: [], sel: 0, returnFocus: null, returnCell: null,
     open(cfg) {
-      if (!this.cfg) this.returnFocus = document.activeElement; else if (this.cfg.onClose) this.cfg.onClose();
+      if (!this.cfg) { this.returnFocus = document.activeElement; this.returnCell = activeCell(); } else if (this.cfg.onClose) this.cfg.onClose();
       this.cfg = cfg;
       showNode(el.modal);
       el.modalInput.value = cfg.value || '';
@@ -4366,9 +4502,12 @@
       hideNode(el.modal);
       this.cfg = null;
       if (cfg.onClose) cfg.onClose();
-      if (restore && this.returnFocus && document.contains(this.returnFocus)) this.returnFocus.focus({ preventScroll: true });
+      if (restore && !(this.returnCell && backToCell(this.returnCell)) && this.returnFocus && document.contains(this.returnFocus)) this.returnFocus.focus({ preventScroll: true });
+      // 돌아갈 곳이 없으면 초점이 사라지는 입력 칸에 남아, 바로 친 글자가 그 칸으로 들어갔다
+      if (document.activeElement === el.modalInput) el.modalInput.blur();
     },
     update() {
+      if (!this.cfg) return;
       const q = el.modalInput.value;
       this.items = this.cfg.items ? this.cfg.items(q) : [];
       this.sel = 0;
@@ -4420,8 +4559,8 @@
     const s = e.target.closest('.suggestion');
     if (s) { modal.sel = +s.dataset.i; modal.choose(e); }
   });
-  el.modal.addEventListener('mousedown', (e) => { if (e.target === el.modal) modal.close(); });
-  el.modalHelp.addEventListener('mousedown', (e) => { if (e.target.closest('.prompt-btn')) e.preventDefault(); });   // 입력칸 초점(휴대폰 키보드)을 지킨다
+  // 창 안의 어디를 눌러도 입력칸의 초점(휴대폰 키보드)을 지킨다
+  el.modal.addEventListener('mousedown', (e) => { if (e.target === el.modal) modal.close(); else if (e.target !== el.modalInput) e.preventDefault(); });
   el.modalHelp.addEventListener('click', (e) => {
     const b = e.target.closest('.prompt-btn');
     if (!b) return;
@@ -4458,10 +4597,11 @@
   /* ------------------------------------------------------------------
    * 명령
    * ------------------------------------------------------------------ */
-  const hasEditor = () => editorVisible();
+  const canEdit = () => ed() !== editor || editorVisible();     // 지금 쓰는 창이 편집 보기인가
+  const hasEditor = () => canEdit() && !graph;                  // 그래프가 덮고 있으면 편집기 명령은 쉰다 (보이지 않는 노트를 바꾸지 않게)
   const C = (id, group, name, run, opt = {}) => Object.assign({ id, group, name, run }, opt);
   // 표 편집: 커서가 표 안에 있어야 한다
-  const tableOp = (op) => { editor.focus(); if (!run('tableOp', op)) notice('커서를 표 안에 두고 실행하세요.', 2200); };
+  const tableOp = (op) => { ed().focus(); if (!run('tableOp', op)) notice('커서를 표 안에 두고 실행하세요.', 2200); };
 
   const commands = [
     C('palette:open', '명령 팔레트', '열기', openPalette, { hotkey: 'Mod+KeyP', icon: 'command', keywords: 'command palette' }),
@@ -4480,15 +4620,15 @@
     C('folder:new', '노트', '새 폴더 만들기', () => newFolder(), { icon: 'folder-plus', keywords: 'new folder' }),
 
     C('view:toggle-mode', '보기', '편집 ↔ 읽기 전환', toggleMode, { hotkey: 'Mod+KeyE', icon: 'book', when: () => !!current, keywords: 'toggle reading view preview' }),
-    C('view:edit', '보기', '편집 보기', () => setMode('edit'), { icon: 'pencil', when: () => !!current, keywords: 'source edit' }),
+    C('view:edit', '보기', '편집 보기', () => (sideTurns() ? setSideMode('edit') : setMode('edit')), { icon: 'pencil', when: () => !!current, keywords: 'source edit' }),
     C('view:split', '보기', '분할 보기 (편집 + 미리보기)', () => setMode('split'), { icon: 'columns', when: () => !!current, keywords: 'split side by side' }),
-    C('view:read', '보기', '읽기 보기', () => setMode('read'), { icon: 'book', when: () => !!current, keywords: 'reading preview' }),
+    C('view:read', '보기', '읽기 보기', () => (sideTurns() ? setSideMode('read') : setMode('read')), { icon: 'book', when: () => !!current, keywords: 'reading preview' }),
     C('view:outline', '보기', '개요 보기', () => showRight('outline'), { icon: 'list', keywords: 'outline toc' }),
     C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks unlinked mentions 링크되지 않은 언급' }),
     C('view:outgoing', '보기', '나가는 링크 보기', () => showRight('outgoing'), { icon: 'link-out', keywords: 'outgoing links' }),
     C('view:bookmarks', '보기', '북마크 보기', () => showRight('bookmarks'), { icon: 'bookmark', keywords: 'bookmarks starred' }),
     C('bookmark:toggle', '북마크', '현재 노트 북마크 넣기/지우기', () => toggleBookmark(current), { when: () => !!current, icon: 'bookmark', keywords: 'bookmark star 즐겨찾기' }),
-    C('bookmark:heading', '북마크', '커서가 있는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice('커서 위에 제목(#)이 없습니다.', 2000); return; } toggleBookmark(current, hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
+    C('bookmark:heading', '북마크', '커서가 있는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice('커서 위에 제목(#)이 없습니다.', 2000); return; } toggleBookmark(edPath(), hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
     C('bookmark:list', '북마크', '북마크 목록', openBookmarkList, { icon: 'bookmark', keywords: 'bookmarks list 즐겨찾기' }),
     C('template:insert', '노트', '템플릿 넣기', openTemplates, { when: () => !!current, icon: 'template', keywords: 'template insert 템플릿 양식' }),
     C('app:toggle-left-sidebar', '보기', '왼쪽 사이드바 열기/닫기', () => { settings.left = !settings.left; saveSettings(); renderView(); }, { icon: 'panel-left', keywords: 'left sidebar' }),
@@ -4517,7 +4657,7 @@
     C('explorer:reveal', '탐색', '파일 탐색기에서 현재 노트 보기', reveal, { when: () => !!current, keywords: 'reveal' }),
     C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list' }),
     C('graph:open', '탐색', '그래프 보기', () => (graph ? closeGraph() : openGraph()), { hotkey: 'Mod+Shift+KeyG', icon: 'graph', keywords: 'graph view network links' }),
-    C('search:vault', '검색', '보관함 전체 검색', () => openSearch(editor.hasFocus() ? editor.view.state.sliceDoc(editor.view.state.selection.main.from, editor.view.state.selection.main.to).slice(0, 80) : ''), { hotkey: 'Mod+Shift+KeyF', icon: 'search', keywords: 'search find in files full text' }),
+    C('search:vault', '검색', '보관함 전체 검색', () => { const st = ed().view.state, sel = st.selection.main; openSearch(ed().hasFocus() ? st.sliceDoc(sel.from, Math.min(sel.to, sel.from + 80)) : ''); }, { hotkey: 'Mod+Shift+KeyF', icon: 'search', keywords: 'search find in files full text' }),
     C('editor:toggle-pair', '편집기', '괄호·기호 자동 짝 맞추기 켜기/끄기', () => {
       settings.autoPair = settings.autoPair === false;
       saveSettings();
@@ -4528,15 +4668,15 @@
     C('editor:redo', '편집기', '다시 실행', () => run('redo'), { hotkey: 'Mod+Shift+KeyZ', when: hasEditor, icon: 'redo', keywords: 'redo' }),
     C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
     C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
-    C('editor:hide-keyboard', '편집기', '키보드 닫기', () => { const a = document.activeElement; if (a && a.closest && a.closest('.cm-fl-tcell')) a.blur(); else editor.view.contentDOM.blur(); }, { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
+    C('editor:hide-keyboard', '편집기', '키보드 닫기', () => { const a = document.activeElement; if (editsText(a)) a.blur(); }, { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
     C('latex:symbols', '편집기', '수식 기호 넣기 (기호 팔레트)', () => openSymbols(), { hotkey: 'Mod+Alt+KeyM', when: hasEditor, icon: 'sigma', keywords: 'latex math symbol palette greek 기호 그리스 수식 적분 화살표' }),
-    C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { editor.focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
+    C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { ed().focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
       { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
-    C('editor:complete', '편집기', '자동완성 열기', () => { editor.focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
+    C('editor:complete', '편집기', '자동완성 열기', () => { ed().focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
     C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
     C('editor:toggle-focus', '편집기', '집중 모드 켜기/끄기', () => { changed('focusMode', !settings.focusMode); notice('집중 모드 ' + (settings.focusMode ? '켬' : '끔'), 1500); }, { icon: 'book', keywords: 'focus mode dim zen' }),
     C('editor:toggle-typewriter', '편집기', '타자기 스크롤 켜기/끄기', () => { changed('typewriter', !settings.typewriter); notice('타자기 스크롤 ' + (settings.typewriter ? '켬' : '끔'), 1500); }, { icon: 'keyboard', keywords: 'typewriter scroll center' }),
-    C('editor:find', '편집기', '이 노트에서 찾기 / 바꾸기', () => { if (!editorVisible() && previewVisible()) openPreviewFind(); else { editor.focus(); run('find'); } }, { hotkey: 'Mod+KeyF', when: () => hasEditor() || previewVisible(), icon: 'search', keywords: 'find replace search 찾기 바꾸기 읽기' }),
+    C('editor:find', '편집기', '이 노트에서 찾기 / 바꾸기', () => { if (!canEdit() && previewVisible()) openPreviewFind(); else { ed().focus(); run('find'); } }, { hotkey: 'Mod+KeyF', when: () => canEdit() || previewVisible(), icon: 'search', keywords: 'find replace search 찾기 바꾸기 읽기' }),
 
     C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { cell: ['**'], hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
     C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { cell: ['*'], hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
@@ -4576,8 +4716,8 @@
     C('table:alignRight', '표', '열 오른쪽 정렬', () => tableOp('alignRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 align right 정렬' }),
     C('table:format', '표', '칸 너비 맞추기 (정리)', () => tableOp('format'), { when: hasEditor, icon: 'table', keywords: 'table 표 format tidy align 정리 맞추기' }),
     C('editor:fold-toggle', '편집기', '접기/펼치기 전환', () => run('foldToggle'), { when: hasEditor, keywords: 'fold unfold toggle collapse 접기' }),
-    C('editor:fold-all', '편집기', '모두 접기', () => { if (editorVisible()) run('foldAll'); if (previewVisible()) foldAllHeadings(true); }, { when: () => !!current, keywords: 'fold all collapse 접기' }),
-    C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (editorVisible()) run('unfoldAll'); if (previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
+    C('editor:fold-all', '편집기', '모두 접기', () => { if (canEdit()) run('foldAll'); if (ed() === editor && previewVisible()) foldAllHeadings(true); }, { when: () => !!current, keywords: 'fold all collapse 접기' }),
+    C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (canEdit()) run('unfoldAll'); if (ed() === editor && previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
     C('note:extract', '노트', '고른 글을 새 노트로 옮기기', extractSelection, { when: hasEditor, icon: 'file-plus', keywords: 'extract selection note composer split 추출 나누기' }),
     C('note:merge', '노트', '현재 노트를 다른 노트에 합치기', mergeInto, { when: () => !!current, keywords: 'merge note composer 합치기' }),
     C('fmt:codeblock', '서식', '코드 블록 넣기', () => run('insertCodeBlock'), { when: hasEditor, keywords: 'code block fence' }),
@@ -4619,10 +4759,10 @@
     C('sync:now', '동기화', '지금 동기화 (GitHub)', () => syncNow(), { icon: 'refresh', keywords: 'sync github 동기화 맞추기 백업 다른 기기' }),
     C('sync:settings', '동기화', '동기화 설정 열기', () => openSettings('sync'), { icon: 'settings', keywords: 'sync settings github 동기화 설정' }),
     C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
-    C('ink:edit', '편집기', '커서 위의 손글씨 고치기', () => editInkAtCursor(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk && editorVisible(), keywords: 'ink edit 필기 고치기' }),
+    C('ink:edit', '편집기', '커서 위의 손글씨 고치기', () => editInkAtCursor(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk && hasEditor(), keywords: 'ink edit 필기 고치기' }),
     C('export:tex', '내보내기', 'LaTeX 파일(.tex)로 저장 (Overleaf · XeLaTeX)', exportTEX, { icon: 'download', when: () => !!current && !!window.FluoriteTex, keywords: 'export latex tex overleaf xelatex 레이텍 라텍 오버리프' }),
     C('export:hwpx', '내보내기', '한글 문서(.hwpx)로 저장', exportHWPX, { icon: 'download', when: () => !!current && !!window.FluoriteHwp, keywords: 'export hwp hwpx hangul hancom 한글 한컴 아래아' }),
-    C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && settings.mode !== 'read', keywords: 'hwp hancom equation latex 한글 수식 복사' }),
+    C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && hasEditor(), keywords: 'hwp hancom equation latex 한글 수식 복사' }),
     C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
     C('app:update-check', '앱', '업데이트 확인', () => { if (native && native.update) { openSettings('general'); native.update.check(); } else checkMobileUpdate({ manual: true }); }, { when: () => !!(native && native.update) || !!(mobile && mobile.AppUpdate), keywords: 'update 업데이트 새 버전 apk' }),
     C('app:update-install-mobile', '앱', '받아 둔 새 버전 설치', () => installMobileUpdate(), { when: () => !!(mobile && mobile.AppUpdate) && mUpdate.state === 'ready', keywords: 'update install apk 업데이트 설치' }),
@@ -4693,11 +4833,14 @@
     if (code === 'Minus' && e.code === 'NumpadSubtract') return true;
     return e.code === code || (code === 'Enter' && e.key === 'Enter');
   }
+  // 보이는 노트에 대고 하는 일 – 그래프가 덮고 있으면 먼저 걷는다 (제목 칸 · 찾기 막대가 가려진 채 글쇠를 받았다)
+  const ON_NOTE = /^(view:(toggle-mode|edit|split|read)|note:(rename|add-property)|template:insert|editor:(find|fold-all|unfold-all)|latex:expand|ink:)/;
   function runCommand(id) {
     const c = cmdById.get(id);
     // 아직 보관함을 여는 중 – 다 연 뒤에 한다 (노트가 없는 줄 알고 오늘의 노트 같은 것을 새로 만들지 않게)
     if (c && opening && !/^(app|view):/.test(id)) { vaultReady.then(() => runCommand(id)); return true; }
     if (!c || (c.when && !c.when())) return false;
+    if (graph && ON_NOTE.test(id)) closeGraph();
     settings.recentCmds = [id].concat(settings.recentCmds.filter((x) => x !== id)).slice(0, 6);
     saveSettings();
     // 표 칸(격자)을 고치는 중 – 단축키 · 휴대폰 편집 도구 막대에서 온 편집기 명령은 그 칸에 (편집기 쪽 커서 자리를 바꾸지 않게)
@@ -4706,6 +4849,15 @@
     c.run();
     return true;
   }
+  // 표 명령을 고치던 칸(r: 0 은 머리 행)에 – 편집기 쪽 커서는 표 밖에 있어 tableOp 이 닿지 않는다
+  const CELL_OPS = {
+    rowAbove: (g, r) => r > 0 && g.insertRow(r), rowBelow: (g, r) => g.insertRow(r + 1), delRow: (g, r) => g.delRow(r),
+    rowUp: (g, r) => r > 1 && g.moveRow(r, r - 1), rowDown: (g, r) => r > 0 && r < g.rows() - 1 && g.moveRow(r, r + 1),
+    colLeft: (g, r, c) => g.insertCol(c), colRight: (g, r, c) => g.insertCol(c + 1), delCol: (g, r, c) => g.delCol(c),
+    colPrev: (g, r, c) => g.moveCol(c, c - 1), colNext: (g, r, c) => g.moveCol(c, c + 1),
+    alignLeft: (g, r, c) => g.alignCol(c, 'left'), alignCenter: (g, r, c) => g.alignCol(c, 'center'), alignRight: (g, r, c) => g.alignCol(c, 'right'),
+    format: (g) => g.tidy()
+  };
   function cellCommand(c, cell) {
     if (c.cell === 'pick') { pickHighlight(); return; }
     if (c.cell) { cellWrap(cell, typeof c.cell === 'function' ? c.cell() : c.cell); return; }
@@ -4713,11 +4865,14 @@
     if (c.id === 'editor:indent' || c.id === 'editor:outdent') { cell.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: c.id === 'editor:outdent', bubbles: true, cancelable: true })); return; }
     // 되돌리기: 칸에 친 글은 바로 문서에 들어가 있어 편집기의 되돌리기가 칸에도 맞다
     if (c.id === 'editor:undo' || c.id === 'editor:redo') { c.run(); return; }
+    if (/^planner:(?!insert)/.test(c.id)) { c.run(); return; }
+    const op = /^table:(\w+)$/.exec(c.id);
+    if (op) { if (!CELL_OPS[op[1]](cell.grid, cell.r, cell.c)) notice('이 칸에서는 할 수 없습니다.', 2200); return; }
     notice('표 칸 안에서는 쓸 수 없는 명령입니다 – 칸 밖에서 써 주세요.', 2600);
   }
 
   function openPalette() {
-    const restoreTarget = editor.hasFocus() ? editor : null;
+    const restoreTarget = ed().hasFocus() ? ed() : null;
     modal.open({
       placeholder: '명령을 입력하세요…  (초성 검색 가능: ㅎㄱㅍ)',
       emptyText: '일치하는 명령이 없습니다.',
@@ -4749,7 +4904,7 @@
             html: titleHtml,
             icon: c.icon || null,
             aux: (recent ? '<span class="s-badge">최근</span>' : '') + (hotkeyOf(c) ? hotkeyLabel(hotkeyOf(c)).map((k) => '<kbd>' + esc(k) + '</kbd>').join('') : ''),
-            keepFocus: !!restoreTarget,
+            keepFocus: !!restoreTarget && touchScreen(),      // 손가락 화면은 편집기 명령일 때만 초점(자판)을 돌려준다
             run: () => {
               if (restoreTarget && c.when === hasEditor) restoreTarget.focus();
               runCommand(c.id);
@@ -4840,9 +4995,9 @@
   }
   function insertTemplate(tplPath) {
     if (!current || !files.has(tplPath)) return;
-    if (!editorVisible()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
-    const raw = fillTemplate(files.get(tplPath).content, baseName(current));
-    const v = editor.view;
+    if (!canEdit()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
+    const raw = fillTemplate(files.get(tplPath).content, baseName(edPath()));
+    const E = ed(), v = E.view;
     const changes = [];
     let body = raw;
     const tfm = fmOf(raw);
@@ -4873,7 +5028,7 @@
     changes.push({ from: sel.from, to: sel.to, insert: body });
     const cs = v.state.changes(changes);
     v.dispatch({ changes: cs, selection: { anchor: cs.mapPos(sel.to, 1) }, scrollIntoView: true, userEvent: 'input' });
-    editor.focus();
+    E.focus();
   }
   async function makeSampleTemplates() {
     const f = templateFolder() || '템플릿';
@@ -4904,7 +5059,7 @@
     if (text.length > 30000) text = text.slice(0, 30000);
     let body;
     embedDepth++;
-    try { body = md.render(text, { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }); } finally { embedDepth--; }
+    try { body = within(path, () => sanitize(md.render(text, { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }))); } finally { embedDepth--; }
     return { title: baseName(path) + (hash >= 0 ? ' › ' + target.slice(hash + 1) : ''), path, html: sanitize(body) || '<div class="hover-empty">빈 노트입니다.</div>' };
   }
   function hideHover() {
@@ -4973,25 +5128,25 @@
 
   /* 노트 합치기 · 고른 글 옮기기 (Obsidian 의 Note composer) */
   function extractSelection() {
-    if (!current || !editorVisible()) return;
-    const v = editor.view;
+    if (!current || !canEdit()) return;
+    const E = ed(), v = E.view;
     const sel = v.state.selection.main;
     if (sel.empty) { notice('새 노트로 옮길 글을 먼저 고르세요.', 2500); return; }
     const text = v.state.sliceDoc(sel.from, sel.to);
     const first = text.split('\n').find((l) => l.trim()) || '';
     const hm = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(first);
     const guess = cleanName(hm ? hm[1] : first.replace(/^[\s>#*-]+/, '').slice(0, 40)) || '새 노트';
-    const src = current;
+    const src = edPath();
     ask('새 노트 이름', guess, async (name) => {
       name = cleanName(name || '');
-      if (!name || current !== src || v.state.sliceDoc(sel.from, sel.to) !== text) return;
+      if (!name || E.path !== src || v.state.sliceDoc(sel.from, sel.to) !== text) return;
       const path = uniquePath(folderOf(src), name);
       // 첫 줄이 제목이고 그 제목을 이름으로 썼으면 본문에서는 뺀다
       const body = hm && cleanName(hm[1]) === name ? text.replace(/^\s*\s{0,3}#{1,6}\s+.+(\n|$)/, '') : text;
       await createFile(path, body.replace(/^\n+/, ''));
       const link = (settings.extractEmbed ? '!' : '') + '[[' + baseName(path) + ']]';
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: link }, selection: { anchor: sel.from + link.length }, userEvent: 'input' });
-      editor.focus();
+      E.focus();
       notice('“' + baseName(path) + '” 노트로 옮기고 그 자리에 링크를 남겼습니다.', 2500);
     }, { hint: '고른 글을 이 이름의 노트로 옮기고, 그 자리에는 링크를 남깁니다.' });
   }
@@ -5105,10 +5260,9 @@
   // 속성 추가: 머리말이 없으면 만들고, 있으면 끝에 새 줄. 새 키 이름을 골라 둔다
   function addProperty() {
     if (!current) return;
-    if (!editorVisible()) setMode('edit');
-    const text = noteText(current);
+    if (!canEdit()) setMode('edit');
+    const E = ed(), v = E.view, text = noteText(edPath());
     const fm = fmOf(text);
-    const v = editor.view;
     let at = 0;
     if (!fm) {
       v.dispatch({ changes: { from: 0, insert: '---\n속성: \n---\n' }, selection: { anchor: 4, head: 6 }, scrollIntoView: true, userEvent: 'input' });
@@ -5117,7 +5271,7 @@
       for (let i = 0; i < fm.endLine; i++) at += lines[i].length + 1;
       v.dispatch({ changes: { from: at, insert: '속성: \n' }, selection: { anchor: at, head: at + 2 }, scrollIntoView: true, userEvent: 'input' });
     }
-    editor.focus();
+    E.focus();
   }
 
   // 수식 기호 팔레트: 찾아서 고르면 커서 자리에 넣는다 (수식 밖이면 $ $ 로 감싸서)
@@ -5241,7 +5395,7 @@
       '<textarea class="text-input quick-text" rows="4" placeholder="떠오른 것을 적으세요. 오늘의 노트 끝에 시각과 함께 붙습니다."></textarea>' +
       '<div class="lock-dialog-btns">' + (touchScreen() ? '' : '<span class="quick-hint">Ctrl+Enter 넣기 · Esc 닫기</span>') + '<button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">넣기</button></div></form>';
     const form = box.querySelector('form'), ta = box.querySelector('textarea');
-    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); };
+    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); leaveLayer(box); };
     const submit = async () => {
       const v = ta.value; close();
       const p = await appendQuick(v);
@@ -5255,7 +5409,7 @@
     box.querySelector('[data-x]').addEventListener('click', close);
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(box);
-    setTimeout(() => ta.focus(), 0);
+    enterLayer(box, ta);
   }
   // Windows 앱: 앱 밖에서 띄운 빠른 메모 창에서 온 글
   if (native && native.onQuickNote) native.onQuickNote(async (text) => {
@@ -5314,10 +5468,10 @@
 
   // 보기 방식을 바꿔도 보던 자리(커서 줄과 화면 위에서의 거리)를 그대로 둔다
   let modeAnchor = null;       // 편집기를 떠날 때 기억한 자리 { a: 편집기 기준, previewTop: 읽기 화면에 맞춘 scrollTop }
-  function previewLineAtTop() {
-    const blocks = previewBlocks();
-    const base = el.previewPane.getBoundingClientRect().top - el.previewPane.scrollTop;
-    const top = el.previewPane.scrollTop;
+  function previewLineAtTop(root = el.preview, pane = el.previewPane) {
+    const blocks = previewBlocks(root);
+    const base = pane.getBoundingClientRect().top - pane.scrollTop;
+    const top = pane.scrollTop;
     let line = 0;
     for (let i = 0; i < blocks.length; i++) {
       const y = blocks[i].getBoundingClientRect().top - base;
@@ -5370,7 +5524,7 @@
   // 형광펜: 색이 있으면 =={색}…==
   const hlMarks = (color) => (!color || color === 'yellow' ? ['=='] : ['=={' + color + '}', '==']);
   function highlight(color) {
-    editor.focus();
+    ed().focus();
     run('wrap', ...hlMarks(color));
   }
   // 표 칸(격자)을 고치는 중이면 그 칸 · 표 · 고른 범위 – 칸은 편집기가 아니라 편집기 명령(굵게 · 형광펜 …)이 닿지 않는다
@@ -5405,15 +5559,18 @@
     try { return matchMedia('(max-width: 640px), (pointer: coarse) and (max-height: 500px)').matches; } catch (e) { return window.innerWidth <= 640; }
   }
   const PL = () => editorLib.planner;
-  // 계획표 대상: 고치는 중인 표 격자 칸, 또는 편집기 커서가 있는 원문 표
+  // 계획표 대상: 고치는 중인 표 격자 칸, 편집기 커서가 있는 원문 표, 아니면 화면에 하나뿐인 계획표 (행은 고르지 않은 것으로)
   function plannerTarget() {
     if (!PL()) return null;
     const cell = activeCell();
     if (cell) return cell.grid.planner ? { model: cell.grid.model, row: cell.r > 0 ? cell.r - 1 : null, apply: (fn, focus) => cell.grid.edit(fn, focus), grid: cell.grid } : null;
-    if (!editorVisible() || !editor.view) return null;
+    if (!canEdit() || !ed().view) return null;
     const t = run('tableInfo');
-    if (!t || !PL().isPlanner(t)) return null;
-    return { model: t, row: t.row >= 2 ? t.row - 2 : null, apply: (fn) => run('tableEdit', fn) };
+    if (t && PL().isPlanner(t)) return { model: t, row: t.row >= 2 ? t.row - 2 : null, apply: (fn) => run('tableEdit', fn) };
+    const box = ed() === editor ? el.editorPane : sideEl.querySelector('.side-body'), pane = box.getBoundingClientRect();
+    const seen = $$('.cm-fl-tgrid.is-planner', box).filter((d) => { const r = d.getBoundingClientRect(); return r.height && r.bottom > pane.top && r.top < pane.bottom; });
+    const grid = seen.length === 1 && seen[0]._flGrid;
+    return grid ? { model: grid.model, row: null, apply: (fn, focus) => grid.edit(fn, focus), grid } : null;
   }
   function askMinutes(title, then) {
     ask(title, '10', (v) => then(PL().parseMinutes(v)), {
@@ -5479,11 +5636,11 @@
           // 입력은 24시간 기준: 끝이 시작보다 이르면(예: 9:00 1:00) 자정을 넘긴 다음 날 – template 이 1440 을 더한다
           const start = +m[1] * 60 + (+m[2] || 0), end = +m[3] * 60 + (+m[4] || 0);
           const text = P.template({ date: k.date, start, end, step: +m[5] || 60, h12: k.h12 });
-          const v2 = editor.view, st = v2.state, line = st.doc.lineAt(st.selection.main.head);
+          const v2 = ed().view, st = v2.state, line = st.doc.lineAt(st.selection.main.head);
           const before = line.text.trim() ? '\n\n' : (line.number > 1 && st.doc.line(line.number - 1).text.trim() ? '\n' : '');
           const at = line.text.trim() ? line.to : line.from;
           v2.dispatch({ changes: { from: at, insert: before + text + '\n' }, selection: { anchor: at + before.length + text.length + 1 }, scrollIntoView: true, userEvent: 'input' });
-          editor.focus();
+          ed().focus();
           notice('계획표를 넣었습니다. 표의 “계획표” 단추나 칸 오른쪽 클릭으로 시간을 한꺼번에 밀 수 있습니다.', 5000);
         }, {
           hint: '24시간으로 적습니다. 끝이 시작보다 이르면 다음 날까지입니다. 예: 9:00 1:00 60',
@@ -5544,12 +5701,17 @@
         return {
           html: '<span class="callout-chip" style="--callout-color:' + info.color + '">' + FluoriteSyntax.calloutIconSvg(x.type) + '</span>' + esc(x.ko) + ' <span class="s-group">' + x.type + '</span>',
           keepFocus: true,
-          run: () => { editor.focus(); run('insertCallout', x.type); }
+          run: () => { ed().focus(); run('insertCallout', x.type); }
         };
       })
     });
   }
-  function toggleMode() { setMode(settings.mode === 'read' ? (settings.lastEditMode || 'split') : 'read'); }
+  // 쓰고 있는 창의 보기를 바꾼다 (위쪽 단추 세 개는 늘 주 창)
+  const sideTurns = () => inSide && !!sideState && !sideEl.querySelector('[data-side="mode"]').disabled;
+  function toggleMode() {
+    if (sideTurns()) setSideMode(sideState.mode === 'edit' ? 'read' : 'edit');
+    else setMode(settings.mode === 'read' ? (settings.lastEditMode || 'split') : 'read');
+  }
   function showRight(name) { settings.rightTab = name; settings.right = true; saveSettings(); renderView(); renderRight(); }
   function toggleTheme() {
     settings.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -6071,13 +6233,38 @@
     });
     return katexCssLoad;
   }
+  // 다른 곳에서 열 HTML: 그림 · 소리 · 영상을 글 안에 넣는다 (이 기기에서만 통하는 blob: · file: 주소로 두어, 보내 준 파일에는 그림이 비어 있었다)
+  async function embedAssets(html) {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    for (const n of t.content.querySelectorAll('[data-asset]')) {
+      const path = findAsset(n.dataset.asset);
+      n.removeAttribute('data-asset');
+      const data = path && vault.readBinary ? await vault.readBinary(path).catch(() => null) : null;
+      if (!data) continue;
+      if (n.tagName !== 'IMG' && data.length > 20e6) { const p = document.createElement('em'); p.textContent = '[' + path.split('/').pop() + ' – 파일이 커서 넣지 않았습니다]'; n.replaceWith(p); continue; }
+      n.setAttribute('src', await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(new Blob([data], { type: mimeOf(path) })); }));
+    }
+    return t.innerHTML;
+  }
+  // 내보낼 글: 노트가 제 이름과 같은 큰 제목(# 보고서)으로 시작하면 그 줄은 뺀다 – 이름이 문서 제목으로 들어가 제목이 두 번 나왔다
+  function exportText(path) {
+    const text = noteText(path), fm = fmOf(text), lines = text.split('\n');
+    let i = fm ? fm.endLine + 1 : 0;
+    while (i < lines.length && !lines[i].trim()) i++;
+    const m = /^ {0,3}#[ \t]+(.*?)[ \t]*#*[ \t]*$/.exec(lines[i] || '');
+    if (!m || normName(m[1].replace(/[*_=~`]+/g, '')) !== normName(baseName(path))) return text;
+    lines.splice(i, 1);
+    return lines.join('\n');
+  }
   async function htmlDocument(opts = {}) {
     const name = baseName(current);
-    const text = noteText(current);
+    const text = exportText(current);
     await warmCode(text);
     let body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
     body = await exportDiagrams(body, !!opts.forWord);
     if (opts.forWord) body = wordFriendly(body, opts.math);
+    if (opts.alone) body = await embedAssets(body);
     // PDF 는 앱 안의 KaTeX 글꼴을 쓰고(오프라인), HTML 파일은 CDN 을 쓴다
     let katexCss = '';
     if (/class="katex/.test(body)) {
@@ -6176,16 +6363,16 @@
   async function exportPDF() {
     if (!native) { printNote(); return; }
     try {
-      const html = await htmlDocument({ localKatex: true });
-      const saved = await native.exportPdf(html, baseName(current) + '.pdf');
+      const name = baseName(current), html = await htmlDocument({ localKatex: true });
+      const saved = await native.exportPdf(html, name + '.pdf');
       if (saved) notice('PDF 로 저장했습니다: ' + saved, 5000);
     } catch (e) { notice('PDF 로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
   async function exportDOCX() {
     try {
-      const math = [];
+      const math = [], name = baseName(current);
       const html = await htmlDocument({ forWord: true, math });
-      const saved = await native.exportDocx(html, baseName(current) + '.docx', math);
+      const saved = await native.exportDocx(html, name + '.docx', math);
       if (saved) notice('Word 문서로 저장했습니다: ' + saved, 5000);
     } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
@@ -6521,7 +6708,7 @@
    *   옆 창도 편집할 수 있다. 같은 노트를 양쪽에서 고쳐 내용이 갈라지지 않게, 주 창과 같은 노트면 읽기만
    * ------------------------------------------------------------------ */
   var sideState = settings.side && settings.side.path ? Object.assign({}, settings.side) : null;   // { path, mode: 'edit' | 'read' }
-  let sideEl = null, sideTimer = 0;
+  var sideEl = null, sideTimer = 0;            // var: 위쪽 함수들이 먼저 불러도 되게
   function saveSide() { settings.side = sideState ? { path: sideState.path, mode: sideState.mode } : null; saveSettings(); }
   function ensureSide() {
     if (sideEl) return sideEl;
@@ -6538,36 +6725,58 @@
       const b2 = e.target.closest('[data-side]'); if (!b2 || !sideState) return;
       if (b2.dataset.side === 'close') closeSide();
       else if (b2.dataset.side === 'swap') swapSide();
-      else { sideState.mode = sideState.mode === 'edit' ? 'read' : 'edit'; saveSide(); renderSide(); }
+      else setSideMode(sideState.mode === 'edit' ? 'read' : 'edit');
     });
-    // 옆 창 읽기 보기의 링크: 옆 창에서 연다 (Ctrl 은 주 창)
-    sideEl.querySelector('.side-preview').addEventListener('click', (e) => {
-      const a = e.target.closest('a'); if (!a) return;
-      if (a.classList.contains('internal-link')) {
-        e.preventDefault();
-        const target = a.dataset.href, path = resolve(target.split('#')[0]);
-        if (e.ctrlKey || e.metaKey || !path) navigate(target); else openSide(path, sideState.mode);
-      } else if (a.getAttribute('href') && !a.getAttribute('href').startsWith('#')) { e.preventDefault(); openExternal(a.href); }
-    });
+    const pv = sideEl.querySelector('.side-preview');
+    sideEl.querySelector('.side-body').tabIndex = -1;            // 읽기 보기에서도 글쇠로 넘길 수 있게
+    pv.addEventListener('click', (e) => previewClick(e, pv, sideState.path, renderSide, sideGo));
     return sideEl;
+  }
+  // 옆 창 읽기 보기의 링크: 옆 창에서 연다 (Ctrl 은 주 창). [[#제목]] 은 그 노트 안에서
+  function sideGo(href, e) {
+    const hash = href.indexOf('#'), heading = hash < 0 ? '' : href.slice(hash + 1);
+    if (!hash) { sideTo(heading); return; }
+    const path = resolve(hash < 0 ? href : href.slice(0, hash));
+    if (e.ctrlKey || e.metaKey || !path) { navigate(href); return; }
+    openSide(path, sideState.mode);
+    if (heading) sideTo(heading); else sideEl.querySelector('.side-body').scrollTop = 0;
+  }
+  // 옆 창의 노트에서 그 제목 · ^블록 으로
+  function sideTo(heading) {
+    const path = sideState && sideState.path, block = /^\^([\w-]+)/.exec(heading);
+    const hd = block ? null : headingsOf(path).find((o) => normName(o.text) === normName(heading));
+    const line = block ? noteText(path).split('\n').findIndex((l) => new RegExp('\\s\\^' + block[1] + '\\s*$').test(l)) : hd ? hd.line : -1;
+    if (line < 0) return;
+    if (sideEditor && sideEditor.path === path) { sideEditor.scrollToLine(line, true); if (!touchScreen()) sideEditor.focus(); return; }
+    const body = sideEl.querySelector('.side-body');
+    body.scrollTo({ top: Math.max(0, previewTopFor(line, sideEl.querySelector('.side-preview'), body) - 16), behavior: 'smooth' });
+  }
+  // 보기를 바꿔도 보던 줄이 그대로 있고, 그 창에서 이어서 쓴다
+  function setSideMode(mode) {
+    if (!sideState || sideState.mode === mode) return;
+    const body = sideEl.querySelector('.side-body'), pv = sideEl.querySelector('.side-preview'), top = body.scrollTop;
+    const line = sideEditor && sideEditor.path ? sideEditor.lineAtTop(body) : previewLineAtTop(pv, body);
+    sideState.mode = mode; saveSide(); renderSide();
+    const editing = !!(sideEditor && sideEditor.path);
+    if (!touchScreen()) { if (editing) sideEditor.focus(); else body.focus({ preventScroll: true }); }
+    requestAnimationFrame(() => {
+      if (top < 4) body.scrollTop = 0;
+      else if (!editing) body.scrollTop = previewTopFor(line, pv, body);
+      else if (sideEditor.path) sideEditor.restoreAnchor({ pos: sideEditor.view.state.doc.line(Math.min(sideEditor.view.state.doc.lines, Math.floor(line) + 1)).from, off: 0 }, body);
+    });
   }
   function ensureSideEditor() {
     if (sideEditor) return sideEditor;
     sideEditor = editorLib.create(Object.assign({}, editorOpts, {
       parent: sideEl.querySelector('.side-editor'),
       placeholder: '',
-      onSelection: () => {},
-      onChange(path, text) {
-        const f = files.get(path);
-        if (!f) return;
-        if (unlocked.has(path)) { editor.replaceText(path, text); lockedEdit(path, text); return; }
-        if (f.content !== text) noteHistory.beforeEdit(path, f.content);
-        f.content = text; f.mtime = Date.now(); stamp(f);
-        scheduleSave(path);
-        editor.replaceText(path, text);                  // 주 편집기에 남은 그 노트 상태도 맞춘다
-        if ((text.startsWith('---') || aliasSig.has(path)) && aliasesOf(text).join('\n') !== (aliasSig.get(path) || '')) rebuildIndex();
-      }
-    }));
+      onChange: (path, text) => edited(path, text, editor),          // 주 편집기에 남은 그 노트 상태도 맞춘다
+      onFiles: (list, pos, pasted) => attachFiles(list, pos, pasted, sideEditor),
+      // 링크 · 제목 후보 · 그림은 옆 창의 노트를 기준으로
+      onLink: (link) => { if (link.type === 'internal' && link.target.startsWith('#')) sideTo(link.target.slice(1)); else editorOpts.onLink(link); },
+      noteHeadings: (name) => headingsOf(name ? resolve(name) : sideEditor.path),
+      noteBlocks: (name) => blocksOf(name ? resolve(name) : sideEditor.path)
+    }, Object.fromEntries(['resolveImage', 'renderEmbed', 'renderInline', 'renderBlock'].map((k) => [k, (...a) => within(sideState && sideState.path, () => editorOpts[k](...a))]))));
     sideEditor.setOptions(editorSettings());
     sideEditor.setLivePreview(settings.livePreview !== false);
     return sideEditor;
@@ -6577,7 +6786,7 @@
     const on = !!(sideState && files.has(sideState.path));
     if (!on && sideState) { sideState = null; saveSide(); }
     el.view.classList.toggle('has-side', on);
-    if (!on) { if (sideEl) sideEl.hidden = true; return; }
+    if (!on) { if (sideEl) sideEl.hidden = true; usePane(false); return; }
     ensureSide().hidden = false;
     const path = sideState.path, same = path === current;
     const locked = isLockedNote(path) && !unlocked.has(path);
@@ -6599,7 +6808,12 @@
     } else {
       host.hidden = true; pv.hidden = false;
       if (sideEditor && sideEditor.path) sideEditor.close();
-      pv.innerHTML = locked ? '' : sanitize(md.render(noteText(path), { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' }));
+      if (locked) { pv.innerHTML = ''; return; }
+      const text = noteText(path);
+      within(path, () => pv.replaceChildren(sanitizeTemplate(md.render(text, { resolve: linkResolve, embed: renderEmbed, properties: settings.propertiesView || 'visible' })).content));
+      pv.classList.toggle('is-long', pv.childElementCount > 300);
+      dressPreview(pv);
+      warmCode(text).then((changed) => { if (changed && sideState && sideState.path === path) renderSide(); });
     }
   }
   function openSide(path, mode) {
@@ -6608,7 +6822,12 @@
     sideState = { path, mode: mode || (sideState && sideState.mode) || 'edit' };
     saveSide(); renderSide();
   }
-  function closeSide() { if (sideEditor && sideEditor.path) sideEditor.close(); sideState = null; saveSide(); renderSide(); }
+  function closeSide() {
+    const here = inSide;
+    if (sideEditor && sideEditor.path) sideEditor.close();
+    sideState = null; saveSide(); renderSide();
+    if (here && editorVisible() && !touchScreen()) editor.focus();       // 쓰던 창이 닫혔으면 주 창에서 이어서
+  }
   function swapSide() {
     if (!sideState || !current) return;
     const other = current, next = sideState.path;
@@ -6692,7 +6911,7 @@
         (confirm ? '<input type="password" class="text-input" name="p2" autocomplete="new-password" placeholder="비밀번호 한 번 더" required>' : '') +
         '<p class="lock-dialog-err" role="alert"></p><div class="lock-dialog-btns"><button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">' + esc(okLabel) + '</button></div></form>';
       const form = box.querySelector('form'), err = box.querySelector('.lock-dialog-err');
-      const done = (v) => { document.removeEventListener('keydown', onKey, true); box.remove(); resolve(v); };
+      const done = (v) => { document.removeEventListener('keydown', onKey, true); box.remove(); leaveLayer(box); resolve(v); };
       const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
       form.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -6704,7 +6923,7 @@
       box.querySelector('[data-x]').addEventListener('click', () => done(null));
       document.addEventListener('keydown', onKey, true);
       document.body.appendChild(box);
-      setTimeout(() => form.p1.focus(), 0);
+      enterLayer(box, form.p1);
     });
   }
   async function lockNote() {
@@ -6804,22 +7023,26 @@
   }
   function hideLockScreen() { if (lockEl) lockEl.hidden = true; }
 
+  // 손글씨 창 – 초점을 창으로 옮기고(휴대폰은 자판도 내려간다) 닫으면 돌려준다
+  function openInk(opts) {
+    const box = FluoriteInk.open(Object.assign({ onClose: () => leaveLayer(box) }, opts)).element;
+    enterLayer(box);
+  }
   /* 손글씨 블록 – 그린 것을 PNG(획 정보 포함)로 첨부하고 ![[손글씨 ….png]] 를 넣는다 */
   function newInk() {
     if (!vault.writeBinary) { notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return; }
-    if (!editorVisible()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
-    const pos = editor.view.state.selection.main.head;
-    FluoriteInk.open({
+    if (!canEdit()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
+    const E = ed(), pos = E.view.state.selection.main.head;
+    openInk({
       title: '손글씨 넣기',
-      onCancel: () => editor.focus(),
+      onCancel: () => { if (!touchScreen()) E.focus(); },
       onSave: async (bytes) => {
         const d = new Date(), z = (n) => String(n).padStart(2, '0');
         const name = '손글씨 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '.png';
         // 줄 가운데면 제 줄에 넣는다
-        const line = editor.view.state.doc.lineAt(Math.min(pos, editor.view.state.doc.length));
-        const at = Math.min(pos, editor.view.state.doc.length);
-        if (line.text.trim() && at !== line.from) { editor.view.dispatch({ changes: { from: line.to, insert: '\n' }, selection: { anchor: line.to + 1 } }); await attachFiles([new File([bytes], name, { type: 'image/png' })], line.to + 1); }
-        else await attachFiles([new File([bytes], name, { type: 'image/png' })], at);
+        const doc = E.view.state.doc, at = Math.min(pos, doc.length), line = doc.lineAt(at), png = [new File([bytes], name, { type: 'image/png' })];
+        if (line.text.trim() && at !== line.from) { E.view.dispatch({ changes: { from: line.to, insert: '\n' }, selection: { anchor: line.to + 1 } }); await attachFiles(png, line.to + 1, false, E); }
+        else await attachFiles(png, at, false, E);
       }
     });
   }
@@ -6829,7 +7052,7 @@
     const data = await vault.readBinary(path);
     const ink = data && FluoriteInk.read(data);
     if (!ink) return false;
-    FluoriteInk.open({
+    openInk({
       ink, title: '손글씨 고치기 – ' + path.split('/').pop(),
       onSave: async (bytes) => {
         try { await vault.writeBinary(path, bytes); } catch (e) { notice('저장하지 못했습니다: ' + errText(e), 6000); return; }
@@ -6842,12 +7065,12 @@
     return true;
   }
   async function editInkAtCursor() {
-    const v = editor.view, head = v.state.selection.main.head, line = v.state.doc.lineAt(head);
+    const v = ed().view, head = v.state.selection.main.head, line = v.state.doc.lineAt(head);
     const re = /!\[\[([^\]|#]+\.png)(?:[|#][^\]]*)?\]\]|!\[[^\]]*\]\(<?([^)>]+\.png)>?\)/gi;
     let m, best = null;
     while ((m = re.exec(line.text))) { best = best || m; if (head - line.from >= m.index && head - line.from <= m.index + m[0].length) { best = m; break; } }
     const link = best && (best[1] || best[2]);
-    if (!link || !(await editInk(findAsset(link)))) notice('커서가 있는 줄에 손글씨 그림이 없습니다.', 2500);
+    if (!link || !(await editInk(within(edPath(), () => findAsset(link))))) notice('커서가 있는 줄에 손글씨 그림이 없습니다.', 2500);
   }
 
   // LaTeX(.tex) – Overleaf 에 올려 XeLaTeX 로 컴파일. 그림이 있으면 .tex 와 그림을 묶은 .zip (Overleaf “Upload Project” 로 바로)
@@ -6855,7 +7078,7 @@
     try {
       const name = baseName(current);
       const env = { resolve };
-      const tokens = mdExport.parse(noteText(current), env);
+      const tokens = mdExport.parse(exportText(current), env);
       const embed = (target) => {
         const hash = target.indexOf('#');
         const path = resolve(hash < 0 ? target : target.slice(0, hash));
@@ -6888,17 +7111,18 @@
   }
   async function exportHWPX() {
     try {
-      const text = noteText(current);
+      const name = baseName(current), text = exportText(current);
       await warmCode(text);
       const body = await exportDiagrams(sanitize(mdExport.render(text, { resolve, embed: renderEmbed })), true);
-      const r = FluoriteHwp.build(body, { title: baseName(current) });
-      const extra = r.failed.length ? ' · 수식 ' + r.failed.length + '개는 한글 수식으로 바꾸지 못해 LaTeX 글자로 넣었습니다' : '';
-      saveBinary(baseName(current) + '.hwpx', r.bytes, 'application/hwp+zip', (where) => notice('한글 문서로 저장했습니다' + (where ? ': ' + where : '') + extra, 6000));
+      const r = FluoriteHwp.build(body, { title: name });
+      const extra = (r.failed.length ? ' · 수식 ' + r.failed.length + '개는 한글 수식으로 바꾸지 못해 LaTeX 글자로 넣었습니다' : '') +
+        (r.pictures ? ' · 그림 ' + r.pictures + '개는 [그림: 이름] 으로 자리만 표시했습니다. 한글에서 넣어 주세요' : '');
+      saveBinary(name + '.hwpx', r.bytes, 'application/hwp+zip', (where) => notice('한글 문서로 저장했습니다' + (where ? ': ' + where : '') + extra, 6000));
     } catch (e) { notice('한글 문서로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
   // 커서가 있는 $수식$(또는 고른 LaTeX)을 한글 수식 편집기 문법으로 바꿔 복사한다
   function copyHwpEquation() {
-    const view = editor && editor.view;
+    const view = ed().view;
     if (!view) return;
     const sel = view.state.selection.main;
     let tex = view.state.sliceDoc(sel.from, sel.to);
@@ -6941,17 +7165,37 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  function exportHTML() { htmlDocument().then((html) => download(baseName(current) + '.html', html, 'text/html;charset=utf-8')); }
+  async function exportHTML() {
+    const name = baseName(current);
+    try { download(name + '.html', await htmlDocument({ alone: true }), 'text/html;charset=utf-8'); }
+    catch (e) { notice('HTML 파일로 내보내지 못했습니다: ' + errText(e), 6000); }
+  }
   function exportMD() { download(baseName(current) + '.md', noteText(current), 'text/markdown;charset=utf-8'); }
   function copyHTML() {
-    const html = sanitize(mdExport.render(noteText(current), { resolve, embed: renderEmbed }));
-    (navigator.clipboard ? navigator.clipboard.writeText(html) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
+    const html = sanitize(mdExport.render(noteText(current), { resolve, embed: renderEmbed })), whole = embedAssets(html), clip = navigator.clipboard;
+    // 그림을 읽는 동안 기다리면 Safari 는 복사를 막는다 – 그림이 없으면 바로, 있으면 나중에 채우는 항목으로
+    (!clip ? Promise.reject(new Error('클립보드를 쓸 수 없습니다')) : !/data-asset=/.test(html) ? clip.writeText(html)
+      : window.ClipboardItem && IS_IOS ? clip.write([new ClipboardItem({ 'text/plain': whole.then((h) => new Blob([h], { type: 'text/plain' })) })]) : whole.then((h) => clip.writeText(h)))
       .then(() => notice('HTML 을 클립보드에 복사했습니다.'), (e) => notice(errText(e)));
   }
-  function printNote() {
-    if (settings.mode !== 'read') setMode('read');
-    setTimeout(() => window.print(), 60);
+  async function printNote() {
+    const was = settings.mode, path = current, until = Date.now() + 6000, wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    if (was !== 'read') setMode('read');
+    // 종이에는 밝은 테마로 (어두운 테마의 다이어그램 · 코드 색은 흰 종이에서 까맣거나 흐렸다)
+    const dark = document.documentElement.dataset.theme !== 'light';
+    if (dark) { document.documentElement.dataset.theme = 'light'; redrawMermaid(); }
+    // 코드 색 · 다이어그램 · 그림을 다 그린 뒤에 (바로 찍으면 다이어그램이 원문으로 나왔다)
+    await Promise.race([warmCode(noteText(path)), wait(3000)]);
+    await wait(60);
+    const undone = () => $$('.fl-mermaid, img', el.preview).some((n) => (n.tagName === 'IMG' ? !n.complete : !n.matches('.is-drawn') && !n.querySelector('.fl-mermaid-error')));
+    while (undone() && Date.now() < until) await wait(80);
+    // 인쇄하고 나면 보던 테마 · 보기로
+    const back = () => { if (dark) applyTheme(); if (was !== 'read' && settings.mode === 'read' && current === path) setMode(was); };
+    if (current !== path) { back(); return; }
+    window.addEventListener('afterprint', back, { once: true });
+    window.print();
   }
+  window.addEventListener('beforeprint', () => { if (current) el.previewPane.classList.toggle('is-same-title', exportText(current) !== noteText(current)); });
 
   /* ------------------------------------------------------------------
    * 설정 창 (Ctrl+,)
@@ -7907,18 +8151,19 @@
     hideMenu();
     showNode(sEl.root);
     renderSettings();
-    sEl.root.querySelector('.settings-close').focus();
+    enterLayer(sEl.root, sEl.root.querySelector('.settings-close'));
   }
   function closeSettings() {
     recording = null;
     hideNode(sEl.root, 120);
     renderAll();
+    leaveLayer(sEl.root);
   }
   sEl.root.addEventListener('mousedown', (e) => { if (e.target === sEl.root) closeSettings(); });
   sEl.body.addEventListener('click', (e) => { if (e.target.closest('.version-tap')) tapVersion(); });
   sEl.root.querySelector('.settings-close').addEventListener('click', closeSettings);
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && settingsOpen() && !recording && !modal.cfg) { e.preventDefault(); e.stopPropagation(); closeSettings(); }
+    if (e.key === 'Escape' && !recording && topLayer() === sEl.root) { e.preventDefault(); e.stopPropagation(); closeSettings(); }
   }, true);
 
   function hexToHue(hex) {
@@ -7967,14 +8212,14 @@
   // 휴대폰: 편집기에 커서가 있을 때만 키보드 위 편집 도구를 보인다 (도구를 눌러도 키보드가 닫히지 않게)
   const mobileToolbar = $('#mobile-toolbar');
   ['pointerdown', 'mousedown'].forEach((t) => mobileToolbar.addEventListener(t, (e) => e.preventDefault()));
-  editor.view.contentDOM.addEventListener('focus', () => document.body.classList.add('is-editing'));
-  editor.view.contentDOM.addEventListener('blur', () => document.body.classList.remove('is-editing'));
-  // 표 칸(격자)을 고칠 때도 편집 중 (휴대폰 편집 도구 막대가 보이게)
-  document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('.cm-fl-tcell')) document.body.classList.add('is-editing'); });
-  document.addEventListener('focusout', (e) => {
-    if (!(e.target.closest && e.target.closest('.cm-fl-tcell'))) return;
-    const to = e.relatedTarget;
-    if (!(to && to.closest && (to.closest('.cm-fl-tcell') || to === editor.view.contentDOM))) document.body.classList.remove('is-editing');
+  // 편집 중: 편집기(주 창 · 옆 창)나 표 칸(격자)에 커서가 있는 동안 – 휴대폰 편집 도구 막대가 보인다
+  const writesIn = (n) => !!(n && n.closest) && (n.classList.contains('cm-content') || !!n.closest('.cm-fl-tcell'));
+  document.addEventListener('focusin', (e) => { if (writesIn(e.target)) document.body.classList.add('is-editing'); });
+  document.addEventListener('focusout', (e) => { if (writesIn(e.target) && !writesIn(e.relatedTarget)) document.body.classList.remove('is-editing'); });
+  // 마우스로 단추를 눌러도 편집기의 커서가 그대로 있게 – 누른 뒤 바로 이어서 쓴다 (예전에는 단추가 초점을 가져가 다시 눌러야 했다)
+  el.app.addEventListener('mousedown', (e) => {
+    const b = e.button === 0 && e.target.closest('button'), a = document.activeElement;
+    if (b && a && a.closest('.cm-editor') && !b.closest('.cm-editor, [draggable="true"]') && !touchScreen()) e.preventDefault();
   });
   // 휴대폰: 열린 사이드바 바깥(어둡게 덮인 곳)을 누르면 닫는다
   el.app.addEventListener('click', (e) => {
@@ -8019,11 +8264,13 @@
   // 손글씨 그림을 두 번 누르면 다시 그리기 (읽기 보기 · 편집기)
   document.addEventListener('dblclick', (e) => {
     const img = e.target.closest && e.target.closest('img[data-asset]');
-    if (!img || !window.FluoriteInk || !/\.png$/i.test(img.dataset.asset) || !(el.preview.contains(img) || editor.view.dom.contains(img))) return;
+    if (!img || !window.FluoriteInk || !/\.png$/i.test(img.dataset.asset) || !el.view.contains(img)) return;
     e.preventDefault();
     editInk(findAsset(img.dataset.asset));
   });
-  el.preview.addEventListener('click', (e) => {
+  // 읽기 보기에서 누르기 (주 창 · 옆 창). root: 그 창의 글, path: 그 노트, redraw: 고친 뒤 다시 그리기, go: 안쪽 링크 열기
+  el.preview.addEventListener('click', (e) => previewClick(e, el.preview, current, renderPreview, (href, ev) => navigate(href, { newTab: ev.ctrlKey || ev.metaKey || !!settings.linkNewTab })));
+  function previewClick(e, root, path, redraw, go) {
     const fold = e.target.closest('.heading-fold');
     if (fold) { e.preventDefault(); toggleHeadingFoldAnimated(fold.parentElement); return; }
     // 접는 콜아웃: 펼칠 때는 내용이 살짝 내려오며 나타나고, 접을 때는 짧게 사라진 뒤 닫힌다
@@ -8042,15 +8289,15 @@
     if (box) {
       e.preventDefault();
       const line = +box.dataset.line;
-      const lines = noteText(current).split('\n');
+      const lines = noteText(path).split('\n');
       // 인용문·콜아웃 안의 할 일(> - [ ] …)도 바꿀 수 있게 > 표시를 떼고 본다
       const quote = /^(\s{0,3}>[ \t]?)*/.exec(lines[line] || '')[0];
       const rest = (lines[line] || '').slice(quote.length);
       const m = LIST_RE.exec(rest);
       if (m && m[4]) {
         lines[line] = quote + m[1] + m[2] + m[3] + (/x/i.test(m[4]) ? '[ ]' : '[x]') + m[4].slice(3) + rest.slice(m[0].length);
-        setNoteText(current, lines.join('\n'));
-        renderPreview();
+        setNoteText(path, lines.join('\n'));
+        redraw();
         renderStatus();
       }
       return;
@@ -8064,20 +8311,22 @@
     const tagEl = e.target.closest('a.tag');
     if (tagEl) { e.preventDefault(); showTag(tagEl.dataset.tag); return; }
     const embed = e.target.closest('.markdown-embed-title, .embed.is-unresolved');
-    if (embed) { const host = embed.closest('[data-href]'); if (host) navigate(host.dataset.href, { newTab: e.ctrlKey || e.metaKey }); return; }
+    if (embed) { const host = embed.closest('[data-href]'); if (host) go(host.dataset.href, e); return; }
+    const im = e.target.closest('img');
+    if (im && !im.closest('a, .katex') && im.naturalWidth && !im.classList.contains('callout-icon')) { e.preventDefault(); openImageZoom(im.currentSrc || im.src, im.alt, im.dataset.asset); return; }
     const a = e.target.closest('a');
     if (!a) return;
-    if (a.classList.contains('internal-link')) { e.preventDefault(); navigate(a.dataset.href, { newTab: e.ctrlKey || e.metaKey || !!settings.linkNewTab }); return; }
+    if (a.classList.contains('internal-link')) { e.preventDefault(); go(a.dataset.href, e); return; }
     const href = a.getAttribute('href') || '';
     if (href.startsWith('#')) {
       // 각주·되돌아가기: 주소(#fn1)를 바꾸지 않고 미리보기 안에서만 옮겨 간다
-      const target = href.length > 1 && el.preview.querySelector('[id="' + CSS.escape(decodeURIComponent(href.slice(1))) + '"]');
+      const target = href.length > 1 && root.querySelector('[id="' + CSS.escape(decodeURIComponent(href.slice(1))) + '"]');
       if (target) { e.preventDefault(); target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.classList.add('is-flash'); setTimeout(() => target.classList.remove('is-flash'), 1200); }
       return;
     }
     e.preventDefault();
     openExternal(a.href);
-  });
+  }
   el.preview.addEventListener('auxclick', (e) => {
     const a = e.target.closest('a.internal-link');
     if (a && e.button === 1) { e.preventDefault(); navigate(a.dataset.href, { newTab: true }); }
@@ -8458,25 +8707,29 @@
   document.addEventListener('mousedown', (e) => { if (isShown(el.menu) && !e.target.closest('#menu')) hideMenu(); });
   window.addEventListener('blur', hideMenu);
 
+  // 그 단축키에 브라우저가 대신 하는 일: 인쇄 · 파일 열기 · 쪽 저장 · 앱을 떠나는 뒤로 / 앞으로 · 가려진 글 되돌리기
+  const STARTLING = /^(palette:open|switcher:open|note:save|nav:back|nav:forward|editor:undo|editor:redo)$/;
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isShown(el.menu)) { hideMenu(); return; }
-    if (modal.cfg || recording) return;
-    if ((pdfBox && isShown(pdfBox)) || (historyBox && isShown(historyBox))) return;   // PDF 보기·노트 기록 창은 제 단축키만
-    if (settingsOpen()) {
-      const sc = cmdById.get('app:settings');
-      if (!(sc && hotkeyOf(sc) && matchHotkey(e, hotkeyOf(sc)))) return;
-    }
+    let top = topLayer();
+    if (top && top === el.menu) { if (menuKey(e)) return; top = topLayer(); }
+    if (recording) return;
+    const busy = top && !(graph && top === graph.wrap);
     for (const c of commands) {
       const hk = hotkeyOf(c);
       if (hk && matchHotkey(e, hk)) {
+        // 창이 떠 있으면 하지 않는다 (설정은 제 단축키로 닫힌다). 브라우저가 대신 하면 놀라운 일만 막는다
+        if (busy && !(top === sEl.root && c.id === 'app:settings')) {
+          if (STARTLING.test(c.id) && !(editsText(e.target) && (c.when === hasEditor || (IS_MAC && /^Arrow/.test(e.key))))) e.preventDefault();
+          return;
+        }
         // 표 칸을 고치는 중: 서식 명령(굵게 · 형광펜 · 밑줄 …)은 그 칸의 글을 감싸고, 그 밖의 편집기 명령은 칸이 처리한다 (되돌리기 · 칸 이동 등)
         if (c.when === hasEditor && document.activeElement && document.activeElement.closest && document.activeElement.closest('.cm-fl-tcell')) {
           if (c.cell && activeCell()) { e.preventDefault(); e.stopPropagation(); runCommand(c.id); }
           return;
         }
-        if (c.when === hasEditor && !editor.hasFocus()) {
-          if (!hasEditor() || document.activeElement === el.title) continue;
-          editor.focus();
+        if (c.when === hasEditor && !ed().hasFocus()) {
+          if (!hasEditor() || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) continue;      // 제목 · 찾기 칸에서 누른 Ctrl+Z 는 그 칸의 것
+          ed().focus();
         }
         if (runCommand(c.id)) { e.preventDefault(); e.stopPropagation(); }
         return;
@@ -8555,7 +8808,7 @@
     const up = (e) => { pts.delete(e.pointerId); if (pts.size === 1) last = [...pts.values()][0]; };
     stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
     stage.addEventListener('dblclick', (e) => { if (k > fit * 1.05) fitIn(); else zoomAt(Math.max(1, fit * 2), e.clientX, e.clientY); });
-    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); };
+    const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); leaveLayer(box); };
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(k * 1.25, ...center()); }
@@ -8570,6 +8823,7 @@
     stage.addEventListener('click', (e) => { if (e.target === stage && k <= fit * 1.01) close(); });   // 빈 곳을 누르면 닫기
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(box);
+    enterLayer(box);
     // 손글씨 그림이면 “고치기” 단추
     const path = asset && findAsset(asset);
     if (path && window.FluoriteInk && vault.readBinary && /\.png$/i.test(path)) {
@@ -8583,12 +8837,6 @@
     }
     return box;
   }
-  el.preview.addEventListener('click', (e) => {
-    const im = e.target.closest && e.target.closest('img');
-    if (!im || im.closest('a') || im.closest('.katex') || !im.naturalWidth || im.classList.contains('callout-icon')) return;
-    e.preventDefault();
-    openImageZoom(im.currentSrc || im.src, im.alt, im.dataset.asset);
-  });
 
   // 파일 끌어다 놓기
   let dragDepth = 0;
@@ -8728,18 +8976,13 @@
   document.addEventListener('visibilitychange', () => { if (web && swUpdatePending && document.hidden) reloadForUpdate(); });
   // 뒤로 가기 단추: 위에 떠 있는 것부터 하나씩 닫고, 닫을 것이 없으면 앞에 보던 노트로, 그것도 없으면 앱을 내린다
   function onBackButton() {
-    // Esc 로 닫히는 창 – 그 창에 Esc 를 누른 것처럼
+    if (closeTopLayer()) return;
+    // 찾기 막대 – 거기에 Esc 를 누른 것처럼
     const esc = (sel) => {
       const n = $$(sel).reverse().find((x) => isShown(x) && x.getClientRects().length);
       if (n) n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
       return !!n;
     };
-    if (esc('.lock-dialog-wrap, .img-zoom, .ink-overlay, .ts-pop')) return;
-    if (isShown(el.menu)) { hideMenu(); return; }
-    if (modal.cfg) { modal.close(); return; }
-    if (settingsOpen()) { closeSettings(); return; }
-    if (esc('.pdf-backdrop, .history-backdrop, .study-backdrop')) return;
-    if (graph) { closeGraph(); return; }
     if (esc('.preview-find-input, .cm-search input')) return;
     if (isPhone() && settings.left) { settings.left = false; saveSettings(); renderView(); return; }
     const hist = tab() && tab().history;

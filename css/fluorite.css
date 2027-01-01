@@ -1068,7 +1068,9 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   color: var(--text-normal);
 }
 .menu-item .svg-icon { width: 16px; height: 16px; color: var(--text-muted); }
-.menu-item:hover { background: var(--bg-hover); }
+.menu-item:hover, .menu-item:focus { background: var(--bg-hover); outline: none; }
+/* 초점을 받는 창의 바탕 – 테두리는 그리지 않는다 (안의 단추 · 칸에만) */
+.graph-view:focus, .ink-overlay:focus, .ts-pop:focus, .img-zoom:focus { outline: none; }
 .menu-item.is-danger { color: var(--red); }
 .menu-item.is-danger .svg-icon { color: currentColor; }
 .menu-item .check { margin-left: auto; color: var(--text-accent); }
@@ -1225,7 +1227,8 @@ body.is-mobile.is-editing .mobile-toolbar { display: flex; }
   body { overflow: visible; background: #fff; display: block; }
   .app { display: block; height: auto; }
   .titlebar, .ribbon, .sidebar, .view-header, .status-bar, .pane-editor, .notices { display: none !important; }
-  .view-content, .pane:not(.pane-editor) { display: block !important; overflow: visible; }
+  .view-content, .pane:not(.pane-editor):not(.pane-side) { display: block !important; overflow: visible; }
+  .pane-side, .is-same-title #title-read { display: none !important; }        /* 옆 창의 노트 · 첫 제목과 같은 노트 이름은 찍지 않는다 */
   .pane .sizer { max-width: none; padding: 0; }
   .markdown-preview pre { white-space: pre-wrap; }
   .tab-bar, .fl-code-copy { display: none !important; }
@@ -1612,6 +1615,9 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 .side-name:hover { color: var(--text-accent); }
 .side-acts { display: flex; gap: 2px; }
 .side-body { flex: 1; overflow-y: auto; }
+.side-body:focus { outline: none; }
+/* 쓰고 있는 창: 단축키 · 팔레트 명령이 이 노트에 먹는다 */
+.pane-side.is-active .side-head { box-shadow: inset 0 2px var(--accent); }
 .side-body .sizer { padding-top: 20px; }
 .side-note { color: var(--text-muted); font-size: var(--font-ui-small); background: var(--bg-secondary); border-radius: var(--radius-s); padding: 6px 10px; }
 /* 옆 창을 열면 주 창의 분할 미리보기는 넓은 화면에서만 */

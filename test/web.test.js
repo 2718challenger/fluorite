@@ -254,6 +254,9 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await p5.waitForSelector('.ink-canvas');
   const cb = await (await p5.$('.ink-canvas')).boundingBox();
   await p5.mouse.move(cb.x + 40, cb.y + 40); await p5.mouse.down(); await p5.mouse.move(cb.x + 300, cb.y + 120, { steps: 8 }); await p5.mouse.up();
+  // 그리는 동안 누른 글쇠는 손글씨 창의 것 – 뒤의 노트에 글자가 들어가거나 되돌려지지 않는다. 그만두면 쓰던 자리로
+  for (const k of ['z', 'q', '가', 'Control+z', 'Control+y', 'Control+b', 'Delete', 'Enter', 'Tab']) { if (k === '가') await p5.keyboard.insertText(k); else await p5.keyboard.press(k); }
+  assert.strictEqual(await p5.evaluate(() => fluorite.editor.view.state.doc.toString()), '풀이', '그리는 동안 뒤의 노트는 그대로'); assert.ok(await p5.evaluate(() => !!document.activeElement.closest('.ink-overlay')), '초점은 손글씨 창에');
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
   const inkDoc = await p5.evaluate(() => fluorite.files().get('필기.md').content);
   assert.ok(/^풀이\n!\[\[손글씨 \d{8}-\d{6}\.png\]\]$/.test(inkDoc), '손글씨 그림을 제 줄에 넣음: ' + inkDoc);
@@ -263,6 +266,33 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await p5.click('.ink-clear'); await p5.mouse.move(cb.x + 50, cb.y + 300); await p5.mouse.down(); await p5.mouse.move(cb.x + 80, cb.y + 330, { steps: 4 }); await p5.mouse.up();
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
   ok('손글씨: 그려서 넣기, 읽기 보기에서 눌러 크게 본 뒤 “손글씨 고치기”로 다시 고치기');
+
+  // 폴더마다 같은 이름의 그림(img/그림.png): 노트를 오가도 · 임베드 · 옆 창 · 떠 보기에서도 그 노트 폴더의 그림 (예전에는 먼저 본 노트의 그림이 남았다)
+  await p5.evaluate(async () => {
+    const png = (w) => new Promise((res) => { const c = document.createElement('canvas'); c.width = w; c.height = 10; c.toBlob((bl) => bl.arrayBuffer().then((x) => res(new Uint8Array(x)))); }), v = fluorite.vault();
+    await v.writeBinary('가/img/그림.png', await png(11)); await v.writeBinary('나/img/그림.png', await png(22));
+    const body = '처음\n\n![[img/그림.png]]\n\n![설명](img/그림.png)\n\n> [!note] 콜아웃\n> ![[img/그림.png]]\n\n| 표 |\n|---|\n| ![[img/그림.png]] |\n\n끝\n';
+    await fluorite.createFile('가/가노트.md', body); await fluorite.createFile('나/나노트.md', body + '\n![[가노트]]\n\n[[가노트]]\n');
+  });
+  const widths = (sel) => p5.$$eval(sel + ' img', (n) => n.map((x) => x.naturalWidth).filter(Boolean).join()), A4 = '11,11,11,11', B4 = '22,22,22,22';
+  for (const mode of ['edit', 'read']) for (const [n, want] of [['가/가노트.md', A4], ['나/나노트.md', B4 + ',' + A4], ['가/가노트.md', A4]]) {
+    await p5.evaluate(([n, m]) => { fluorite.open(n); fluorite.runCommand('view:' + m); }, [n, mode]); await p5.waitForTimeout(350);
+    assert.strictEqual(await widths(mode === 'edit' ? '#editor' : '#preview'), want, mode + ' ' + n);
+  }
+  await p5.evaluate(() => { fluorite.runCommand('view:edit'); fluorite.runCommand('pane:side-open'); }); await p5.waitForTimeout(150); await p5.keyboard.type('나노트'); await p5.keyboard.press('Enter'); await p5.waitForTimeout(450);
+  assert.deepStrictEqual([await widths('#editor'), await widths('.side-editor')], [A4, B4 + ',' + A4], '옆 창 편집');
+  // 옆 창에 그림을 붙여 넣으면 옆 창의 노트에
+  await p5.click('.side-editor .cm-line:has-text("끝") >> nth=0'); await p5.keyboard.press('End');
+  await p5.evaluate(() => new Promise((res) => { const c = document.createElement('canvas'); c.width = c.height = 8; c.toBlob((bl) => { const dt = new DataTransfer(); dt.items.add(new File([bl], 'image.png', { type: 'image/png' })); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); res(); }); }));
+  await p5.waitForTimeout(500); assert.deepStrictEqual(await p5.evaluate(() => ['가/가노트.md', '나/나노트.md'].map((k) => /끝!\[\[붙여넣은 그림 [\d-]+\.png\]\]/.test(fluorite.files().get(k).content))), [false, true], '옆 창에 붙여 넣기');
+  await p5.click('[data-side="mode"]'); await p5.waitForTimeout(400); assert.strictEqual(await widths('.side-preview'), B4 + ',8,' + A4, '옆 창 읽기');
+  await p5.click('.side-preview img >> nth=0'); await p5.waitForSelector('.img-zoom'); assert.strictEqual(await widths('.img-zoom'), '22', '옆 창의 그림 크게 보기'); await p5.keyboard.press('Escape'); await p5.waitForTimeout(150);
+  await p5.evaluate(() => { fluorite.runCommand('pane:side-close'); fluorite.open('나/나노트.md'); fluorite.runCommand('view:read'); }); await p5.waitForTimeout(300); await p5.hover('#preview a.internal-link:has-text("가노트")'); await p5.waitForSelector('.hover-popover'); await p5.waitForTimeout(200);
+  assert.strictEqual(await widths('.hover-popover'), A4, '떠 보기'); await p5.mouse.move(5, 5);
+  // HTML 파일로 내보내면 그림이 파일 안에 (blob: 주소로 나가서 다른 데서 열면 비어 있었다)
+  const [page5] = await Promise.all([p5.waitForEvent('download'), p5.evaluate(() => fluorite.runCommand('export:html'))]), html = fs.readFileSync(await page5.path(), 'utf8');
+  assert.deepStrictEqual([(html.match(/<img src="data:image\/png;base64,/g) || []).length, /blob:|data-asset|가\/img/.test(html)], [9, false], '내보낸 HTML 의 그림');
+  ok('폴더마다 같은 이름의 그림: 노트 · 임베드 · 옆 창 · 떠 보기가 제 폴더의 그림을, 옆 창에 붙여 넣은 그림은 옆 창의 노트에, 내보낸 HTML 에는 그림이 파일 안에');
   // 손글씨 도구: 형광펜 · 도형 · 부분 지우개 · 올가미 옮기기 · 되돌리기/다시 하기 · 바탕 · 여백 자르기
   {
     await p5.evaluate(() => { window.__ink = null; FluoriteInk.open({ title: '시험', onSave: (b, ink) => { window.__ink = { ink, back: FluoriteInk.read(b), url: URL.createObjectURL(new Blob([b], { type: 'image/png' })) }; } }); });

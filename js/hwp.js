@@ -549,7 +549,7 @@
     this.charPrs = []; this.charKeys = {};
     this.paraPrs = []; this.paraKeys = {};
     this.pid = 1000; this.oid = 1; this.z = 0;
-    this.stats = { equations: 0, failed: [] };
+    this.stats = { equations: 0, pictures: 0, failed: [] };
   }
   Doc.prototype.charPr = function (f) {
     var key = JSON.stringify(f);
@@ -649,7 +649,7 @@
       }
       if (tag === 'BR') { this.buf.push({ t: 'br' }); return; }
       if (tag === 'AUDIO' || tag === 'VIDEO') { var mt = (el.getAttribute('title') || '').split('/').pop(); this.buf.push({ t: 'text', s: '[' + (tag === 'AUDIO' ? '소리' : '영상') + (mt ? ': ' + mt : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
-      if (tag === 'IMG') { this.buf.push({ t: 'text', s: '[그림' + (el.getAttribute('alt') ? ': ' + el.getAttribute('alt') : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
+      if (tag === 'IMG') { this.doc.stats.pictures++; this.buf.push({ t: 'text', s: '[그림' + (el.getAttribute('alt') ? ': ' + el.getAttribute('alt') : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
       if (tag === 'INPUT' && el.type === 'checkbox') { this.buf.push({ t: 'text', s: el.checked ? '☑ ' : '☐ ', f: f }); return; }
       var g = f;
       if (tag === 'STRONG' || tag === 'B') g = this.fmtWith(f, { b: 1 });
@@ -921,7 +921,7 @@
       { name: 'META-INF/container.xml', data: XML_HEAD + '<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/><ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/><ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/></ocf:rootfiles></ocf:container>' },
       { name: 'META-INF/manifest.xml', data: XML_HEAD + '<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>' }
     ]);
-    return { bytes: bytes, equations: doc.stats.equations, failed: doc.stats.failed };
+    return { bytes: bytes, equations: doc.stats.equations, pictures: doc.stats.pictures, failed: doc.stats.failed };
   }
 
   root.FluoriteHwp = { latexToHwp: latexToHwp, expandChem: expandChem, measure: measure, build: build, zip: zip, NS: NS };
