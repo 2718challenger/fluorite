@@ -417,6 +417,17 @@ const url = require('url');
   const lineNo = await p.evaluate(() => { const v = fluorite.editor.view; return v.state.doc.lineAt(v.state.selection.main.head).number; });
   assert.strictEqual(lineNo, 4, '찾은 줄로 이동');
   ok('보관함 전체 검색(Ctrl+Shift+F): 결과·줄 번호·강조, 정규식·tag:·"구절"·path:, 누르면 그 줄로 이동');
+  // 결과 줄의 표시: 정규식 · 맥(NFD) 글 · & 가 든 글 · 긴 줄의 뒤쪽
+  {
+    const nfd = '가나다 한글'.normalize('NFD');
+    await p.evaluate(async (nfd) => { await fluorite.createFile('검색/표시.md', 'R&D 와 amp 그리고 <b> 태그\n' + nfd + ' 은 맥에서 쓴 글\n' + '긴 줄 '.repeat(80) + '끝쪽낱말 뒤\n전화 010-1234-5678 번\n'); }, nfd);
+    const hit = async (q) => { await p.evaluate(() => fluorite.runCommand('search:vault')); await p.fill('#modal-input', q); await p.waitForTimeout(250); const r = await p.$$eval('#modal-list .suggestion', (n) => n.filter((x) => /표시/.test(x.textContent)).map((x) => [[...x.querySelectorAll('.s-hit')].map((h) => h.textContent), (x.querySelector('.s-note') || x).textContent])); await p.keyboard.press('Escape'); return r; };
+    const amp = await hit('amp 표시'); assert.deepStrictEqual(amp[0][0], ['amp'], JSON.stringify(amp)); assert.ok(amp[0][1].includes('R&D 와 amp 그리고 <b> 태그'), '&amp; 가 깨지지 않는다: ' + amp[0][1]);
+    assert.deepStrictEqual((await hit('한글 맥에서'))[0][0].map((x) => x.normalize('NFC')), ['한글', '맥에서'], 'NFD 글도 표시');
+    const far = await hit('끝쪽낱말'); assert.ok(far[0][0][0] === '끝쪽낱말' && far[0][1].length < 200, '긴 줄은 맞은 곳 둘레만: ' + far[0][1]);
+    assert.deepStrictEqual((await hit('/\\d{3}-\\d{4}-\\d{4}/'))[0][0], ['010-1234-5678'], '정규식으로 맞은 곳');
+  }
+  ok('검색 결과의 표시: 정규식 · NFD 글 · & 가 든 글 · 긴 줄');
 
   // 마크다운 링크 [글](노트.md) 이름 바꾸기
   await p.evaluate(async () => {

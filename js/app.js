@@ -209,6 +209,7 @@
       return { sig: t };
     }
     async write(path, text, was) { return this.writeSync(path, text, was); }
+    async newer(path, was) { const cur = (this.read() || {})[path]; return cur && cur.c !== was.text ? cur.c : null; }
     async remove(path) { this.put((n) => { delete n[path]; }); }
     async rename(from, to) { let had = false; this.put((n) => { if (!n[from]) return; if (n[to]) throw new Error(SAME_NAME); had = true; n[to] = n[from]; delete n[from]; }); return had; }
     async renameFolder(from, to) { this.put((n) => { for (const p of Object.keys(n).filter(under(from))) { n[to + p.slice(from.length)] = n[p]; delete n[p]; } }); }
@@ -297,6 +298,7 @@
       this.touch();
       return { sig: t };
     }
+    async newer(path, was) { const cur = await idb.run('notes', 'readonly', (os) => idb.req(os.get(path))); return cur && cur.c !== was.text ? cur.c : null; }
     async remove(path) { await idb.run('notes', 'readwrite', (os) => { os.delete(path); }); this.touch(); }
     async rename(from, to) {
       const had = await idb.run('notes', 'readwrite', async (os) => {
@@ -396,6 +398,7 @@
       if (cur && (was === null || (was.sig !== undefined && FsVault.sig(cur) !== was.sig))) return { changed: { text: FluoriteText.decode(new Uint8Array(await cur.arrayBuffer())), sig: FsVault.sig(cur) } };
       return { sig: await this.put(path, text) };
     }
+    async newer(path, was) { const cur = await this.fileAt(path); return cur && FsVault.sig(cur) !== was.sig ? FluoriteText.decode(new Uint8Array(await cur.arrayBuffer())) : null; }
     async remove(path) {
       try { const { dir, name } = await this.dirFor(path, false); await dir.removeEntry(name); } catch (e) { if (!isGone(e)) throw e; }
     }
@@ -574,6 +577,7 @@
       await this.put(path, { data: text, encoding: mobile.Encoding.UTF8, recursive: true });
       return { sig: (await this.sigAt(path)) || undefined };
     }
+    async newer(path, was) { const cur = await this.sigAt(path); return cur && cur !== was.sig ? this.readText(path) : null; }
     // 임시 파일에 다 쓴 뒤 제자리로 옮긴다 – 그 자리에 바로 쓰면 저장 공간이 모자라거나 도중에 앱이 꺼졌을 때 빈 노트만 남는다 → 주소
     async put(path, what) {
       const tmp = path + TMP;
@@ -776,8 +780,9 @@
     }
   }
   let mobileAskedAllFiles = false;
-  let opened;
+  let opened, opening = true;
   const vaultReady = new Promise((res) => { opened = res; });      // 켜고 나서 보관함을 연 뒤 (열지 못했어도)
+  function doneOpening() { if (opening) { opening = false; el.app.classList.remove('is-opening'); } }
   const vaultKey = (v) => v.kind + ':' + (v.root || v.name);
 
   /* ------------------------------------------------------------------
@@ -1086,9 +1091,15 @@
   }
   /* 창을 닫거나 새로고침할 때, 휴대폰이 뒤로 간 앱을 끌 때는 저장(비동기)이 끝나기를 기다려 주지 않는다. 그 자리에서 쓸 수 있는
    * localStorage 에 쓸 것을 적어 두고, 저장이 끝나면 지운다. 다음에 그 보관함을 열 때 남아 있으면 이어서 저장한다 (takeJots)
-   *   잠금 노트는 암호문만 적는다. 탭마다 따로 적는다 */
+   *   잠금 노트는 암호문만 적는다. 탭마다 따로 적고, 살아 있는 탭은 Web Locks 로 제 것임을 알린다 – 그 글은 그 탭이 저장하므로 가져가지 않는다
+   *   (새로고침한 탭이 다른 탭의 기록까지 가져가 합치고, 그 탭도 제 글을 합쳐 같은 줄이 두 번 들어갔다). 저장하지 못하고 닫히면 그때 이어받는데,
+   *   새로고침이면 그 탭 스스로(JOT_BEFORE) 먼저 – 다른 탭은 가려져 있어 늦게 움직일 수 있다 */
   const JOT = 'fluorite.unsaved:', JOT_KEY = JOT + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  let jotted = false;
+  const jotWaits = new Set();
+  let locks = (!native && navigator.locks) || null, JOT_BEFORE = null, jotted = false, disownJot = () => {};
+  try { JOT_BEFORE = sessionStorage.getItem('fluorite.jot'); sessionStorage.setItem('fluorite.jot', JOT_KEY); } catch (e) { /* 쓸 수 없는 환경 */ }
+  function ownJot() { if (locks) locks.request(JOT_KEY, () => new Promise((res) => { disownJot = res; })).catch(() => { locks = null; }); }        // 쓸 수 없는 환경이면 기록만
+  ownJot();
   function jot() {
     if (vault.kind === 'none' || vault.writeSync) return;
     const list = Array.from(files).filter(([, f]) => f.content !== f.disk).map(([p, f]) => [p, f.content, f.disk, f.at]);
@@ -1099,22 +1110,48 @@
     let keys = [];
     try { keys = Object.keys(localStorage).filter((k) => k.startsWith(JOT) && k !== JOT_KEY); } catch (e) { return; }
     for (const key of keys) {
-      const j = store.get(key, null);
-      if (!j || j.vault !== vaultKey(vault)) continue;
-      for (const [p, text, base, at] of j.notes) {
-        if (!files.has(p) && at && files.has(at) && files.get(at).content === base) await renameInner(at, p, { updateLinks: false });        // 이름을 바꾸던 중이었다
-        const f = files.get(p);
-        if (f && f.content === text) continue;                  // 그때 저장을 마쳤다
-        if (!f) { if (text.trim()) await createFile(p, text); continue; }
-        const now = { text: f.content, sig: f.sig };
-        f.disk = base == null ? undefined : base;
-        putText(p, f, text);
-        await takeIn(p, f, now);                                // 그사이 다른 탭 · 다른 프로그램이 고쳤으면 합치거나 두 판을 남긴다
-        scheduleSave(p, 50);
-      }
-      jot();
-      try { localStorage.removeItem(key); } catch (e) { /* 다음에 */ }
+      try {
+        if (!locks) await takeJot(key);
+        else if (!(await locks.request(key, { ifAvailable: true }, async (got) => { if (got) await takeJot(key); return !!got; }))) watchJot(key);
+      } catch (e) { console.warn('저장하지 못하고 닫힌 창의 글을 이어받지 못함 – 다음에 다시', e); }
     }
+  }
+  // 아직 살아 있는 탭의 기록 – 그 탭이 닫히기를 기다린다 (Web Locks 는 탭이 닫히거나 죽으면 풀린다)
+  function watchJot(key) {
+    if (!locks || key === JOT_KEY || jotWaits.has(key)) return;
+    jotWaits.add(key);
+    const own = key === JOT_BEFORE, take = () => oneByOne(() => takeJot(key));
+    locks.request(key, own ? take : () => {}).then(async () => {
+      if (!own) { await new Promise((res) => setTimeout(res, 2000)); await rescan(); }
+      jotWaits.delete(key);
+      if (!own) await oneByOne(takeJots);
+    }).catch((e) => { jotWaits.delete(key); console.warn('저장하지 못하고 닫힌 창의 글을 이어받지 못함 – 다음에 다시', e); });
+  }
+  async function takeJot(key) {
+    const j = store.get(key, null);
+    if (!j || j.vault !== vaultKey(vault)) return;
+    for (const [path, text, was, at] of j.notes) {
+      const base = was == null ? undefined : was;
+      let p = path;
+      if (!files.has(p) && at && files.has(at) && files.get(at).disk === base) await renameInner(at, p, { updateLinks: false });        // 이름을 바꾸던 중이었다
+      if (!files.has(p) && base && base.trim()) { const there = Array.from(files).filter(([q, g]) => g.disk === base && baseName(q) === baseName(path)); if (there.length === 1) p = there[0][0]; }        // 그사이 다른 탭이 다른 폴더로 옮겼다
+      const f = files.get(p);
+      if (f && f.content === text) continue;                  // 그때 저장을 마쳤다
+      if (!f) { if (text.trim()) await createFile(p, text); continue; }
+      if (isDirty(p, f)) {                                    // 이 탭에서도 고치는 중이다 – 지금 글에 더한다 (아직 저장하지 않은 글을 저장된 것으로 여기면 그 글이 사라진다)
+        const plain = ![base, f.content, text].some((t) => t && window.FluoriteLock && FluoriteLock.isLocked(t));
+        const m = plain && base !== undefined ? FluoriteText.merge3(base, f.content, text) : null;
+        if (m && m.clean) setContent(p, m.text, { external: true }); else await keepOther(p, text);
+        continue;
+      }
+      const now = { text: f.content, sig: f.sig };
+      f.disk = base;
+      putText(p, f, text);
+      await takeIn(p, f, now);                                // 그사이 다른 탭 · 다른 프로그램이 고쳤으면 합치거나 두 판을 남긴다
+      scheduleSave(p, 50);
+    }
+    jot();
+    try { localStorage.removeItem(key); } catch (e) { /* 다음에 */ }
   }
   // 명령 “지금 저장” – 정말로 저장했을 때만 그렇게 말한다
   async function saveNow() {
@@ -1166,10 +1203,15 @@
     await keepOther(path, text);
   }
   // 합칠 수 없는 글은 “(충돌 날짜)” 사본으로 – 이미 같은 사본이 있으면 또 만들지 않는다
+  //   (그 사본이 정말 그대로인지는 보관함에서 본다 – 다른 탭이 방금 그 사본을 고쳤으면 이 글은 아무 데도 남지 않는다)
   async function keepOther(path, text) {
     const stem = FluoriteSync.conflictStem(path) + ' (충돌 ';
     let copy = null;
-    for (const [p, g] of files) if (p.startsWith(stem) && g.content === text) copy = p;
+    for (const [p, g] of Array.from(files)) {
+      if (!p.startsWith(stem) || g.content !== text || g.disk !== text || g.at !== p) continue;
+      const now = vault.newer ? await vault.newer(p, { sig: g.sig, text }).catch(() => '') : null;
+      if (now == null || now === text) { copy = p; break; }
+    }
     if (!copy) { copy = FluoriteSync.conflictName(path, hasPathCI); await createFile(copy, text); }
     notice('“' + baseName(path) + '” 노트를 다른 곳에서도 고쳐서 두 판을 모두 남겼습니다. 다른 곳의 글: “' + baseName(copy) + '”', 9000, { label: '열기', run: () => open(copy) });
     return copy;
@@ -1413,7 +1455,15 @@
     if (!batch) rebuildIndex();
     if (!batch || shown) activateTab(activeTab);
     try {
-      await lane(v, [path, f.at], async () => { if (f.at !== undefined) await v.remove(f.at); goneAt.set(path, ++editSeq); });
+      await lane(v, [path, f.at], async () => {
+        if (f.at !== undefined) {
+          // 다른 탭 · 다른 프로그램이 방금 고친 글이면 그 글도 휴지통에 – 앱이 아는 글만 남기고 지우면 사라진다 (Windows 앱은 파일이 그대로 Windows 휴지통으로 간다)
+          const other = v.newer ? await v.newer(f.at, { sig: f.sig, text: f.disk }).catch(() => null) : null;
+          if (other && other !== text) await trash.put(path, other).catch(() => { /* 휴지통을 못 쓰는 환경 */ });
+          await v.remove(f.at);
+        }
+        goneAt.set(path, ++editSeq);
+      });
     } catch (e) {
       // 지우지 못했다 – 목록에서만 사라지면 다음에 켤 때 되살아난 것처럼 보인다
       if (!files.has(path)) { f.content = text; stamp(f); files.set(path, f); goneAt.delete(path); rebuildIndex(); renderAll(); }
@@ -3111,20 +3161,29 @@
     }
     return hits.map((h) => Object.assign(h, { pq }));
   }
+  // 글에서 맞는 곳들 [[시작, 끝)…] – NFD(맥) 글 · 정규식도. 겹치면 하나로
+  function hitSpans(raw, pq) {
+    const spans = [], f = foldText(raw);
+    for (const t of pq.terms) for (let i = f.s.indexOf(t); t && i >= 0; i = f.s.indexOf(t, i + t.length)) spans.push(f.at ? [f.at[i][0], f.at[i + t.length - 1][1]] : [i, i + t.length]);
+    if (pq.re) { const re = new RegExp(pq.re.source, 'gi'); for (let m; (m = re.exec(raw)) && spans.length < 200;) { if (m[0]) spans.push([m.index, m.index + m[0].length]); else re.lastIndex++; } }
+    const out = [];
+    for (const [a, z] of spans.sort((x, y) => x[0] - y[0] || y[1] - x[1])) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], z); else out.push([a, z]); }
+    return out;
+  }
   function snippetHtml(line, pq) {
-    let s = line.trim();
-    if (s.length > 160) {
-      const low = s.toLowerCase();
-      const at = Math.max(0, Math.min(...pq.terms.map((t) => low.indexOf(t)).filter((i) => i >= 0), s.length) - 40);
-      s = (at > 0 ? '…' : '') + s.slice(at, at + 160) + '…';
+    const s = line.trim(), spans = hitSpans(s, pq);
+    let from = 0, to = s.length;
+    if (s.length > 160) { from = Math.max(0, (spans.length ? spans[0][0] : 0) - 40); to = Math.min(s.length, from + 160); }
+    // 글자를 둘로 쪼개지 않는다 (이모지의 반쪽은 깨진 글자로 보인다)
+    if (/[\uDC00-\uDFFF]/.test(s[from] || '')) from++;
+    if (/[\uDC00-\uDFFF]/.test(s[to] || '')) to++;
+    let html = from > 0 ? '…' : '', at = from;
+    for (const [a, z] of spans) {
+      if (z <= from || a >= to) continue;
+      const x = Math.max(a, from), y = Math.min(z, to);
+      html += esc(s.slice(at, x)) + '<span class="s-hit">' + esc(s.slice(x, y)) + '</span>'; at = y;
     }
-    let html = esc(s);
-    const marks = pq.terms.map((t) => esc(t)).filter(Boolean).sort((a, b) => b.length - a.length);
-    if (marks.length) {
-      const re = new RegExp('(' + marks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
-      html = html.replace(re, '<span class="s-hit">$1</span>');
-    }
-    return html;
+    return html + esc(s.slice(at, to)) + (to < s.length ? '…' : '');
   }
   function openSearch(initial) {
     // 지난 검색어를 골라 둔 채로 연다 – 휴대폰에서 다시 치지 않게 (치면 바뀐다)
@@ -3147,7 +3206,7 @@
             if (touchScreen() && document.activeElement && document.activeElement.blur) document.activeElement.blur();
             try { sessionStorage.setItem('fl-last-search', q); } catch (err) { /* 그대로 */ }
             open(h.path, { line: h.line, newTab: !!(e && (e.ctrlKey || e.metaKey)) });
-            if (h.line != null) setTimeout(() => flashHits(h.line, h.pq.terms), 250);
+            if (h.line != null) setTimeout(() => flashHits(h.line, h.pq.terms.concat(h.pq.re ? hitSpans(h.text, h.pq).map(([a, z]) => h.text.slice(a, z)) : [])), 250);
           }
         }));
       }
@@ -4600,6 +4659,8 @@
   }
   function runCommand(id) {
     const c = cmdById.get(id);
+    // 아직 보관함을 여는 중 – 다 연 뒤에 한다 (노트가 없는 줄 알고 오늘의 노트 같은 것을 새로 만들지 않게)
+    if (c && opening && !/^(app|view):/.test(id)) { vaultReady.then(() => runCommand(id)); return true; }
     if (!c || (c.when && !c.when())) return false;
     settings.recentCmds = [id].concat(settings.recentCmds.filter((x) => x !== id)).slice(0, 6);
     saveSettings();
@@ -5624,11 +5685,23 @@
     input.accept = '.zip,.md,.markdown,.txt,.hwpx,application/zip,text/markdown,text/plain';
     input.addEventListener('change', async () => {
       const list = Array.from(input.files || []);
-      let notes = 0, assets = 0, skipped = 0, last = null;
-      const addNote = async (path, text) => {
+      let notes = 0, assets = 0, skipped = 0, both = 0, last = null;
+      const addNote = async (path, text, moved = []) => {
         if (files.has(path) && files.get(path).content === text) { skipped++; return; }
+        text = pointToAssets(text, path, moved);
         if (hasPathCI(path)) path = uniquePath(folderOf(path), baseName(path) + ' (가져옴)');
         last = await createFile(path, text, { batch: true }); notes++;
+      };
+      // 이름이 같은 첨부가 이미 있으면 내용을 견준다 – 같으면 건너뛰고, 다르면 “(가져옴)” 을 붙여 둘 다 남긴다 (말없이 덮으면 백업한 뒤에 고친 손글씨 · PDF 가 옛것이 된다)
+      const addAsset = async (rel, data, moved) => {
+        const there = Array.from(vault.assets.keys()).find((k) => k.toLowerCase() === rel.toLowerCase());
+        if (there) {
+          const old = await vault.readBinary(there).catch(() => null);
+          if (old && old.length === data.length && old.every((x, i) => x === data[i])) return;
+          const dot = rel.lastIndexOf('.'), to = freeAsset((n) => rel.slice(0, dot) + ' (가져옴' + (n > 1 ? ' ' + n : '') + ')' + rel.slice(dot));
+          moved.push([rel, to]); rel = to; both++;
+        }
+        await vault.writeBinary(rel, data); assets++;
       };
       for (const f of list) {
         try {
@@ -5638,12 +5711,11 @@
             // 모든 항목이 같은 폴더 하나 안에 있으면(“백업/노트.md”) 그 폴더는 벗긴다
             const tops = new Set(ents.map((e) => e.name.split('/')[0]));
             const strip = tops.size === 1 && ents.every((e) => e.name.includes('/')) ? [...tops][0].length + 1 : 0;
-            for (const e of ents) {
-              const rel = e.name.slice(strip).split('/').filter((x) => x && x !== '..' && !x.startsWith('.') && x !== '__MACOSX').join('/');
-              if (!rel || rel.split('/').length !== e.name.slice(strip).split('/').filter(Boolean).length) continue;
-              if (/\.(md|markdown)$/i.test(rel)) await addNote(rel, FluoriteText.decode(e.data));
-              else if (ATTACH_RE.test(rel) && vault.writeBinary) { await vault.writeBinary(rel, e.data); assets++; }
-            }
+            const inner = ents.map((e) => [e.name.slice(strip).split('/').filter((x) => x && x !== '..' && !x.startsWith('.') && x !== '__MACOSX').join('/'), e])
+              .filter(([rel, e]) => rel && rel.split('/').length === e.name.slice(strip).split('/').filter(Boolean).length);
+            const moved = [];          // 이름을 바꿔 넣은 첨부 – 함께 가져온 노트의 링크가 그쪽을 가리키게
+            if (vault.writeBinary) for (const [rel, e] of inner) if (!NOTE_RE.test(rel) && ATTACH_RE.test(rel)) await addAsset(rel, e.data, moved);
+            for (const [rel, e] of inner) if (/\.(md|markdown)$/i.test(rel)) await addNote(rel, FluoriteText.decode(e.data), moved);
           } else {
             await addNote(uniquePath('', cleanName(f.name.replace(/\.(md|markdown|txt)$/i, '')) || '가져온 노트'), FluoriteText.decode(new Uint8Array(await f.arrayBuffer())));
           }
@@ -5651,10 +5723,24 @@
       }
       rebuildIndex();
       renderAll();
-      notice('노트 ' + notes + '개' + (assets ? '·첨부 ' + assets + '개' : '') + '를 가져왔습니다.' + (skipped ? ' (내용이 같은 노트 ' + skipped + '개는 건너뜀)' : ''), 6000);
+      memoMap.clear();
+      notice('노트 ' + notes + '개' + (assets ? '·첨부 ' + assets + '개' : '') + '를 가져왔습니다.' + (skipped ? ' (내용이 같은 노트 ' + skipped + '개는 건너뜀)' : '') +
+        (both ? ' 이름은 같고 내용이 다른 첨부 ' + both + '개는 “(가져옴)”을 붙여 따로 두었습니다.' : ''), both ? 9000 : 6000);
       if (last) open(last);
     });
     input.click();
+  }
+  // 글 안의 첨부 링크(![[그림.png]] · ![](첨부/그림.png))를 새 이름으로 – moved: [[예전 경로, 새 경로]…]
+  function pointToAssets(text, path, moved) {
+    if (!moved.length) return text;
+    const dir = folderOf(path), name = (p) => p.split('/').pop();
+    return outsideCode(text, (part) => {
+      for (const [from, to] of moved) {
+        part = rewriteMdLinks(part, dir, dir, from, to, () => {});
+        part = part.replace(/(\[\[)([^\[\]\n|#]+)/g, (m, open, t) => { const x = t.trim().toLowerCase(); return x === from.toLowerCase() ? open + to : x === name(from).toLowerCase() ? open + name(to) : m; });
+      }
+      return part;
+    });
   }
   async function openFolder() {
     if (mobile) { notice('Android 앱은 ' + (vault.where || '문서/Fluorite') + ' 폴더를 보관함으로 씁니다.', 5000); return; }
@@ -5718,7 +5804,10 @@
   }
   function switchVault(v) { return oneByOne(() => switchInner(v)); }
   async function switchInner(v) {
-    const r = await v.load();                 // 못 열면 여기서 그친다 – 지금 보관함은 그대로
+    let telling = null, r;
+    const slow = opening ? 0 : setTimeout(() => { telling = notice('“' + v.name + '” 보관함을 읽는 중입니다…', 600000); }, 600);
+    try { r = await v.load(); }               // 못 열면 여기서 그친다 – 지금 보관함은 그대로
+    finally { clearTimeout(slow); if (telling) telling.remove(); }
     // 지금 보관함에 남은 글을 마저 쓴다. 끝내 쓰지 못한 글은 그 보관함의 휴지통에 남긴다
     const left = (await flushAll()) ? [] : Array.from(files).filter(([p, f]) => isDirty(p, f)).map(([p, f]) => [p, f.content]);
     const from = vault, carry = from.kind === 'none' ? left : [];
@@ -5738,6 +5827,7 @@
     takeLists(v, r, null);
     await upgradeWelcome();
     rebuildIndex();
+    doneOpening();
     settings.recentFiles = settings.recentFiles.filter((p) => files.has(p));
     // 보관함마다 열어 둔 탭을 되살린다
     const saved = (settings.tabsByVault || {})[vaultKey(vault)];
@@ -5800,8 +5890,7 @@
     }
     for (const [p, f] of files) {
       if (disk.has(p) || f.at !== p || mine(p, f) || hidden(p)) continue;
-      if (isDirty(p, f)) { f.disk = f.sig = f.at = undefined; scheduleSave(p, 50); }        // 바깥에서 지웠지만 앱에서 고치던 노트 – 다시 쓴다
-      else lost.push([p, f]);
+      lost.push([p, f]);
     }
     // 바깥에서 옮기거나 이름을 바꾼 노트: 글이 같은 것끼리 짝지어 탭 · 북마크 · 기록이 따라가게 한다
     const moved = [];
@@ -5818,8 +5907,10 @@
     };
     pair((p, text) => baseName(p) + '\n' + text);
     pair((p, text) => (text.trim() ? text : null));
-    for (const [[p, f], n] of moved) { movePath(p, n.path); f.at = n.path; f.sig = n.sig; }
+    for (const [[p, f], n] of moved) { movePath(p, n.path); f.at = n.path; f.sig = n.sig; if (isDirty(n.path, f)) scheduleSave(n.path, 50); }
     for (const n of added) files.set(n.path, noteFrom(n));
+    for (const [p, f] of lost.filter(([p, f]) => isDirty(p, f))) { f.disk = f.sig = f.at = undefined; scheduleSave(p, 50); }        // 바깥에서 지웠지만 앱에서 고치던 노트 – 다시 쓴다
+    lost = lost.filter(([, f]) => f.at !== undefined);
     const openLost = lost.some(([p]) => p === current) ? current : null;
     if (lost.length) trash.putAll(lost.filter(([, f]) => f.content.trim()).map(([p, f]) => [p, f.content])).catch(() => { /* 휴지통을 못 쓰는 환경 */ });
     lost.forEach(([p]) => dropPath(p));
@@ -5840,6 +5931,7 @@
   // 브라우저 보관함: 다른 탭에서 고치면 곧바로
   let elsewhereT = 0;
   window.addEventListener('storage', (e) => {
+    if (e.key && e.key.startsWith(JOT) && e.newValue) watchJot(e.key);
     if (e.key !== REV_KEY && e.key !== 'fluorite.vault') return;
     if (vault.web) vault.missed = true;
     clearTimeout(elsewhereT); elsewhereT = setTimeout(rescan, 250);
@@ -8245,6 +8337,7 @@
   }
   async function deleteFolderInner(folder, assets) {
     const v = vault;
+    if (!native) await rescan();           // 다른 탭 · 다른 프로그램이 방금 넣거나 고친 노트까지 휴지통에 (Windows 앱은 폴더가 그대로 Windows 휴지통으로 간다)
     await flushAll();
     const list = Array.from(files).filter(([p]) => p.startsWith(folder + '/')), group = folder + '\u0000' + Date.now();          // 휴지통에서 폴더째 되살리기
     let ids = [];
@@ -8501,7 +8594,8 @@
   }
   // 다른 앱 · 다른 탭으로 넘어갈 때도 바로 쓴다 (휴대폰은 뒤로 간 앱을 말없이 끈다)
   document.addEventListener('visibilitychange', () => { if (document.hidden) { flushAll(); jot(); } });
-  window.addEventListener('pagehide', () => { flushAll(); jot(); });
+  window.addEventListener('pagehide', () => { flushAll(); jot(); disownJot(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) ownJot(); });        // 뒤로 가기로 그대로 되살아난 탭
   window.addEventListener('resize', () => { clearTimeout(window.__flr); window.__flr = setTimeout(() => { renderPreview(); }, 150); });
   try {
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (!settings.theme) applyTheme(); });
@@ -8515,6 +8609,7 @@
   applySettings();
   if (isPhone()) settings.left = false;
   applyTheme();
+  renderView();             // 보관함을 여는 동안에도 사이드바 · 보기 방식은 설정대로
 
   // Android 앱 시작: 문서/Fluorite 보관함, 뒤로 단추, 앱이 뒤로 갈 때 저장
   async function startMobile() {
@@ -8617,7 +8712,7 @@
     }
   }
   const starting = start();
-  starting.catch(() => { /* 아래에서 */ }).then(opened);
+  starting.catch(() => { /* 아래에서 */ }).then(() => { doneOpening(); opened(); });
   starting.then(() => { scheduleAutoSync(); setTimeout(autoSync, 2500); return trash.purge(); }).catch(() => { /* 휴지통 정리 · 동기화는 다음에 */ });
 
   // 디버그·테스트용

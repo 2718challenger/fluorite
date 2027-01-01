@@ -427,6 +427,15 @@ body.is-native button, body.is-native input, body.is-native textarea { -webkit-a
   flex: 1;
   gap: 2px;
 }
+/* 켜고 나서 보관함을 다 열 때까지: 아직 노트가 없는 편집 칸 대신 (그 칸에 친 글은 노트가 열리면 사라졌다). 금방 열리면 보이지 않는다 */
+.opening-state { display: none; }
+.app.is-opening .view-content > .pane, .app.is-opening .view-content > .empty-state { display: none; }
+.app.is-opening .status-bar { visibility: hidden; }
+.app.is-opening .opening-state { display: flex; flex: 1; align-items: center; justify-content: center; color: var(--text-muted); animation: fl-fade-in .25s .4s both; }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .app.is-opening .ribbon, .app.is-opening .sidebar-left { visibility: hidden !important; transition: none !important; }
+  .app.is-opening::after { display: none !important; }
+}
 .empty-title { font-size: 26px; font-weight: 700; margin: 0 0 18px; color: var(--text-muted); }
 .link-btn {
   border: 0;

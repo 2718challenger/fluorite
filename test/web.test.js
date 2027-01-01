@@ -133,6 +133,32 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await p.setViewportSize(iphone.viewport);
   ok('폴더를 끌어서 옮기면 안의 노트·그림도 함께 옮겨지고 새로고침 뒤에도 유지');
 
+  // 보관함을 여는 데 오래 걸릴 때 (노트가 많음): 빈 편집 칸 · 빈 서랍 대신 여는 중이라고 알리고, 그사이 누른 명령은 다 연 뒤에
+  {
+    const slow = await b.newContext({ ...iphone }), q = await slow.newPage(); q.on('pageerror', (e) => errs.push(e.message));
+    await q.goto(base); await q.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0);
+    await q.evaluate(async () => { fluorite.runCommand('note:daily'); await new Promise((r) => setTimeout(r, 300)); await fluorite.flushAll(); });
+    const day = await q.evaluate(() => fluorite.current); assert.ok(/^\d{4}-\d\d-\d\d\.md$/.test(day), day);
+    await q.evaluate((k) => { fluorite.runCommand('view:edit'); fluorite.editor.view.dispatch({ changes: { from: fluorite.editor.view.state.doc.length, insert: '\n오늘 쓴 글' } }); return fluorite.flushAll(); }, day);
+    await q.addInitScript(() => {
+      const real = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, v) {
+        if (name !== 'fluorite') return real.call(this, name, v);
+        const fake = {};
+        setTimeout(() => { const r = real.call(this, name, v); for (const k of ['onsuccess', 'onerror', 'onupgradeneeded', 'onblocked']) r[k] = (e) => fake[k] && fake[k].call(r, e); for (const k of ['result', 'error', 'transaction']) Object.defineProperty(fake, k, { get: () => r[k] }); }, 1500);
+        return fake;
+      };
+    });
+    await q.goto(base); await q.waitForFunction(() => window.fluorite); await q.waitForTimeout(700);
+    const st = await q.evaluate(() => { const seen = (s) => { const n = document.querySelector(s), r = n && n.getBoundingClientRect(), c = n && getComputedStyle(n); return !!n && r.width > 0 && r.height > 0 && c.visibility === 'visible' && +c.opacity > 0.9 && r.left < innerWidth && r.right > 0; }; return { notes: fluorite.files().size, tell: seen('.opening-state'), pane: seen('#editor-pane') || seen('#preview-pane'), drawer: seen('.sidebar-left'), empty: seen('#empty') }; });
+    assert.deepStrictEqual(st, { notes: 0, tell: true, pane: false, drawer: false, empty: false }, '여는 동안');
+    await q.evaluate(() => fluorite.runCommand('note:daily'));
+    await q.waitForFunction((k) => fluorite.current === k, day, { timeout: 6000 }); await q.evaluate(() => fluorite.flushAll());
+    assert.ok(await q.evaluate((k) => /오늘 쓴 글/.test(fluorite.files().get(k).content) && ![...fluorite.files().keys()].some((x) => /충돌/.test(x)) && !document.querySelector('.is-opening'), day), '여는 동안 누른 “오늘의 노트” 는 있던 노트를 연다');
+    await slow.close();
+    ok('보관함을 여는 데 오래 걸리면 여는 중이라고 알리고, 그사이 누른 명령은 다 연 뒤에');
+  }
+
   // 백업(.zip) → 다른 기기(새 브라우저)에서 가져오기
   const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => fluorite.runCommand('vault:backup'))]);
   const zipPath = path.join(out, '..', 'web-test-backup.zip');
@@ -163,6 +189,22 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   await ch2.setFiles(deflated);
   await p2.waitForFunction(() => fluorite.files().has('압축.md') || fluorite.files().has('내 노트/압축.md'), null, { timeout: 5000 });
   ok('보관함 백업(.zip, 노트·그림 경로째) → 새 브라우저에서 가져오기, 다른 프로그램이 압축한 zip 도 읽음');
+  // 같은 백업을 다시 가져와도 겹치지 않고, 그사이 고친 그림은 덮지 않는다 – 백업의 그림은 “(가져옴)” 으로, 함께 가져온 노트가 그것을 가리킨다
+  {
+    const again = async () => { const [c] = await Promise.all([p2.waitForEvent('filechooser'), p2.evaluate(() => { document.querySelectorAll('.notice').forEach((n) => n.remove()); fluorite.runCommand('vault:import'); })]); await c.setFiles(zipPath); await p2.waitForFunction(() => [...document.querySelectorAll('.notice')].some((n) => /가져왔습니다/.test(n.textContent)), null, { timeout: 8000 }); };
+    const names = () => p2.evaluate(() => [[...fluorite.files().keys()].filter((k) => /가져옴/.test(k)), [...fluorite.vault().assets.keys()].filter((k) => /결정/.test(k)).sort()]);
+    await again();
+    assert.deepStrictEqual(await names(), [[], ['목적지/첨부/결정.png']], '같은 것은 모두 건너뜀');
+    await p2.evaluate(async () => { await fluorite.vault().writeBinary('목적지/첨부/결정.png', new Uint8Array([1, 2, 3])); const f = '목적지/첨부/설명.md'; fluorite.open(f); fluorite.runCommand('view:edit'); fluorite.editor.view.dispatch({ changes: { from: 0, insert: '백업한 뒤에 고침\n' } }); await fluorite.flushAll(); });
+    await again();
+    assert.deepStrictEqual(await names(), [['목적지/첨부/설명 (가져옴).md'], ['목적지/첨부/결정 (가져옴).png', '목적지/첨부/결정.png']], '고친 노트 · 그림은 둘 다');
+    assert.deepStrictEqual(await p2.evaluate(async () => [...(await fluorite.vault().readBinary('목적지/첨부/결정.png'))]), [1, 2, 3], '고친 그림은 그대로');
+    const text = await p2.evaluate(() => fluorite.files().get('목적지/첨부/설명 (가져옴).md').content);
+    assert.ok(/결정 \(가져옴\)\.png|결정%20%28가져옴%29\.png/.test(text) && !/결정\.png/.test(text), '가져온 노트는 가져온 그림을: ' + text);
+    await p2.evaluate(() => { fluorite.open('목적지/첨부/설명 (가져옴).md'); fluorite.runCommand('view:read'); }); await p2.waitForTimeout(400);
+    assert.ok(await p2.evaluate(() => { const i = document.querySelector('#preview img'); return !!i && i.naturalWidth === 2; }), '그 그림이 보임');
+    ok('백업을 다시 가져와도 겹치지 않고, 그사이 고친 그림 · 노트는 덮지 않고 둘 다 남김');
+  }
 
   // 오프라인: 서비스 워커가 앱 파일을 저장해 두어 인터넷 없이 열린다
   await p.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 10000 }).catch(async () => { await p.reload(); await ready(); });
@@ -598,8 +640,56 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await q.evaluate(() => Object.defineProperty(document, 'hidden', { value: false, configurable: true })); await up(); await q.waitForTimeout(400);
     await q.evaluate(() => fluorite.open('비밀.md')); await q.fill('.lock-input', 'pass1234'); await q.keyboard.press('Enter');
     await q.waitForFunction(() => fluorite.editor.getText().includes('새로 적은 비밀'), null, { timeout: 15000 });
-    await cut.close();
     ok('저장이 끝나기 전에 닫힌 창: 쓴 글 · 새 노트 · 바꾼 이름이 남음, 그사이 다른 탭이 고쳤으면 합치거나 두 판, 잠금 노트는 암호문만');
+
+    // 살아 있는 탭이 적어 둔 것은 그 탭이 저장한다 – 새로고침한 다른 탭이 가져가면 두 탭이 저마다 합쳐 같은 줄이 두 번 들어갔다
+    const w = await cut.newPage(); w.on('pageerror', (e) => errs.push(e.message)); w.on('dialog', (d) => d.accept());
+    const upW = async () => { await w.goto(base); await w.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0); };
+    const textW = (k) => w.evaluate((k) => (fluorite.files().get(k) || {}).content, k);
+    await up(); await q.evaluate(async () => { await fluorite.createFile('두 탭.md', '파\n하\n'); await fluorite.flushAll(); });
+    // 이 탭은 저장에 실패한다 / 다시 된다
+    const fail = (on, pg = q) => pg.evaluate((on) => { const P = IDBDatabase.prototype, real = window.realTx = window.realTx || P.transaction; P.transaction = on ? function (names, mode, ...r) { if (mode === 'readwrite') throw new Error('지금은 쓸 수 없음'); return real.call(this, names, mode, ...r); } : real; }, on);
+    await upW(); await fail(true); await write('두 탭.md', '파\n', '파\n이 탭에서 쓴 줄\n');
+    await q.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    assert.strictEqual((await left()).length, 1, '가려진 탭이 쓸 것을 적어 둠');
+    await upW(); await w.waitForTimeout(600);
+    assert.ok(await textW('두 탭.md') === '파\n하\n' && (await left()).length === 1, '새로고침한 탭은 살아 있는 탭의 기록을 가져가지 않는다: ' + JSON.stringify(await textW('두 탭.md')));
+    await w.evaluate(() => { const f = '두 탭.md'; fluorite.open(f); fluorite.runCommand('view:edit'); fluorite.editor.view.dispatch({ changes: { from: 1, insert: ' (다른 탭)' } }); return fluorite.flushAll(); });
+    await fail(false); await q.evaluate(() => fluorite.flushAll());
+    for (const [f, n] of [[text, '쓰던 탭'], [textW, '다른 탭']]) {
+      for (let k = 0; k < 40 && await f('두 탭.md') !== '파 (다른 탭)\n이 탭에서 쓴 줄\n하\n'; k++) await q.waitForTimeout(100);
+      assert.strictEqual(await f('두 탭.md'), '파 (다른 탭)\n이 탭에서 쓴 줄\n하\n', n + ': 두 탭의 글이 한 번씩');
+    }
+    assert.strictEqual((await left()).length, 0, '저장했으면 적어 둔 것을 지운다');
+    // 저장하지 못하고 닫히면 남은 탭이 이어받는다 – 그 탭에도 아직 저장하지 못한 글이 있으면 그 글에 더한다
+    await fail(true); await write('두 탭.md', '하\n', '하 (닫히기 직전)\n');
+    await q.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await w.waitForTimeout(200);
+    assert.ok(!/닫히기 직전/.test(await textW('두 탭.md')), '아직 살아 있는 탭의 글');
+    await fail(true, w); await w.evaluate(() => fluorite.editor.view.dispatch({ changes: { from: 0, insert: '남은 탭이 쓰던 줄\n' } }));
+    await q.close();
+    await w.waitForFunction(() => /닫히기 직전/.test(fluorite.files().get('두 탭.md').content), null, { timeout: 8000 }).catch(() => {});
+    const both = '남은 탭이 쓰던 줄\n파 (다른 탭)\n이 탭에서 쓴 줄\n하 (닫히기 직전)\n';
+    assert.strictEqual(await textW('두 탭.md'), both, '닫힌 탭의 글을 이어받음');
+    await fail(false, w); await w.evaluate(() => fluorite.flushAll());
+    const inStore = () => w.evaluate(() => new Promise((res) => { const r = indexedDB.open('fluorite'); r.onsuccess = () => { const os = r.result.transaction('notes').objectStore('notes'), k = os.getAllKeys(), v = os.getAll(); os.transaction.oncomplete = () => { r.result.close(); res(Object.fromEntries(k.result.map((x, i) => [x, v.result[i].c]))); }; }; }));
+    assert.strictEqual((await inStore())['두 탭.md'], both, '두 탭에서 쓰던 글이 모두 저장됨');
+    assert.ok(!(await w.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('fluorite.unsaved:')).length)), '이어받았으면 지운다');
+    ok('탭 두 개의 저장하지 못한 글: 살아 있는 탭의 것은 그 탭이 저장하고, 닫히면 남은 탭이 제 글에 더해 이어받음');
+
+    // 다른 탭이 방금 고친 것을 아직 모르는 채 지워도 그 글이 휴지통에 남는다
+    const behind = (notes, tell) => w.evaluate(([notes, tell]) => new Promise((res) => { const r = indexedDB.open('fluorite'); r.onsuccess = () => { const tx = r.result.transaction('notes', 'readwrite'); for (const [k, t] of notes) tx.objectStore('notes').put({ c: t, t: Date.now() }, k); tx.oncomplete = () => { r.result.close(); if (tell) localStorage.setItem('fluorite.rev', JSON.stringify('다른 탭')); res(); }; }; }), [notes, tell]);
+    const bin = () => w.evaluate(async () => (await fluorite.trash.list()).map((r) => r.content));
+    await behind([['두 탭.md', both + '모르는 사이에 쓴 줄\n']]);
+    await w.evaluate(() => fluorite.deletePath('두 탭.md'));
+    assert.ok((await bin()).includes(both + '모르는 사이에 쓴 줄\n') && !('두 탭.md' in await inStore()), '지운 노트의 최신 글이 휴지통에: ' + JSON.stringify(await bin()));
+    await w.evaluate(async () => { await fluorite.createFile('지울 폴더/가.md', '처음 글\n'); await fluorite.flushAll(); });
+    await behind([['지울 폴더/가.md', '처음 글\n다른 탭이 더한 줄\n'], ['지울 폴더/나.md', '다른 탭이 만든 노트\n']], true);
+    await w.click('.tree-item.is-folder[data-folder="지울 폴더"]', { button: 'right' }); await w.click('#menu .menu-item:has-text("삭제")'); await w.waitForSelector('#modal:not([hidden])'); await w.keyboard.press('Enter');
+    await w.waitForFunction(() => ![...fluorite.files().keys()].some((k) => k.startsWith('지울 폴더/')), null, { timeout: 5000 });
+    const kept = await bin();
+    assert.ok(kept.includes('처음 글\n다른 탭이 더한 줄\n') && kept.includes('다른 탭이 만든 노트\n'), '폴더를 지울 때도: ' + JSON.stringify(kept));
+    await cut.close();
+    ok('다른 탭이 방금 고친 노트 · 폴더를 모르는 채 지워도 최신 글이 휴지통에 남음');
   }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
