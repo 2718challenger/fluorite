@@ -74,6 +74,8 @@ function writing(live) {
         if (e.keyCode !== 229) { if (e.key.length === 1) open(view, e.key); } else if (/^Key/.test(e.code)) open(view, '가'); else if (!SILENT.test(e.code)) open(view, '');
         return false;
       },
+      // EditContext 가 없는 WebView: 지우기 · 줄바꿈은 글이 바뀌기 전에 거둬야 그 글쇠가 먹힌다
+      beforeinput(e, view) { if (!/^insert(?:Text|CompositionText)$/.test(e.inputType)) back(view); return false; },
       keyup(e, view) { back(view); return false; },
       blur(e, view) { back(view); return false; }
     }),

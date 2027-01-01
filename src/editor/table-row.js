@@ -57,7 +57,8 @@ export function setCell(line, c, text) {
     if (cells.length > row.cells.length) { const tail = cells.slice(row.cells.length); out.push({ from: line.length, to: line.length, insert: (row.trail ? '' : ' |') + tail.map((x) => ' ' + x + ' |').join('') }); }
     return { changes: out, text: apply(out) };
   };
-  for (const cells of [want, want.map(seal), safeCells(want)]) { const r = fill(cells); if (same(splitRow(r.text).cells, cells)) return Object.assign(r, { cells }); }
+  // 고친 칸만 못 박아서 되면 옆 칸의 글은 건드리지 않는다
+  for (const cells of [want, want.map((x, k) => (k === c ? seal(x) : x)), want.map(seal), safeCells(want)]) { const r = fill(cells); if (same(splitRow(r.text).cells, cells)) return Object.assign(r, { cells }); }
   const all = rowText(row.prefix, safeCells(want));
   return { text: all, cells: splitRow(all).cells, changes: [{ from: 0, to: line.length, insert: all }] };
 }

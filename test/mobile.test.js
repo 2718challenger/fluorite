@@ -818,6 +818,30 @@ function fakeCapacitor(opts) {
     ok('안드로이드 글 넣기: 노트를 바꾼 직후 친 글자도 그 노트에, 창을 여닫아도 자판이 튀지 않음');
   }
 
+  // 26. 휴대폰 자판으로 목록 · 인용 · 표 바로 아래에 쓰기: 글쇠 이름이 오지 않아도(keyCode 229) 빈 줄을 두고, 이어 치는 기호와 지우기에는 끼어들지 않음. 예전 WebView(EditContext 없음)도 같게
+  for (const old of [false, true]) {
+    const m = await page({}, old ? (p) => p.addInitScript(() => { delete window.EditContext; }) : null), cdp = await m.ctx.newCDPSession(m.p);
+    await m.p.evaluate(async () => { await fluorite.createFile('자판.md', ''); fluorite.open('자판.md'); fluorite.runCommand('view:edit'); }); await m.p.waitForTimeout(200);
+    const KEY = { windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229, key: 'Unidentified', code: '' }, press = async (run, more) => { await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...KEY, ...more }); if (run) await run(); await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...KEY }); await m.p.waitForTimeout(40); };
+    const T = '| 가 | 나 |\n|---|---|\n| 1 | 2 |\n';
+    for (const [doc, text, want] of [
+      ['- 가\n', ['ㄱ', '그', '글'], '- 가\n\n글▮'], ['> 글\n', ['ㅂ', '바', '밖'], '> 글\n\n밖▮'], [T, ['ㄱ', '그', '글'], T + '\n글▮'], ['> - 가\n> ', ['ㄱ', '글'], '> - 가\n> \n> 글▮'],
+      ['- 가\n', '-', '- 가\n-▮'], ['1. 가\n', '2', '1. 가\n2▮'], ['> 글\n', '>', '> 글\n>▮'], ['- 가\n', ' ', '- 가\n ▮'], [T, '|', T + '|▮'], ['- 가\n', 'hello', '- 가\n\nhello▮'], ['- 가\n', { do: 'deleteBackward' }, '- 가▮'], ['> 글\n', { do: 'deleteBackward' }, '> 글▮'], ['- 가\n', { do: 'insertNewline' }, '- 가\n\n▮'], ['가\n', { do: 'deleteBackward' }, '가▮']
+    ]) {
+      await m.p.evaluate((d) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: d }, selection: { anchor: d.length } }); }, doc); await m.p.waitForTimeout(60);
+      if (Array.isArray(text)) { for (const t of text) await press(() => cdp.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length })); await press(() => cdp.send('Input.insertText', { text: text[text.length - 1] })); }
+      else if (text.do) { await press(null, { commands: [text.do] }); await m.p.waitForTimeout(100); } else await press(() => cdp.send('Input.insertText', { text }));
+      await m.p.waitForTimeout(40);
+      assert.strictEqual(await m.p.evaluate(() => { const s = fluorite.editor.view.state, h = s.selection.main.head, d = s.doc.toString(); return d.slice(0, h) + '▮' + d.slice(h); }), want, (old ? '예전 WebView: ' : '') + JSON.stringify([doc, text]));
+    }
+    // 편집 도구: 굵게를 켜고 쓰다가 끄기, 빈 줄에서 할 일
+    const put = (d) => m.p.evaluate((d) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: d }, selection: { anchor: d.length } }); }, d), src = () => m.p.evaluate(() => fluorite.editor.getText());
+    await put('앞 '); await m.p.tap('#mobile-toolbar [data-cmd="fmt:bold"]'); await m.p.keyboard.type('굵게'); await m.p.tap('#mobile-toolbar [data-cmd="fmt:bold"]'); await m.p.keyboard.type(' 뒤'); assert.strictEqual(await src(), '앞 **굵게** 뒤', '굵게 켜고 끄기');
+    await put('앞\n\n'); await m.p.tap('#mobile-toolbar [data-cmd="fmt:task"]'); await m.p.keyboard.type('할 일'); assert.strictEqual(await src(), '앞\n\n- [ ] 할 일', '빈 줄에서 할 일 단추');
+    assert.deepStrictEqual(m.errs, []); await m.ctx.close();
+  }
+  ok('휴대폰 자판: 목록 · 인용 · 표 아래에 쓰면 빈 줄을 두고(한글 조합도), 이어 치는 기호 · 지우기는 그대로, 굵게 · 할 일 단추');
+
   console.log('  페이지 오류 없음');
   await b.close(); server.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
