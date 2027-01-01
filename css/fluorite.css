@@ -1014,7 +1014,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 /* ---------- 메뉴 ---------- */
 .menu {
   position: fixed;
-  z-index: 60;
+  z-index: 72;                     /* 알림(70)보다 위 – 휴대폰에서 알림이 방금 연 메뉴를 가려 누를 수 없었다 */
   min-width: 200px;
   padding: 6px;
   background: var(--bg-secondary);
@@ -1059,8 +1059,9 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   font-size: var(--font-ui-medium);
   line-height: 1.4;
   pointer-events: auto;
+  cursor: pointer;
 }
-.notice.is-leaving { opacity: 0; transition: opacity .2s; }
+.notice.is-leaving { opacity: 0; transition: opacity .2s; pointer-events: none; }
 .notice { display: flex; align-items: center; gap: 12px; }
 .notice > span { flex: 1; min-width: 0; }
 .notice-action {
@@ -1069,6 +1070,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 }
 .notice-action:hover { text-decoration: underline; }
 @media (pointer: coarse) { .notice-action { padding: 10px 8px; margin: -8px -8px -8px 0; } }
+.notice.is-tucked { display: none; }
 @media (max-width: 700px) {
   .notices { left: 12px; right: 12px; align-items: flex-end; }
   .notice { max-width: 100%; }

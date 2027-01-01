@@ -4110,16 +4110,27 @@
    * ------------------------------------------------------------------ */
   /* 애니메이션 – 여닫을 때 짧게 (Obsidian 정도). 설정에서 끄거나 운영체제의 ‘동작 줄이기’를 따른다 */
   function animOn() { return !document.body.classList.contains('no-anim'); }
-  function showNode(node) { clearTimeout(node._hideT); node.classList.remove('is-closing'); node.hidden = false; }
+  function showNode(node) { clearTimeout(node._hideT); node.classList.remove('is-closing'); node.hidden = false; tuckNotices(node, true); }
   // 닫을 때: 바로 눌리지 않게 하고(is-closing), 짧게 사라진 뒤 hidden
   function hideNode(node, ms = 110) {
     if (node.hidden) return;
     clearTimeout(node._hideT);
+    tuckNotices(node, false);
     if (!animOn()) { node.classList.remove('is-closing'); node.hidden = true; return; }
     node.classList.add('is-closing');
     node._hideT = setTimeout(() => { node.classList.remove('is-closing'); node.hidden = true; }, ms);
   }
   function isShown(node) { return !node.hidden && !node.classList.contains('is-closing'); }
+  // 좁은 화면에서 창(물음 · 설정 · 기록 …)을 열면 그 전에 떠 있던 알림을 감춘다 – 알림이 입력 칸과 첫 항목을 덮어 누를 수 없었다
+  // (창이 닫히면 남은 시간만큼 다시 보인다. 창을 연 뒤에 뜬 알림은 그대로 보인다)
+  const noticeCovers = new Set();
+  function tuckNotices(node, on) {
+    if (node === el.menu) return;                      // 메뉴는 알림보다 위에 뜬다
+    if (on) noticeCovers.add(node); else noticeCovers.delete(node);
+    for (const c of noticeCovers) if (c.hidden || !c.isConnected) noticeCovers.delete(c);
+    if (on ? innerWidth >= 1000 : noticeCovers.size) return;
+    for (const n of el.notices.children) if (!on || Date.now() - (n._at || 0) > 600) n.classList.toggle('is-tucked', on);
+  }
   // 잠깐 붙였다 떼는 애니메이션 표시 (is-opening 등)
   function flash(node, cls, ms = 260) {
     if (!node || !animOn()) return;
@@ -4143,8 +4154,19 @@
       btn.addEventListener('click', () => { n.remove(); action.run(); });
       n.appendChild(btn);
     }
+    n._at = Date.now();
     el.notices.appendChild(n);
-    setTimeout(() => { n.classList.add('is-leaving'); setTimeout(() => n.remove(), 220); }, ms);
+    let t = 0;
+    const leave = () => { clearTimeout(t); if (n.classList.contains('is-leaving')) return; n.classList.add('is-leaving'); setTimeout(() => n.remove(), 220); };
+    t = setTimeout(leave, ms);
+    // 누르면 바로 치운다. 마우스를 올려 둔 동안은 사라지지 않는다 (긴 안내를 읽거나 단추를 누를 시간)
+    n.addEventListener('click', leave);
+    n.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') clearTimeout(t); });
+    n.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') t = setTimeout(leave, 1500); });
+    // 여러 개가 쌓여 화면을 덮지 않게 – 오래된 것부터 치운다 (단추가 있는 알림 · 진행 상황은 남긴다)
+    if (action || ms > 60000) n.classList.add('is-kept');
+    const live = [...el.notices.children].filter((x) => !x.matches('.is-leaving, .is-kept'));
+    for (const old of live.slice(0, Math.max(0, live.length - (innerWidth <= 700 ? 2 : 4)))) { old.classList.add('is-leaving'); setTimeout(() => old.remove(), 220); }
     return n;
   }
 
