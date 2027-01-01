@@ -354,6 +354,8 @@ const url = require('url');
       .map((x) => [x.querySelector('.setting-info'), x.querySelector('.setting-name')]).filter(([i, n]) => i && n && n.textContent.length > 2 && i.getBoundingClientRect().width < 120)
       .map(([, n]) => n.textContent));
     assert.deepStrictEqual(narrow, [], `설정 ${sec}: 설명 칸이 좁게 눌림`);
+    const leak = await p.$eval('.settings-body', (b) => { const out = [], w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/^\s*(null|undefined|false|true|NaN|\[object.*)\s*$/.test(w.currentNode.data)) out.push(w.currentNode.data); return out; });
+    assert.deepStrictEqual(leak, [], `설정 ${sec}: 값이 글자로 그대로 보임`);
   }
   await p.click('[data-section="links"]');
   const ex = await p.$eval('textarea[data-key="excluded"]', (t) => { const it = t.closest('.setting-item'), i = it.querySelector('.setting-info').getBoundingClientRect(), r = t.getBoundingClientRect(); return { below: r.top >= i.bottom - 1, wide: r.width > it.getBoundingClientRect().width * 0.9 }; });
@@ -1886,7 +1888,11 @@ const url = require('url');
     assert.strictEqual(await p.$$eval('.cm-fl-tgrid tr.is-done', (x) => x.length), 1, '취소선 행 = 끝낸 일');
     const answer = async (v) => { await p.waitForTimeout(200); await p.keyboard.press('Control+a'); await p.keyboard.type(v); await p.keyboard.press('Enter'); await p.waitForTimeout(350); };
     await p.click('.cm-fl-planner-chip'); await p.waitForTimeout(200);
-    await p.click('#menu .menu-item:has-text("모든 시간 밀기")'); await answer('30');
+    await p.click('#menu .menu-item:has-text("모든 시간 밀기")'); await p.waitForTimeout(200);
+    const asked = () => p.evaluate(() => { const see = (s) => { const n = document.querySelector(s); return n.getClientRects().length ? n.textContent : ''; }; return [see('#modal-question'), see('#modal-hint'), document.querySelector('#modal-hint').classList.contains('is-bad')]; });
+    assert.deepStrictEqual(await asked(), ['모든 시각을 몇 분 밀까요?', '당기려면 앞에 - 를 붙입니다. 예: 10 · -15 · 1:30 · 1.5시간', false], '무엇을 적는 칸인지 처음 값이 있어도 보임');
+    await answer('조금'); assert.ok(/알아보지 못했습니다/.test((await asked())[1]) && (await asked())[2], '잘못 적으면 창을 닫지 않고 그 자리에서 알림');
+    await p.keyboard.type('3'); assert.ok(!(await asked())[2], '다시 적기 시작하면 쓰는 법으로'); await answer('30'); assert.ok(!(await p.isVisible('#modal')));
     assert.strictEqual(await times(), '10:30~10:45 ~11:55 ~1:00 ~2:30 ~5:30 ~9:30 ~1:10', '모두 30분 밀기 (12시 넘김)');
     await p.click('.cm-fl-tcell[data-r="4"][data-c="1"]', { button: 'right' }); await p.waitForTimeout(200);
     assert.strictEqual((await p.$$eval('#menu .menu-label, #menu .menu-item', (x) => x.map((n) => n.textContent.trim())))[0], '계획표', '칸 메뉴 맨 위에 계획표');
@@ -1916,6 +1922,27 @@ const url = require('url');
     await p.evaluate(() => fluorite.runCommand('planner:shift')); await answer('15');
     assert.deepStrictEqual((await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n'))).slice(4).filter((l) => l.startsWith('|')).map((l) => l.split('|')[1].trim()), ['10:15~11:15', '~12:15', '~1:15'], '원문 표에서도 명령');
     ok('계획표: 알아보기 · 모두 밀기 · 이 행부터 당기기 · 끝낸 일 · 다음 시간 행 · 요약 · 읽기 보기 · 틀 넣기(자정 넘김) · 원문 표 명령');
+  }
+  // 입력 창 · 빈 노트 기록 · 공부 기록의 달 이름 · 찾기 막대
+  {
+    const ask = async (v) => { await p.waitForTimeout(150); await p.keyboard.press('Control+a'); await p.keyboard.type(v); await p.keyboard.press('Enter'); await p.waitForTimeout(300); };
+    const hint = () => p.evaluate(() => (document.querySelector('#modal').hidden ? '닫힘' : document.querySelector('#modal-hint').textContent));
+    await p.evaluate(() => fluorite.runCommand('folder:new')); await ask('물음/둘째'); assert.strictEqual(await hint(), '닫힘');
+    assert.ok(await p.$('.tree-item.is-folder[data-folder="물음/둘째"]'), '/ 로 하위 폴더까지');
+    await p.evaluate(() => fluorite.runCommand('folder:new')); await ask('물음'); assert.strictEqual(await hint(), '같은 이름의 폴더가 이미 있습니다.');
+    await ask('???'); assert.ok(/쓸 수 있는 글자/.test(await hint())); await ask('물음 2'); assert.strictEqual(await hint(), '닫힘'); assert.ok(await p.$('.tree-item.is-folder[data-folder="물음 2"]'));
+    await p.evaluate(async () => { await fluorite.createFile('처음 쓴 글.md', '글'); fluorite.open('처음 쓴 글.md'); fluorite.runCommand('view:edit'); }); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.openHistory('처음 쓴 글.md')); await p.waitForSelector('.history-empty'); await p.waitForTimeout(150);
+    assert.ok(await p.isVisible('.history-empty') && !(await p.isVisible('.history-restore')) && !(await p.isVisible('.history-seg')), '남은 판이 없으면 되돌리기 단추도 없음');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.runCommand('study:open')); await p.waitForTimeout(250);
+    const months = await p.$$eval('.study-months span', (x) => x.map((n) => { const r = n.getBoundingClientRect(); return [r.left, r.right]; }));
+    assert.ok(months.length >= 11 && months.every(([l], i) => !i || l >= months[i - 1][1]), '달 이름이 겹치지 않음'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.runCommand('editor:find')); await p.waitForSelector('.cm-search');
+    const rows = () => p.$$eval('.cm-search > :is(input, button, label)', (x) => { const b = x[0].parentElement.getBoundingClientRect(), m = new Map(); let out = 0; for (const n of x) { const r = n.getBoundingClientRect(); if (r.left < b.left || r.right > b.right + 1) out++; if (n.name !== 'close') { const y = Math.round((r.top + r.bottom) / 2 / 6); m.set(y, (m.get(y) || '') + ' ' + (n.name || n.firstElementChild.name)); } } return { out, rows: [...m.values()].map((t) => t.trim()) }; });
+    assert.deepStrictEqual(await rows(), { out: 0, rows: ['search next prev', 'select case re word', 'replace replace replaceAll'] }, '찾기 막대: 찾기 / 바꾸기 / 고르는 것');
+    await p.keyboard.press('Escape');
+    ok('입력 창: 무엇을 적는지 늘 보이고 틀리면 그 자리에서 알림 · 빈 노트 기록 · 달 이름 · 찾기 막대');
   }
   // 명령 팔레트 “현재 노트를 다른 폴더로 옮기기…” · 파일 목록 메뉴 · 열린 폴더 이름은 스크롤해도 위에
   {

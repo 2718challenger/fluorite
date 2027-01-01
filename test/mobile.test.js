@@ -708,6 +708,31 @@ function fakeCapacitor(opts) {
     ok('알림: 메뉴를 가리지 않음, 창을 열면 비킴, 누르면 치움, 두 개까지만');
   }
 
+  // 24. 좁은 화면의 설정 분류 줄 · 찾기 막대 · 그래프 이름
+  {
+    const m = await page(), back = async () => { await fire(m.p, 'backButton'); await m.p.waitForTimeout(250); };
+    await m.p.evaluate(async () => { await fluorite.createFile('아주 길고 긴 이름을 가진 노트 – 화면보다 넓어질 만큼 길게 적은 이름.md', '[[형석]]'); await fluorite.createFile('찾기.md', '가 나 가'); fluorite.open('찾기.md'); fluorite.runCommand('view:edit'); });
+    // 분류를 고르면 그 분류가 보이는 자리에 그대로 (맨 앞으로 튀지 않는다), 바로 열 때도 보인다
+    const on = () => m.p.evaluate(() => { const n = document.querySelector('.settings-nav-item.is-active'), r = n.getBoundingClientRect(), b = document.querySelector('#settings-nav').getBoundingClientRect(), c = document.querySelector('.settings-close').getBoundingClientRect(); return [n.dataset.section, r.left >= b.left && r.right <= c.left]; });
+    await m.p.evaluate(() => fluorite.runCommand('app:hotkeys')); await m.p.waitForTimeout(300); assert.deepStrictEqual(await on(), ['hotkeys', true], '단축키로 바로 열기');
+    await m.p.tap('.settings-nav-item[data-section="features"]'); await m.p.waitForTimeout(150); const at = await m.p.$eval('#settings-nav', (n) => n.scrollLeft);
+    assert.deepStrictEqual(await on(), ['features', true]); assert.ok(at > 300, '보던 자리 그대로: ' + at);
+    for (const id of ['general', 'about', 'latex']) { await m.p.evaluate((id) => document.querySelector('.settings-nav-item[data-section="' + id + '"]').click(), id); await m.p.waitForTimeout(80); assert.deepStrictEqual(await on(), [id, true]); }
+    await back();
+    await m.p.evaluate(() => fluorite.runCommand('editor:find')); await m.p.waitForSelector('.cm-search');
+    const bar = await m.p.$$eval('.cm-search > :is(input, button, label)', (x) => { const b = x[0].parentElement.getBoundingClientRect(), close = document.querySelector('.cm-search [name=close]').getBoundingClientRect(), hit = (r) => r.left < close.right && r.right > close.left && r.top < close.bottom && r.bottom > close.top, rs = x.filter((n) => n.name !== 'close').map((n) => n.getBoundingClientRect()); return { 높이: b.height, 밖: rs.filter((r) => r.left < b.left || r.right > b.right).length, 겹침: rs.filter(hit).length, 작음: rs.filter((r) => r.height < 34).length }; });
+    assert.ok(bar.높이 < 150 && !bar.밖 && !bar.겹침 && !bar.작음, '찾기 막대: ' + JSON.stringify(bar)); await back();
+    // 그래프: 이름까지 화면 안에, 다 자리 잡으면 더 그리지 않는다
+    await m.p.evaluate(() => { window.__draws = 0; const real = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function (...a) { window.__draws++; return real.apply(this, a); }; fluorite.runCommand('graph:open'); });
+    await m.p.waitForFunction(() => window.__draws > 50); await m.p.waitForFunction(() => { const n = window.__draws, same = n === window.__last; window.__last = n; return same; }, null, { polling: 400, timeout: 30000 });
+    const g = await m.p.evaluate(() => { const g = fluorite.graph, w = document.querySelector('.graph-view canvas').getBoundingClientRect().width; return { 밖: g.nodes.filter((n) => { const x = g.view.x + n.x * g.view.k; return x - n.half < 0 || x + n.half > w; }).map((n) => n.name), 폭: g.nodes.every((n) => n.half > 5), 줄임: g.nodes.filter((n) => /…$/.test(n.tag)).length }; });
+    assert.deepStrictEqual(g, { 밖: [], 폭: true, 줄임: 1 }, '그래프 이름'); await m.p.evaluate(() => { window.__draws = 0; }); await m.p.waitForTimeout(300); assert.strictEqual(await m.p.evaluate(() => window.__draws), 0, '가만히 있으면 그리지 않음');
+    await back(); await m.p.evaluate(() => fluorite.runCommand('note:quick')); await m.p.waitForSelector('.quick-text'); assert.strictEqual(await m.p.$('.quick-hint'), null, '손가락 화면에는 키 안내 없음');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('좁은 화면: 설정 분류 줄은 보던 자리에, 찾기 막대 세 줄, 그래프는 이름까지 화면 안 · 가만히 있으면 쉼');
+  }
+
   console.log('  페이지 오류 없음');
   await b.close(); server.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

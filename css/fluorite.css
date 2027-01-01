@@ -535,7 +535,20 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .editor-host .cm-selectionMatch { background: var(--bg-active); }
 .editor-host .cm-panels { background: var(--bg-secondary); color: var(--text-normal); border-color: var(--border); position: sticky; top: 0; z-index: 3; border-radius: var(--radius-m); }
 .editor-host .cm-panels-top { border-bottom: 1px solid var(--border); margin-bottom: 12px; }
-.editor-host .cm-search { font-family: var(--font-interface); font-size: var(--font-ui-small); padding: 8px 10px; }
+/* 찾기 · 바꾸기 막대: 찾기 칸 + 다음 · 이전 / 바꾸기 칸 + 바꾸기 / 고르는 것 – 좁아도 뒤섞이지 않게 줄을 나눈다 */
+.editor-host .cm-panel.cm-search { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 40px 8px 10px; font-family: var(--font-interface); font-size: var(--font-ui-small); }
+.editor-host .cm-panel.cm-search > :is(input, button, label) { order: 10; margin: 0; }
+.editor-host .cm-panel.cm-search > br { display: none; }
+.editor-host .cm-panel.cm-search::before { content: ''; order: 11; flex: 0 0 100%; height: 0; margin-top: -6px; }
+.editor-host .cm-panel.cm-search > [name=replace], .editor-host .cm-panel.cm-search > [name=replaceAll] { order: 12; }
+.editor-host .cm-panel.cm-search > input.cm-textfield { flex: 1 1 150px; min-width: 0; max-width: 360px; }
+.editor-host .cm-panels { container: fl-panels / inline-size; }
+@container fl-panels (max-width: 640px) {       /* 휴대폰 · 분할 보기처럼 편집 칸이 좁을 때 */
+  .editor-host .cm-panel.cm-search { padding-right: 10px; }
+  .editor-host .cm-panel.cm-search > button[name=prev] { margin-right: 34px; }      /* 첫 줄 끝은 닫기(×) 자리 */
+  .editor-host .cm-panel.cm-search::after { content: ''; order: 13; flex: 0 0 100%; height: 0; margin-top: -6px; }
+  .editor-host .cm-panel.cm-search > label, .editor-host .cm-panel.cm-search > button[name=select] { order: 14; }
+}
 .editor-host .cm-search input.cm-textfield {
   background: var(--bg-primary); color: var(--text-normal); border: 1px solid var(--border); border-radius: var(--radius-s);
   padding: 4px 8px; font: inherit; outline: none;
@@ -546,8 +559,9 @@ textarea.inline-title { resize: none; overflow: hidden; }
   border-radius: var(--radius-s); padding: 3px 10px; font: inherit;
 }
 .editor-host .cm-search .cm-button:hover { background: var(--bg-hover); }
-.editor-host .cm-search label { color: var(--text-muted); }
-.editor-host .cm-search button[name=close] { color: var(--text-muted); font-size: 18px; }
+.editor-host .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: inherit; color: var(--text-muted); }
+.editor-host .cm-panel.cm-search input[type=checkbox] { margin: 0; }
+.editor-host .cm-panel.cm-search button[name=close] { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--text-muted); font-size: 18px; }
 .cm-tooltip { background: var(--bg-secondary) !important; border: 1px solid var(--border-focus) !important; border-radius: var(--radius-m); box-shadow: var(--shadow-s); overflow: hidden; }
 .cm-tooltip-autocomplete ul { font-family: var(--font-interface) !important; font-size: var(--font-ui-small); max-height: 260px !important; }
 .cm-tooltip-autocomplete ul li { padding: 4px 10px !important; color: var(--text-normal); }
@@ -876,6 +890,12 @@ textarea.inline-title { resize: none; overflow: hidden; }
 /* 묻는 창: 글은 여러 줄로 보여 주고(입력칸은 한 줄이라 긴 물음이 잘렸다), 입력칸은 키보드로 고르기 위해 보이지 않게 둔다 */
 .prompt-input.is-question { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .prompt-question { padding: 4px 4px 2px; font-size: 15px; font-weight: var(--bold-weight); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; white-space: pre-line; }
+/* 적어 넣는 창: 무엇을 적는지(위) · 칸 · 쓰는 법이나 틀린 까닭(아래) */
+.prompt-input.has-label { margin-top: 8px; height: 36px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-s); }
+.prompt-input.has-label:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.prompt-input.has-label[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
+.prompt-hint { padding: 8px 4px 0; font-size: var(--font-ui-small); line-height: 1.5; color: var(--text-muted); word-break: keep-all; overflow-wrap: anywhere; }
+.prompt-hint.is-bad { color: var(--red); }
 .prompt-results { max-height: min(400px, calc(var(--app-h) * .5)); overflow-y: auto; padding: 6px; }
 .prompt-results:empty { display: none; }
 .suggestion {
@@ -1110,6 +1130,10 @@ button.settings-hit-head:hover { color: var(--text-accent); }
 .d-add { color: var(--color-green, #3fb37f); }
 .d-del { color: var(--color-red, #e5534b); }
 .history-empty { padding: 16px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; }
+/* 남은 판이 없을 때: 빈 비교 칸 없이 안내만 가운데에 */
+.history-backdrop.is-empty .history-view { display: none; }
+.history-backdrop.is-empty .history-list { flex: 1; max-height: none; border: 0; background: transparent; display: grid; place-items: center; }
+.history-backdrop.is-empty .history-empty { max-width: 34em; text-align: center; word-break: keep-all; }
 .history-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .history-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .history-when { font-weight: var(--bold-weight); }
@@ -1723,10 +1747,9 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
   .ink-custom, .swatch-custom { width: 34px; height: 34px; }
   /* 찾기 · 바꾸기 막대 */
   .editor-host .cm-search input.cm-textfield, .editor-host .cm-search .cm-button { min-height: 36px; }
-  .editor-host .cm-search input[type=checkbox] { width: 18px; height: 18px; vertical-align: -4px; }
-  .editor-host .cm-search label { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; }
-  .editor-host .cm-panel.cm-search { padding-right: 46px !important; }      /* 닫기(×)가 오른쪽 위 단추와 겹치지 않게 */
-  .editor-host .cm-search button[name=close] { width: 36px; height: 36px; top: 6px; right: 6px; padding: 0; display: grid; place-items: center; }
+  .editor-host .cm-search input[type=checkbox] { width: 18px; height: 18px; }
+  .editor-host .cm-search label { min-height: 36px; }
+  .editor-host .cm-panel.cm-search button[name=close] { width: 36px; height: 36px; top: 8px; right: 6px; }
   /* 노트 기록의 바뀐 곳 · 전체 고르기 */
   .history-seg button { min-height: 34px; }
   .graph-opt input { width: 18px; height: 18px; }

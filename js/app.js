@@ -807,7 +807,7 @@
     app: $('#app'), tree: $('#tree'), view: $('#view'), title: $('#title'), titleRead: $('#title-read'),
     editorHost: $('#editor'), preview: $('#preview'), editorPane: $('#editor-pane'), tabBar: $('#tabs'),
     previewPane: $('#preview-pane'), crumb: $('#crumb'), status: $('#status'), rpane: $('#rpane'),
-    vaultName: $('#vault-name'), modal: $('#modal'), modalInput: $('#modal-input'), modalQuestion: $('#modal-question'),
+    vaultName: $('#vault-name'), modal: $('#modal'), modalInput: $('#modal-input'), modalQuestion: $('#modal-question'), modalHint: $('#modal-hint'),
     modalList: $('#modal-list'), modalHelp: $('#modal-help'), menu: $('#menu'), notices: $('#notices')
   };
 
@@ -1774,17 +1774,20 @@
     today.setHours(0, 0, 0, 0);
     // 53주 전 일요일부터 오늘까지
     const start = new Date(today); start.setDate(start.getDate() - 52 * 7 - start.getDay());
-    let cells = '', months = '', lastMonth = -1, col = 0, total = 0, active = 0;
+    let cells = '', lastMonth = -1, col = 0, total = 0, active = 0;
+    const heads = [];                     // [칸, 달]
     for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
       const k = key(d), v = data[k], m = v ? v.m : 0;
       if (d.getDay() === 0) {
-        if (d.getMonth() !== lastMonth) { months += '<span style="grid-column:' + (col + 1) + '">' + (d.getMonth() + 1) + '월</span>'; lastMonth = d.getMonth(); }
+        if (d.getMonth() !== lastMonth) { heads.push([col + 1, d.getMonth() + 1]); lastMonth = d.getMonth(); }
         col++;
       }
       if (m) { total += m; active++; }
       cells += '<button class="study-cell lv' + studyLevel(m) + (k === selected ? ' is-selected' : '') + '" style="grid-column:' + col + ';grid-row:' + (d.getDay() + 1) + '" data-day="' + k + '" title="' +
         escAttr(k + ' · ' + (v ? v.m + '분 · ' + v.c.toLocaleString() + '자' : '기록 없음')) + '" aria-label="' + escAttr(k + ' ' + (v ? v.m + '분' : '기록 없음')) + '"></button>';
     }
+    if (heads.length > 1 && heads[1][0] - heads[0][0] < 3) heads.shift();       // 첫 주만 걸친 달은 다음 달 이름과 겹친다
+    const months = heads.map(([c, m]) => '<span style="grid-column:' + c + '">' + m + '월</span>').join('');
     // 연속 일수 (오늘 아직 안 썼으면 어제부터)
     let streak = 0;
     const s0 = new Date(today);
@@ -1881,6 +1884,7 @@
     b.querySelector('.history-title').textContent = '노트 기록 – ' + baseName(path);
     b.querySelector('.history-int').textContent = String(Math.max(1, +settings.historyMinutes || 5));
     const L = b.querySelector('.history-list');
+    b.classList.toggle('is-empty', !list.length);        // 되돌릴 판이 없으면 비교 칸 · 되돌리기 단추도 보이지 않는다
     if (!list.length) {
       L.innerHTML = '<div class="history-empty">아직 남은 판이 없습니다. 노트를 고치면 고치기 전 내용부터 여기에 쌓입니다.</div>';
       b.querySelector('.history-when').textContent = '';
@@ -3439,6 +3443,7 @@
       '<label class="graph-opt"><input type="checkbox" class="graph-local"' + (settings.graphLocal ? ' checked' : '') + '> 지금 노트 주변만</label>' +
       '<span class="graph-count"></span><button class="icon-btn graph-close" title="닫기 (Esc)">' + flIcon('x', 16) + '</button></div><canvas></canvas>' +
       '<div class="graph-hint">끌어서 움직이기 · 휠로 확대 · 누르면 열기 (Ctrl+클릭: 새 탭)</div>';
+    const uiFont = getComputedStyle(document.documentElement).getPropertyValue('--font-interface').trim();
     el.view.appendChild(wrap);
     const canvas = wrap.querySelector('canvas');
     const ctx = canvas.getContext('2d');
@@ -3449,14 +3454,18 @@
     const N = nodes.map((p, i) => {
       const saved = graphPos.get(p);
       const ang = i * 2.399963, r = 30 * Math.sqrt(i + 1);       // 해바라기 배치로 시작
-      return { p, x: saved ? saved.x : Math.cos(ang) * r, y: saved ? saved.y : Math.sin(ang) * r, vx: 0, vy: 0, deg: deg.get(p), r: 4 + Math.sqrt(deg.get(p)) * 2 };
+      return { p, name: baseName(p), x: saved ? saved.x : Math.cos(ang) * r, y: saved ? saved.y : Math.sin(ang) * r, vx: 0, vy: 0, deg: deg.get(p), r: 4 + Math.sqrt(deg.get(p)) * 2 };
     });
+    // 이름표: 아주 긴 이름은 줄여서(그 점을 가리키면 다 보인다). 늘 보이는 이름의 폭은 화면에 맞출 때 쓴다
+    const tagAll = N.length < 40;
+    ctx.font = '12px ' + uiFont;
+    N.forEach((n) => { n.tag = n.name.length > 28 ? n.name.slice(0, 27) + '…' : n.name; n.half = tagAll || n.p === current ? ctx.measureText(n.tag).width / 2 : 0; });
     const byPath = new Map(N.map((n) => [n.p, n]));
     const L = links.map(([a, b]) => [byPath.get(a), byPath.get(b)]);
     const neighbors = new Map(N.map((n) => [n, new Set()]));
     L.forEach(([a, b]) => { neighbors.get(a).add(b); neighbors.get(b).add(a); });
     const view = { k: 1, x: 0, y: 0 };
-    let alpha = 1, hover = null, drag = null, moved = false, raf = 0, fitView = () => {};
+    let alpha = 1, hover = null, drag = null, moved = false, raf = 0, drawn = '', fitView = () => {};
     const cs = getComputedStyle(document.documentElement);
     const col = (v) => cs.getPropertyValue(v).trim();
     const colors = { edge: col('--border-focus'), node: col('--text-faint'), cur: col('--accent'), text: col('--text-muted'), hi: col('--text-accent') };
@@ -3493,8 +3502,11 @@
         }
         alpha *= 0.985;
         if (alpha > 0.02) fitView();
+        drawn = '';
       }
-      draw();
+      // 다 자리 잡은 뒤에는 달라진 것이 있을 때만 다시 그린다 (열어 두기만 해도 계속 그려 배터리를 썼다)
+      const now = [view.k, view.x, view.y, hover && hover.p, canvas.width, canvas.height, current].join('|');
+      if (now !== drawn) { draw(); drawn = alpha > 0.005 || drag ? '' : now; }
       raf = requestAnimationFrame(tick);
     }
     function draw() {
@@ -3522,14 +3534,14 @@
           if (n.p === current || n === focus) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.5 / view.k; ctx.strokeRect(n.x - r - 2 / view.k, n.y - r - 2 / view.k, r * 2 + 4 / view.k, r * 2 + 4 / view.k); }
         } else { ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); ctx.fill(); }
       }
-      ctx.font = 12 / view.k + 'px ' + col('--font-interface');
+      ctx.font = 12 / view.k + 'px ' + uiFont;
       ctx.textAlign = 'center';
       for (const n of N) {
-        const show = n === focus || (near && near.has(n)) || view.k > 1.1 || n.p === current || N.length < 40;
+        const show = n === focus || (near && near.has(n)) || view.k > 1.1 || n.p === current || tagAll;
         if (!show) continue;
         ctx.globalAlpha = !focus || n === focus || near.has(n) ? 1 : 0.3;
         ctx.fillStyle = n === focus ? colors.hi : colors.text;
-        ctx.fillText(baseName(n.p), n.x, n.y + n.r + 13 / view.k);
+        ctx.fillText(n === focus ? n.name : n.tag, n.x, n.y + n.r + 13 / view.k);
       }
       ctx.restore();
     }
@@ -3592,10 +3604,20 @@
       if (userMoved || !N.length) return;
       const r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const n of N) { x0 = Math.min(x0, n.x - 60); x1 = Math.max(x1, n.x + 60); y0 = Math.min(y0, n.y - n.r - 4); y1 = Math.max(y1, n.y + n.r + 18); }
-      const k = Math.max(0.15, Math.min(1, (r.width - 24) / (x1 - x0), (r.height - 24) / (y1 - y0)));
-      view.k = k; view.x = r.width / 2 - (x0 + x1) / 2 * k; view.y = r.height / 2 - (y0 + y1) / 2 * k;
+      // 이름은 줄여도 크기가 그대로라, 배율마다 차지하는 자리를 새로 잰다
+      const box = (k) => {
+        const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+        for (const n of N) {
+          const x = n.x * k, y = n.y * k, rr = n.r * k, w = Math.max(n.half, rr);
+          b.x0 = Math.min(b.x0, x - w); b.x1 = Math.max(b.x1, x + w); b.y0 = Math.min(b.y0, y - rr - 4); b.y1 = Math.max(b.y1, y + rr + 18);
+        }
+        return b;
+      };
+      const fits = (b) => b.x1 - b.x0 <= r.width - 24 && b.y1 - b.y0 <= r.height - 24;
+      let k = 1;
+      if (!fits(box(1))) { let hi = 1; k = 0.15; for (let i = 0; i < 10; i++) { const m = (k + hi) / 2; if (fits(box(m))) k = m; else hi = m; } }
+      const b = box(k);
+      view.k = k; view.x = r.width / 2 - (b.x0 + b.x1) / 2; view.y = r.height / 2 - (b.y0 + b.y1) / 2;
     };
     wrap.querySelector('.graph-close').addEventListener('click', closeGraph);
     wrap.querySelector('.graph-local').addEventListener('change', (e) => { settings.graphLocal = e.target.checked; saveSettings(); openGraph(); });
@@ -4313,10 +4335,14 @@
       el.modalInput.placeholder = cfg.placeholder || '';
       el.modalInput.readOnly = !!cfg.readOnly;
       el.modalInput.classList.toggle('is-question', !!cfg.readOnly);
-      el.modalInput.setAttribute('aria-label', cfg.readOnly ? cfg.value : cfg.placeholder || '');
+      el.modalInput.classList.toggle('has-label', !!cfg.label);
       el.modal.classList.toggle('is-wrapping', !!cfg.wrap);
-      el.modalQuestion.hidden = !cfg.readOnly;
-      el.modalQuestion.textContent = cfg.readOnly ? cfg.value : '';
+      // 무엇을 묻는지 · 무엇을 적는지는 칸 위에 늘 보인다 (칸 안의 흐린 안내는 처음 값이 들어 있으면 보이지 않았다)
+      const label = cfg.label || (cfg.readOnly ? cfg.value : '');
+      el.modalInput.setAttribute('aria-label', label || cfg.placeholder || '');
+      el.modalQuestion.hidden = !label;
+      el.modalQuestion.textContent = label;
+      this.hint(cfg.hint);
       // 손가락 화면에는 ↵ · esc 같은 키 안내 대신 누를 수 있는 단추 (예전에는 닫거나 확인할 단추가 없었다)
       el.modalHelp.innerHTML = touchScreen()
         ? (cfg.onSubmit && !cfg.items ? '<button type="button" class="prompt-btn" data-act="close">취소</button><button type="button" class="prompt-btn mod-cta" data-act="ok">확인</button>'
@@ -4327,6 +4353,12 @@
       el.modalInput.focus();
       if (cfg.readOnly) el.modalInput.setSelectionRange(0, 0);
       if (cfg.selectAll) el.modalInput.select();
+    },
+    hint(text, bad = false) {
+      el.modalHint.hidden = !text;
+      el.modalHint.textContent = text || '';
+      el.modalHint.classList.toggle('is-bad', bad);
+      el.modalInput.setAttribute('aria-invalid', String(bad));
     },
     close(restore = true) {
       const cfg = this.cfg;
@@ -4359,7 +4391,11 @@
     choose(evt) {
       const cfg = this.cfg;
       if (!cfg) return;
-      if (!cfg.items) { const v = el.modalInput.value; this.close(); cfg.onSubmit(v); return; }
+      if (!cfg.items) {
+        const v = el.modalInput.value, bad = cfg.check && cfg.check(v);
+        if (bad) { this.hint(bad, true); el.modalInput.focus(); el.modalInput.select(); return; }      // 잘못 적었으면 닫지 않고 그 자리에서 알린다
+        this.close(); cfg.onSubmit(v); return;
+      }
       const it = this.items[this.sel];
       if (cfg.onShiftEnter && evt && evt.shiftKey) { const v = el.modalInput.value; this.close(false); cfg.onShiftEnter(v); return; }
       if (!it) return;
@@ -4367,7 +4403,7 @@
       it.run(evt);
     }
   };
-  el.modalInput.addEventListener('input', () => modal.update());
+  el.modalInput.addEventListener('input', () => { if (el.modalHint.classList.contains('is-bad')) modal.hint(modal.cfg && modal.cfg.hint); modal.update(); });
   el.modalInput.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     const n = modal.items.length;
@@ -4392,8 +4428,8 @@
     if (b.dataset.act === 'ok') modal.choose(e); else modal.close();
   });
 
-  function ask(placeholder, value, onSubmit) {
-    modal.open({ placeholder, value, selectAll: true, onSubmit, help: [['↵', '확인'], ['esc', '취소']] });
+  function ask(label, value, onSubmit, { hint = '', check = null } = {}) {
+    modal.open({ label, value, hint, check, selectAll: true, onSubmit, help: [['↵', '확인'], ['esc', '취소']] });
   }
   function confirmAsk(title, okLabel, onOk, icon = 'trash') {
     modal.open({
@@ -4525,20 +4561,20 @@
     C('planner:done', '계획표', '끝낸 일 표시 켜기 · 끄기', () => plannerCommand('done'), { when: hasEditor, icon: 'check', keywords: 'planner done complete strike 계획표 완료 끝 취소선' }),
     C('planner:summary', '계획표', '시간 요약', () => plannerCommand('summary'), { when: hasEditor, icon: 'chart', keywords: 'planner summary total 계획표 합계 요약 공부 시간' }),
     C('fmt:hr', '서식', '가로줄 넣기  ---', () => run('insertRule'), { when: hasEditor, keywords: 'horizontal rule divider 구분선' }),
-    C('table:rowAbove', '표', '표: 위에 행 넣기', () => tableOp('rowAbove'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert above 행 추가' }),
-    C('table:rowBelow', '표', '표: 아래에 행 넣기', () => tableOp('rowBelow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert below 행 추가' }),
-    C('table:delRow', '표', '표: 이 행 지우기', () => tableOp('delRow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row delete remove 행 삭제' }),
-    C('table:colLeft', '표', '표: 왼쪽에 열 넣기', () => tableOp('colLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert left 열 추가' }),
-    C('table:colRight', '표', '표: 오른쪽에 열 넣기', () => tableOp('colRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert right 열 추가' }),
-    C('table:delCol', '표', '표: 이 열 지우기', () => tableOp('delCol'), { when: hasEditor, icon: 'table', keywords: 'table 표 column delete remove 열 삭제' }),
-    C('table:rowUp', '표', '표: 행을 위로 옮기기', () => tableOp('rowUp'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move up 행 이동' }),
-    C('table:rowDown', '표', '표: 행을 아래로 옮기기', () => tableOp('rowDown'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move down 행 이동' }),
-    C('table:colPrev', '표', '표: 열을 왼쪽으로 옮기기', () => tableOp('colPrev'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move left 열 이동' }),
-    C('table:colNext', '표', '표: 열을 오른쪽으로 옮기기', () => tableOp('colNext'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move right 열 이동' }),
-    C('table:alignLeft', '표', '표: 열 왼쪽 정렬', () => tableOp('alignLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 align left 정렬' }),
-    C('table:alignCenter', '표', '표: 열 가운데 정렬', () => tableOp('alignCenter'), { when: hasEditor, icon: 'table', keywords: 'table 표 align center 정렬' }),
-    C('table:alignRight', '표', '표: 열 오른쪽 정렬', () => tableOp('alignRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 align right 정렬' }),
-    C('table:format', '표', '표: 칸 너비 맞추기 (정리)', () => tableOp('format'), { when: hasEditor, icon: 'table', keywords: 'table 표 format tidy align 정리 맞추기' }),
+    C('table:rowAbove', '표', '위에 행 넣기', () => tableOp('rowAbove'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert above 행 추가' }),
+    C('table:rowBelow', '표', '아래에 행 넣기', () => tableOp('rowBelow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row insert below 행 추가' }),
+    C('table:delRow', '표', '이 행 지우기', () => tableOp('delRow'), { when: hasEditor, icon: 'table', keywords: 'table 표 row delete remove 행 삭제' }),
+    C('table:colLeft', '표', '왼쪽에 열 넣기', () => tableOp('colLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert left 열 추가' }),
+    C('table:colRight', '표', '오른쪽에 열 넣기', () => tableOp('colRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 column insert right 열 추가' }),
+    C('table:delCol', '표', '이 열 지우기', () => tableOp('delCol'), { when: hasEditor, icon: 'table', keywords: 'table 표 column delete remove 열 삭제' }),
+    C('table:rowUp', '표', '행을 위로 옮기기', () => tableOp('rowUp'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move up 행 이동' }),
+    C('table:rowDown', '표', '행을 아래로 옮기기', () => tableOp('rowDown'), { when: hasEditor, icon: 'table', keywords: 'table 표 row move down 행 이동' }),
+    C('table:colPrev', '표', '열을 왼쪽으로 옮기기', () => tableOp('colPrev'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move left 열 이동' }),
+    C('table:colNext', '표', '열을 오른쪽으로 옮기기', () => tableOp('colNext'), { when: hasEditor, icon: 'table', keywords: 'table 표 column move right 열 이동' }),
+    C('table:alignLeft', '표', '열 왼쪽 정렬', () => tableOp('alignLeft'), { when: hasEditor, icon: 'table', keywords: 'table 표 align left 정렬' }),
+    C('table:alignCenter', '표', '열 가운데 정렬', () => tableOp('alignCenter'), { when: hasEditor, icon: 'table', keywords: 'table 표 align center 정렬' }),
+    C('table:alignRight', '표', '열 오른쪽 정렬', () => tableOp('alignRight'), { when: hasEditor, icon: 'table', keywords: 'table 표 align right 정렬' }),
+    C('table:format', '표', '칸 너비 맞추기 (정리)', () => tableOp('format'), { when: hasEditor, icon: 'table', keywords: 'table 표 format tidy align 정리 맞추기' }),
     C('editor:fold-toggle', '편집기', '접기/펼치기 전환', () => run('foldToggle'), { when: hasEditor, keywords: 'fold unfold toggle collapse 접기' }),
     C('editor:fold-all', '편집기', '모두 접기', () => { if (editorVisible()) run('foldAll'); if (previewVisible()) foldAllHeadings(true); }, { when: () => !!current, keywords: 'fold all collapse 접기' }),
     C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (editorVisible()) run('unfoldAll'); if (previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
@@ -4946,7 +4982,7 @@
     const hm = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(first);
     const guess = cleanName(hm ? hm[1] : first.replace(/^[\s>#*-]+/, '').slice(0, 40)) || '새 노트';
     const src = current;
-    ask('새 노트 이름 (고른 글을 그 노트로 옮깁니다)', guess, async (name) => {
+    ask('새 노트 이름', guess, async (name) => {
       name = cleanName(name || '');
       if (!name || current !== src || v.state.sliceDoc(sel.from, sel.to) !== text) return;
       const path = uniquePath(folderOf(src), name);
@@ -4957,7 +4993,7 @@
       v.dispatch({ changes: { from: sel.from, to: sel.to, insert: link }, selection: { anchor: sel.from + link.length }, userEvent: 'input' });
       editor.focus();
       notice('“' + baseName(path) + '” 노트로 옮기고 그 자리에 링크를 남겼습니다.', 2500);
-    });
+    }, { hint: '고른 글을 이 이름의 노트로 옮기고, 그 자리에는 링크를 남깁니다.' });
   }
   function mergeInto() {
     if (!current) return;
@@ -5137,19 +5173,27 @@
     return cleanName(name) || '제목 없음';
   }
   // 새 폴더: 빈 폴더를 만든다 (Obsidian 처럼 – 노트는 만들지 않는다)
+  // 적은 폴더 이름 → 경로. “위/아래” 처럼 / 를 쓰면 하위 폴더까지
+  const folderName = (v) => String(v || '').split('/').map(cleanName).filter(Boolean).join('/');
+  const underFolder = (parent, name) => name && (parent ? parent + '/' : '') + name;
+  const noName = (v) => (v.trim() ? '폴더 이름으로 쓸 수 있는 글자를 넣어 주세요.' : '');        // 빈 칸이면 그냥 닫는다
   function newFolder(parent = '') {
     ask('새 폴더 이름', '', async (name) => {
-      name = name.split('/').map(cleanName).filter(Boolean).join('/');
-      if (!name) return;
-      const folder = parent ? parent + '/' + name : name;
-      if (knownFolders().has(folder) || Array.from(files.keys()).some((p) => p.startsWith(folder + '/'))) { notice('같은 이름의 폴더가 이미 있습니다.'); revealFolder(folder); return; }
+      const folder = underFolder(parent, folderName(name));
+      if (!folder) return;
       if (vault.makeFolder) { try { await vault.makeFolder(folder); } catch (e) { notice('폴더를 만들지 못했습니다: ' + errText(e), 6000); return; } }
       keepFolder(folder);
       expandTo(folder, { self: true });
       settings.left = true; saveSettings();
       renderView(); renderTree();
       revealFolder(folder);
-      notice('폴더 “' + folder + '”를 만들었습니다. 노트를 끌어다 놓거나 오른쪽 클릭 → 이 폴더에 새 노트.', 5000);
+      notice('폴더 “' + folder + '”를 만들었습니다. 노트를 끌어다 놓거나 ' + (touchScreen() ? '길게 눌러' : '오른쪽 클릭') + ' → 이 폴더에 새 노트.', 5000);
+    }, {
+      hint: (parent ? '“' + parent + '” 안에 만듭니다. ' : '') + '“위/아래” 처럼 / 를 쓰면 하위 폴더까지 만듭니다.',
+      check: (v) => {
+        const folder = underFolder(parent, folderName(v));
+        return !folder ? noName(v) : knownFolders().has(folder) || folderExists(folder) ? '같은 이름의 폴더가 이미 있습니다.' : '';
+      }
     });
   }
   function revealFolder(folder) {
@@ -5195,7 +5239,7 @@
     box.className = 'lock-dialog-wrap quick-wrap';
     box.innerHTML = '<form class="lock-dialog quick-dialog" role="dialog" aria-label="빠른 메모"><h3>' + flIcon('pencil', 18) + ' 빠른 메모</h3>' +
       '<textarea class="text-input quick-text" rows="4" placeholder="떠오른 것을 적으세요. 오늘의 노트 끝에 시각과 함께 붙습니다."></textarea>' +
-      '<div class="lock-dialog-btns"><span class="quick-hint">Ctrl+Enter 넣기 · Esc 닫기</span><button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">넣기</button></div></form>';
+      '<div class="lock-dialog-btns">' + (touchScreen() ? '' : '<span class="quick-hint">Ctrl+Enter 넣기 · Esc 닫기</span>') + '<button type="button" class="mod-button" data-x>취소</button><button type="submit" class="mod-button mod-cta">넣기</button></div></form>';
     const form = box.querySelector('form'), ta = box.querySelector('textarea');
     const close = () => { document.removeEventListener('keydown', onKey, true); box.remove(); };
     const submit = async () => {
@@ -5372,18 +5416,17 @@
     return { model: t, row: t.row >= 2 ? t.row - 2 : null, apply: (fn) => run('tableEdit', fn) };
   }
   function askMinutes(title, then) {
-    ask(title + '  (예: 10 · -15 · 1:30 · 1.5시간)', '10', (v) => {
-      const n = PL().parseMinutes(v);
-      if (n == null || !n) { notice('분을 알아보지 못했습니다. 10 · -15 · 1:30 처럼 쓰세요.', 3500); return; }
-      then(n);
+    ask(title, '10', (v) => then(PL().parseMinutes(v)), {
+      hint: '당기려면 앞에 - 를 붙입니다. 예: 10 · -15 · 1:30 · 1.5시간',
+      check: (v) => (PL().parseMinutes(v) ? '' : '분을 알아보지 못했습니다. 10 · -15 · 1:30 처럼 쓰세요.')
     });
   }
   const signed = (n) => (n > 0 ? '+' : '−') + PL().formatDuration(Math.abs(n));
   function plannerMenuItems(t) {
     const P = PL(), row = t.row, done = row != null && P.isDone(t.model, row);
     return [
-      { title: '모든 시간 밀기 · 당기기…', icon: 'clock', run: () => askMinutes('모든 시각을 몇 분 밀까요? 당기려면 앞에 -', (n) => { t.apply((m) => { P.shiftTimes(m, n); }); notice('모든 시각을 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
-      row != null && { title: '이 행부터 밀기 · 당기기…', icon: 'clock', run: () => askMinutes((row + 1) + '번째 행부터 몇 분 밀까요? 당기려면 앞에 -', (n) => { t.apply((m) => { P.shiftTimes(m, n, row); }); notice((row + 1) + '번째 행부터 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
+      { title: '모든 시간 밀기 · 당기기…', icon: 'clock', run: () => askMinutes('모든 시각을 몇 분 밀까요?', (n) => { t.apply((m) => { P.shiftTimes(m, n); }); notice('모든 시각을 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
+      row != null && { title: '이 행부터 밀기 · 당기기…', icon: 'clock', run: () => askMinutes((row + 1) + '번째 행부터 몇 분 밀까요?', (n) => { t.apply((m) => { P.shiftTimes(m, n, row); }); notice((row + 1) + '번째 행부터 ' + signed(n) + ' 옮겼습니다.', 2500); }) },
       { title: row != null && row < t.model.body.length - 1 ? '아래에 빈 시간 행 넣기' : '다음 시간 행 넣기', icon: 'row-insert-bottom', run: () => {
         let at = null;
         t.apply((m) => { at = P.addRow(m, row == null ? m.body.length - 1 : row); }, t.grid ? { r: (row == null ? t.model.body.length : row + 1) + 1, c: Math.max(0, P.taskColumn(t.model)), caret: 'end' } : undefined);
@@ -5412,6 +5455,10 @@
     modal.open({ value: '계획표 시간 요약', items: () => items, help: [['esc', '닫기']], readOnly: true });
   }
   // 계획표 틀 넣기
+  const planRange = (v) => {
+    const m = /(\d{1,2})(?::(\d{2}))?\s*[~\-–\s]\s*(\d{1,2})(?::(\d{2}))?(?:\s+(\d{1,3}))?/.exec(v || '');
+    return m && +m[1] < 24 && +m[3] <= 36 && (+m[2] || 0) < 60 && (+m[4] || 0) < 60 ? m : null;
+  };
   function insertPlanner() {
     const P = PL();
     if (!P || !editor.view) return;
@@ -5427,9 +5474,8 @@
       help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
       items: (q) => kinds.filter((k) => !q.trim() || fuzzy(q, k.title)).map((k) => ({
         html: esc(k.title), note: esc(k.note), icon: 'clock',
-        run: () => setTimeout(() => ask('시작 · 끝 · 간격(분) – 24시간으로, 끝이 시작보다 이르면 다음 날  예) 9:00 1:00 60', '9:00 23:00 60', (v) => {
-          const m = /(\d{1,2})(?::(\d{2}))?\s*[~\-–\s]\s*(\d{1,2})(?::(\d{2}))?(?:\s+(\d{1,3}))?/.exec(v || '');
-          if (!m || +m[1] > 23 || +m[3] > 36) { notice('예) 9:00 23:00 60 처럼 쓰세요.', 3000); return; }
+        run: () => setTimeout(() => ask('계획표의 시작 · 끝 · 간격(분)', '9:00 23:00 60', (v) => {
+          const m = planRange(v);
           // 입력은 24시간 기준: 끝이 시작보다 이르면(예: 9:00 1:00) 자정을 넘긴 다음 날 – template 이 1440 을 더한다
           const start = +m[1] * 60 + (+m[2] || 0), end = +m[3] * 60 + (+m[4] || 0);
           const text = P.template({ date: k.date, start, end, step: +m[5] || 60, h12: k.h12 });
@@ -5439,6 +5485,9 @@
           v2.dispatch({ changes: { from: at, insert: before + text + '\n' }, selection: { anchor: at + before.length + text.length + 1 }, scrollIntoView: true, userEvent: 'input' });
           editor.focus();
           notice('계획표를 넣었습니다. 표의 “계획표” 단추나 칸 오른쪽 클릭으로 시간을 한꺼번에 밀 수 있습니다.', 5000);
+        }, {
+          hint: '24시간으로 적습니다. 끝이 시작보다 이르면 다음 날까지입니다. 예: 9:00 1:00 60',
+          check: (v) => (planRange(v) ? '' : '시각을 알아보지 못했습니다. 9:00 23:00 60 처럼 쓰세요.')
         }), 0)
       }))
     });
@@ -7066,7 +7115,17 @@
   const sectionFn = () => ({ general, appearance, fonts: fontsSection, editor: editorSection, input: inputSection, latex: latexSection, reading: readingSection,
     files: filesSection, links: linksSection, history: historySection, templates: templatesSection, daily, sync: syncSection, features: featuresSection, hotkeys: hotkeySection, about: aboutSection });
   let settingsQuery = '';
+  // 다시 그려도 분류 목록은 보던 자리에, 고른 분류는 보이게 (휴대폰은 가로 한 줄 – 오른쪽 끝의 분류를 누르면 처음으로 튀었다)
+  function keepNav(x, y) {
+    const nav = sEl.nav, on = nav.querySelector('.settings-nav-item.is-active');
+    nav.scrollLeft = x; nav.scrollTop = y;
+    if (!on) return;
+    const a = on.getBoundingClientRect(), b = nav.getBoundingClientRect(), side = nav.scrollWidth > nav.clientWidth ? 56 : 0;      // 오른쪽 끝은 닫기 단추가 덮는다
+    if (a.left < b.left || a.right > b.right - side) nav.scrollLeft += a.left - b.left - Math.max(8, (b.width - side - a.width) / 2);
+    if (a.top < b.top || a.bottom > b.bottom) nav.scrollTop += a.top - b.top - (b.height - a.height) / 2;
+  }
   function renderSettings() {
+    const navX = sEl.nav.scrollLeft, navY = sEl.nav.scrollTop;
     sEl.nav.innerHTML = '';
     sEl.nav.append(h('div', { class: 'settings-nav-title' }, '설정'));
     // 설정 찾기 (모든 분류에서)
@@ -7082,6 +7141,7 @@
       onclick: () => { settingsTab = id; settingsQuery = ''; recording = null; renderSettings(); }
     }, h('span', { class: 'settings-nav-icon', html: flIcon(icon, 16) }), name));
     });
+    keepNav(navX, navY);
     const body = sEl.body;
     body.innerHTML = '';
     body.scrollTop = 0;
@@ -7737,7 +7797,7 @@
   function daily(b) {
     const preview = h('span', { class: 'setting-preview' }, formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD'));
     const fmt = textInput('dailyFormat', 'YYYY-MM-DD', () => { preview.textContent = formatDate(new Date(), settings.dailyFormat || 'YYYY-MM-DD'); });
-    b.append(
+    b.append(...[
       item('날짜 형식', '<code>YYYY</code> 연 · <code>MM</code> 월 · <code>DD</code> 일 · <code>ddd</code> 요일(월) · <code>dddd</code> 요일(월요일)',
         h('div', { class: 'control-col' }, fmt, preview)),
       item('폴더', '오늘의 노트를 만들 폴더입니다. 비워 두면 보관함 최상위입니다.', textInput('dailyFolder', '예: 일기')),
@@ -7755,7 +7815,7 @@
         });
         return t;
       })()) : null
-    );
+    ].filter(Boolean));
   }
 
   function syncSection(b) {
@@ -8304,17 +8364,20 @@
     });
   }
   function renameFolder(folder) {
+    const dest = (v) => underFolder(folderOf(folder), folderName(v));
     ask('폴더의 새 이름', folder.split('/').pop(), async (name) => {
-      // “위/아래” 처럼 / 를 쓰면 하위 폴더로 (새 폴더 만들기와 같게)
-      name = name.split('/').map(cleanName).filter(Boolean).join('/');
-      if (!name) return;
-      const parent = folderOf(folder);
-      const to = (parent ? parent + '/' : '') + name;
-      if (to === folder) return;
-      if (to.startsWith(folder + '/')) { notice('폴더를 자기 안으로 옮길 수 없습니다.'); return; }
-      if (to.toLowerCase() !== folder.toLowerCase() && folderExists(to)) { notice('같은 이름의 폴더가 이미 있습니다.'); return; }       // 대소문자만 바꾸는 것은 된다
+      const to = dest(name);
+      if (!to || to === folder) return;
       const r = await moveFolder(folder, to);
       if (r && r.links) notice('폴더 이름을 바꾸고, 그 안의 노트를 가리키던 링크 ' + r.links + '개도 새 경로로 고쳤습니다.');
+    }, {
+      hint: '“위/아래” 처럼 / 를 쓰면 하위 폴더로 옮깁니다.',
+      check: (v) => {
+        const to = dest(v);
+        if (!to) return noName(v);
+        if (to.startsWith(folder + '/')) return '폴더를 자기 안으로 옮길 수 없습니다.';
+        return to.toLowerCase() !== folder.toLowerCase() && folderExists(to) ? '같은 이름의 폴더가 이미 있습니다.' : '';       // 대소문자만 바꾸는 것은 된다
+      }
     });
   }
   // 폴더를 옮긴 뒤: 그 폴더 안의 그림·PDF 를 경로로 가리키던 링크 (![](폴더/그림.png), ![[폴더/그림.png]])

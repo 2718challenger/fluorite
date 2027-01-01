@@ -59,6 +59,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const ask = async (text) => { await win.waitForTimeout(150); await win.keyboard.press('Control+a'); await win.keyboard.type(text); await win.keyboard.press('Enter'); await win.waitForTimeout(700); };
   const menu = async (sel, item) => { await win.click(sel, { button: 'right' }); await win.waitForTimeout(100); await win.click('.menu-item:has-text("' + item + '")'); };
   const confirmYes = async () => { await win.waitForTimeout(200); await win.keyboard.press('Enter'); await win.waitForTimeout(900); };
+  // 잘못 적으면 창이 닫히지 않고 칸 아래에 까닭이 나온다 → 읽고 Esc
+  const refused = async () => { const t = await win.evaluate(() => (document.querySelector('#modal').hidden ? '' : document.querySelector('#modal-hint.is-bad').textContent)); await win.keyboard.press('Escape'); await win.waitForTimeout(200); return t; };
   const lastNotice = () => win.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).slice(-1)[0] || '');
 
   await same('처음');
@@ -85,9 +87,9 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert.ok(fs.existsSync(path.join(root, '위', '아래')) && !fs.existsSync(path.join(root, '빈 폴더')), '빈 폴더 이름에 / → 하위 폴더로');
   await same('빈 폴더 이름 바꾸기 (/)');
   await menu('.tree-item[data-folder="과목들"]', '폴더 이름 바꾸기'); await ask('과목2');
-  assert.ok(/같은 이름의 폴더/.test(await lastNotice()) && fs.existsSync(path.join(root, '과목들')), '같은 이름 폴더는 거절');
+  assert.ok(/같은 이름의 폴더/.test(await refused()) && fs.existsSync(path.join(root, '과목들')), '같은 이름 폴더는 거절');
   await menu('.tree-item[data-folder="과목들"]', '폴더 이름 바꾸기'); await ask('과목들/안');
-  assert.ok(/자기 안으로/.test(await lastNotice()) && fs.existsSync(path.join(root, '과목들', '수학 정리.md')), '자기 안으로는 거절');
+  assert.ok(/자기 안으로/.test(await refused()) && fs.existsSync(path.join(root, '과목들', '수학 정리.md')), '자기 안으로는 거절');
   ok('폴더 이름 바꾸기: 그림 · 하위 폴더 함께, 비슷한 이름 폴더 · 링크 그대로, 접힌 채, 빈 폴더 · / 는 하위로, 같은 이름 · 자기 안 거절');
 
   // 끌어서 옮기기: 노트 → 폴더, 폴더 → 폴더, 자기 안 · 같은 이름 거절, 맨 위로
