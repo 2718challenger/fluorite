@@ -1064,6 +1064,7 @@
   function saveWorked(path, f) {
     noteHistory.afterSave(path, f.disk);
     syncSoon();
+    if (jotted) jot();
     if (unsaved.delete(path) && !unsaved.size) notice('저장하지 못했던 글을 모두 저장했습니다.', 3000);
   }
   // 남은 글을 모두 쓴다. 다 썼으면 true
@@ -1075,6 +1076,38 @@
       if ((await Promise.all(left.map(([p]) => flush(p)))).includes(false)) return false;
     }
     return !Array.from(files).some(([p, f]) => isDirty(p, f));
+  }
+  /* 창을 닫거나 새로고침할 때, 휴대폰이 뒤로 간 앱을 끌 때는 저장(비동기)이 끝나기를 기다려 주지 않는다. 그 자리에서 쓸 수 있는
+   * localStorage 에 쓸 것을 적어 두고, 저장이 끝나면 지운다. 다음에 그 보관함을 열 때 남아 있으면 이어서 저장한다 (takeJots)
+   *   잠금 노트는 암호문만 적는다. 탭마다 따로 적는다 */
+  const JOT = 'fluorite.unsaved:', JOT_KEY = JOT + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  let jotted = false;
+  function jot() {
+    if (vault.kind === 'none' || vault.writeSync) return;
+    const list = Array.from(files).filter(([, f]) => f.content !== f.disk).map(([p, f]) => [p, f.content, f.disk, f.at]);
+    if (list.length) jotted = store.set(JOT_KEY, { vault: vaultKey(vault), notes: list });
+    else if (jotted) { jotted = false; try { localStorage.removeItem(JOT_KEY); } catch (e) { /* 그대로 */ } }
+  }
+  async function takeJots() {
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter((k) => k.startsWith(JOT) && k !== JOT_KEY); } catch (e) { return; }
+    for (const key of keys) {
+      const j = store.get(key, null);
+      if (!j || j.vault !== vaultKey(vault)) continue;
+      for (const [p, text, base, at] of j.notes) {
+        if (!files.has(p) && at && files.has(at) && files.get(at).content === base) await renameInner(at, p, { updateLinks: false });        // 이름을 바꾸던 중이었다
+        const f = files.get(p);
+        if (f && f.content === text) continue;                  // 그때 저장을 마쳤다
+        if (!f) { if (text.trim()) await createFile(p, text); continue; }
+        const now = { text: f.content, sig: f.sig };
+        f.disk = base == null ? undefined : base;
+        putText(p, f, text);
+        await takeIn(p, f, now);                                // 그사이 다른 탭 · 다른 프로그램이 고쳤으면 합치거나 두 판을 남긴다
+        scheduleSave(p, 50);
+      }
+      jot();
+      try { localStorage.removeItem(key); } catch (e) { /* 다음에 */ }
+    }
   }
   // 명령 “지금 저장” – 정말로 저장했을 때만 그렇게 말한다
   async function saveNow() {
@@ -1172,13 +1205,18 @@
     if (scrollMemo.has(from)) { scrollMemo.set(to, scrollMemo.get(from)); scrollMemo.delete(from); }
     studyLog.rename(from, to);
     if (bmList().some((x) => x.path === from)) setBookmarks(bmList().map((x) => (x.path === from ? Object.assign({}, x, { path: to }) : x)));
-    if (current === from) current = to;
+    if (current === from) {
+      current = to;
+      if (document.activeElement !== el.title) el.title.value = baseName(to);
+      el.titleRead.textContent = baseName(to);
+    }
     editor.rename(from, to);
     if (unlocked.has(from)) { unlocked.set(to, unlocked.get(from)); unlocked.get(to).path = to; unlocked.delete(from); }
     if (sideEditor) sideEditor.rename(from, to);
     if (sideState && sideState.path === from) { sideState.path = to; saveSide(); }
     noteHistory.rename(from, to);
     if (waiting) scheduleSave(to, 50);
+    if (jotted) jot();
   }
   function renamePath(from, to, opts) { return from === to ? Promise.resolve(to) : oneByOne(() => renameInner(from, to, opts)); }
   //   batch: 한꺼번에 여럿(동기화) – 색인과 화면은 부르는 쪽이 끝에 한 번, 실패는 알림 대신 오류로
@@ -1351,6 +1389,7 @@
       h.i = Math.min(h.i, h.stack.length - 1);
       if (tb.path === path) tb.path = h.stack[h.i] || null;
     });
+    if (jotted) jot();
   }
   function deletePath(path, opts) { return oneByOne(() => deleteInner(path, opts)); }
   async function deleteInner(path, { quiet = false, batch = false } = {}) {
@@ -3947,26 +3986,46 @@
     });
   }
 
-  function backlinks() {
-    if (!current) return [];
-    const me = [normName(baseName(current)), normName(current)];
-    const out = [];
+  // 노트마다 [[링크]] 를 한 번만 찾아 둔다 – 글이 바뀐 노트만 다시 찾는다
+  // (상태 표시줄의 백링크 수를 글자를 칠 때마다 세는데, 그때마다 보관함 전체를 훑으면 노트 3000개에서 한 글자에 30ms 쯤 걸렸다)
+  const linkCache = new WeakMap();
+  function wikiLinksOf(f) {
+    const had = linkCache.get(f);
+    if (had && had.text === f.content) return had.links;
+    const text = f.content, links = [], re = /\[\[([^\[\]\n]+?)\]\]/g;
+    let m, line = 0, at = 0;
+    while ((m = re.exec(text))) {
+      const target = m[1].split('|')[0].split('#')[0];
+      if (!target) continue;
+      for (let nl = text.indexOf('\n', at); nl >= 0 && nl < m.index; nl = text.indexOf('\n', at)) { line++; at = nl + 1; }
+      links.push({ key: normName(target), line, start: at, from: m.index, to: m.index + m[0].length });
+    }
+    linkCache.set(f, { text, links });
+    return links;
+  }
+  // 이 노트를 가리키는 다른 노트의 줄들 (한 줄에 여러 번 있어도 하나)
+  function eachBacklink(fn) {
+    if (!current) return;
+    const a = normName(baseName(current)), b = normName(current);
     for (const [p, f] of files) {
       if (p === current) continue;
-      const lines = f.content.split('\n');
-      lines.forEach((line, i) => {
-        const re = /\[\[([^\[\]\n]+?)\]\]/g;
-        let m;
-        while ((m = re.exec(line))) {
-          const target = m[1].split('|')[0].split('#')[0];
-          if (!target || !me.includes(normName(target))) continue;
-          let a = Math.max(0, m.index - 40), b = Math.min(line.length, m.index + m[0].length + 60);
-          const snippet = (a > 0 ? '…' : '') + esc(line.slice(a, m.index)) + '<b>' + esc(m[0]) + '</b>' + esc(line.slice(m.index + m[0].length, b)) + (b < line.length ? '…' : '');
-          out.push({ path: p, line: i, snippet });
-          break;
-        }
-      });
+      let last = -1;
+      for (const k of wikiLinksOf(f)) {
+        if ((k.key !== a && k.key !== b) || k.line === last) continue;
+        last = k.line;
+        fn(p, k, f.content);
+      }
     }
+  }
+  function backlinkCount() { let n = 0; eachBacklink(() => n++); return n; }
+  function backlinks() {
+    const out = [];
+    eachBacklink((p, k, text) => {
+      const nl = text.indexOf('\n', k.to), line = text.slice(k.start, nl < 0 ? text.length : nl), from = k.from - k.start, to = k.to - k.start;
+      const a = Math.max(0, from - 40), b = Math.min(line.length, to + 60);
+      const snippet = (a > 0 ? '…' : '') + esc(line.slice(a, from)) + '<b>' + esc(line.slice(from, to)) + '</b>' + esc(line.slice(to, b)) + (b < line.length ? '…' : '');
+      out.push({ path: p, line: k.line, snippet });
+    });
     return out;
   }
 
@@ -4010,7 +4069,7 @@
     // 읽는 시간: 한글 1분에 약 500자, 로마자 낱말 1분에 약 230개
     const minutes = Math.max(1, Math.round(whole.hangul / 500 + whole.latin / 230));
     const dirty = pending.size > 0 || writing > 0;
-    const bl = backlinks().length;
+    const bl = backlinkCount();
     el.status.innerHTML =
       (editorVisible() ? '<button data-cmd="editor:toggle-live" title="라이브 프리뷰 ↔ 소스 모드">' + (settings.livePreview !== false ? '라이브 프리뷰' : '소스 모드') + '</button>' : '') +
       '<button data-cmd="view:backlinks">백링크 ' + bl + '</button>' +
@@ -5663,6 +5722,7 @@
       activateTab(0);
     }
     for (const [p, text] of carry) if (text.trim()) await createFile(uniquePath(folderOf(p), baseName(p)), text);
+    await takeJots();
     if (left.length && !carry.length) notice('“' + from.name + '” 보관함에 저장하지 못한 노트 ' + left.length + '개는 그 보관함의 휴지통에 남겼습니다: ' + left.slice(0, 3).map(([p]) => baseName(p)).join(', '), 12000);
     if (v.unread.size) {
       const names = Array.from(v.unread, ([p, why]) => p.replace(/\/$/, '') + ' (' + errText(why) + ')');
@@ -8102,7 +8162,7 @@
     const targets = [''].concat([...all].sort(treeCollator.compare)).filter((f) => f !== here &&
       !(drag.folder != null && (f === drag.folder || f.startsWith(drag.folder + '/'))));       // 폴더는 자기 안으로 옮길 수 없다
     modal.open({
-      placeholder: '“' + baseName(src) + '” 노트를 옮길 폴더…',
+      placeholder: '“' + baseName(src) + '” ' + (drag.folder != null ? '폴더를' : '노트를') + ' 옮길 곳…',
       help: [['↑ ↓', '이동'], ['↵', '옮기기'], ['esc', '닫기']],
       items: (q) => targets.map((f) => ({ f, m: q.trim() ? fuzzy(q, f || '맨 위') : { idx: [] } })).filter((x) => x.m)
         .sort((a, b) => (b.m.score || 0) - (a.m.score || 0)).slice(0, 200)
@@ -8375,9 +8435,9 @@
       return;
     }
     if (!rest.length) return;
-    flushAll();
-    // 웹 앱의 저장소(IndexedDB)는 여기서 시작한 쓰기를 마저 끝낸다 – 이미 쓰지 못하고 있는 글이 있을 때만 붙잡는다
-    if (v.web && !unsaved.size && !rest.some(([p]) => unlocked.has(p))) return;
+    flushAll(); jot();
+    // 웹 앱은 적어 둔 것(jot)이 있으니 그냥 닫는다 – 이미 쓰지 못하고 있는 글이나 아직 암호화하지 못한 글이 있을 때만 붙잡는다
+    if (v.web && jotted && !unsaved.size && !rest.some(([p]) => unlocked.has(p))) return;
     e.preventDefault();
     e.returnValue = '';
   });
@@ -8398,8 +8458,8 @@
     } finally { closing = false; }
   }
   // 다른 앱 · 다른 탭으로 넘어갈 때도 바로 쓴다 (휴대폰은 뒤로 간 앱을 말없이 끈다)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flushAll(); });
-  window.addEventListener('pagehide', () => { flushAll(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flushAll(); jot(); } });
+  window.addEventListener('pagehide', () => { flushAll(); jot(); });
   window.addEventListener('resize', () => { clearTimeout(window.__flr); window.__flr = setTimeout(() => { renderPreview(); }, 150); });
   try {
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (!settings.theme) applyTheme(); });
@@ -8417,7 +8477,7 @@
   // Android 앱 시작: 문서/Fluorite 보관함, 뒤로 단추, 앱이 뒤로 갈 때 저장
   async function startMobile() {
     try { APP_VERSION = (await mobile.App.getInfo()).version || APP_VERSION; } catch (e) { /* 그대로 */ }
-    mobile.App.addListener('pause', () => { flushAll(); });
+    mobile.App.addListener('pause', () => { flushAll(); jot(); });
     mobile.App.addListener('resume', async () => {
       rescan();
       mobileUpdateOnResume();
