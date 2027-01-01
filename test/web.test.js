@@ -541,6 +541,10 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await Promise.all([A.evaluate(() => fluorite.rename('함께.md', '새 이름.md')), edit(B, '함께.md', '둘', '둘 (이름을 바꾸는 사이에)')]); await A.waitForTimeout(1500);
     const e = await disk(A);
     assert.ok(Object.values(e).some((t) => /둘 \(이름을 바꾸는 사이에\)/.test(t)) && '새 이름.md' in e, '이름을 바꾸는 사이에 쓴 글: ' + JSON.stringify(e));
+    // 거의 같은 때 서로 다른 노트를 저장해도 서로의 글을 본다 (나중에 저장한 탭이 표시를 덮어, 먼저 저장한 탭의 글을 끝내 보지 못했다)
+    await A.evaluate(async () => { await fluorite.createFile('왼쪽.md', '가\n'); await fluorite.createFile('오른쪽.md', '나\n'); }); await until(B, () => fluorite.files().has('오른쪽.md'), null, '새 노트 둘');
+    await Promise.all([edit(A, '왼쪽.md', '가', '가 – 왼쪽 탭'), edit(B, '오른쪽.md', '나', '나 – 오른쪽 탭')]);
+    await Promise.all([A, B].map((q) => until(q, () => /왼쪽 탭/.test(fluorite.files().get('왼쪽.md').content) && /오른쪽 탭/.test(fluorite.files().get('오른쪽.md').content), null, '같은 때 저장한 다른 노트')));
     // 같은 이름의 그림을 바꾸면 다른 탭에도 새 그림이
     const png = (q, w) => q.evaluate(async (w) => { const c = document.createElement('canvas'); c.width = w; c.height = 2; const blob = await new Promise((r) => c.toBlob(r)); await fluorite.vault().writeBinary('첨부/50% 할인.png', new Uint8Array(await blob.arrayBuffer())); await fluorite.rescan(); }, w);
     await png(A, 3); await A.evaluate(async () => { await fluorite.createFile('할인.md', '![[50% 할인.png]] ![](첨부/50%25%20할인.png)'); });
@@ -550,7 +554,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await B.waitForTimeout(1100); await png(A, 7);
     await until(B, () => { const i = [...document.querySelectorAll('#preview img')]; return i.length === 2 && i.every((x) => x.naturalWidth === 7); }, null, '다른 탭에서 바꾼 그림');
     await two.close();
-    ok('탭 두 개: 만든 노트 · 바꾼 그림이 다른 탭에 나타남, 함께 고친 글은 합치거나 두 판을 남김, 이름을 바꾸는 사이에 쓴 글도 남음, 이름에 % 가 든 그림');
+    ok('탭 두 개: 만든 노트 · 바꾼 그림이 다른 탭에 나타남, 함께 고친 글은 합치거나 두 판을 남김, 같은 때 저장해도 서로의 글을 봄, 이름을 바꾸는 사이에 쓴 글도 남음, 이름에 % 가 든 그림');
   }
   // 저장이 끝나기 전에 창이 닫혀도 쓴 글이 남는다 – 브라우저는 IndexedDB 에 쓰기가 끝나기를 기다려 주지 않는다
   {

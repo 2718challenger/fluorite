@@ -5,10 +5,12 @@
 //   | ~2:00 | 점심 | 終 |           ← 12시간 표기: 12:30 다음의 2:00 은 오후 2시 (자정을 넘으면 다음 날)
 // 표의 원문(마크다운)은 그대로 두고 칸 글만 바꾼다 – 모델은 { header, align, body, cols } (표 격자 · 표 편집과 같은 꼴)
 
-const TIME = /(\d{1,2}):([0-5]\d)/g;
+//   | 오전 9:00~10:30 | … |  · “2:00 PM” ← 오전 · 오후를 적은 시각은 적힌 그대로 읽고, 밀면 오전 · 오후도 함께 바꾼다
+const TIME = /(?:(오전|오후|AM|PM)(\s*))?(\d{1,2}):([0-5]\d)(?:(\s*)(AM|PM)(?![A-Za-z]))?/gi;
 // 시각 칸: 서식(** == ~~ 등)을 걷어 낸 뒤 “10:00”, “10:00~10:15”, “~11:25”, “10:00 - 11:00”, “10:00~” 꼴
 //   물결은 ~ 말고 ～(전각) · 〜 도 – 휴대폰 자판에 따라 다르게 들어온다
-const TIME_CELL = /^[~～〜]?\s*\d{1,2}:[0-5]\d\s*(?:[~～〜\-–—]\s*(?:\d{1,2}:[0-5]\d)?)?\s*$/;
+const ONE = '(?:(?:오전|오후|AM|PM)\\s*)?\\d{1,2}:[0-5]\\d(?:\\s*(?:AM|PM))?';
+const TIME_CELL = new RegExp('^[~～〜]?\\s*' + ONE + '\\s*(?:[~～〜\\-–—]\\s*(?:' + ONE + ')?)?\\s*$', 'i');
 const bare = (s) => String(s || '').replace(/<br\s*\/?>/gi, ' ').replace(/(\*\*|__|==(?:\{[a-z]+\})?|~~|\*|`)/g, '').replace(/\\/g, '').trim();
 
 /** 시각이 든 열 (몸통 칸의 반 넘게 · 둘 이상이 시각 칸이면) – 없으면 -1 */
@@ -41,7 +43,10 @@ export function readTimes(model, tc = timeColumn(model)) {
   model.body.forEach((row, i) => {
     const s = String(row[tc] || '');
     let m; TIME.lastIndex = 0;
-    while ((m = TIME.exec(s))) toks.push({ row: i, h: +m[1], m: +m[2], pad: m[1].length === 2 && m[1][0] === '0' });
+    while ((m = TIME.exec(s))) {
+      const label = m[1] || m[6] || '', pm = label ? /오후|PM/i.test(label) : null;
+      toks.push({ row: i, h: +m[3], m: +m[4], pad: m[3].length === 2 && m[3][0] === '0', pm, label, gap: m[1] ? m[2] : m[5] || '', after: !m[1] });
+    }
   });
   const h12 = toks.length > 0 && !toks.some((t) => t.h >= 13 || t.pad || t.h === 0);
   const pad = toks.some((t) => t.pad);
@@ -49,6 +54,12 @@ export function readTimes(model, tc = timeColumn(model)) {
   let prev = null;
   for (const t of toks) {
     let v = t.h * 60 + t.m;
+    if (t.pm != null && t.h <= 12) {                        // 오전 · 오후를 적었다 – 앞 시각보다 이르면 다음 날
+      v = (t.h % 12) * 60 + t.m + (t.pm ? 720 : 0);
+      if (prev != null) while (prev - v > 30) v += 1440;
+      t.abs = v; prev = v;
+      continue;
+    }
     if (h12 && t.h === 12) v -= 720;                       // 12:xx 는 0시대(낮 12시 · 밤 12시)로 보고 아래에서 이어 붙인다
     if (prev != null) while (prev - v > 30) v += step;     // 30분 넘게 앞서면 다음 반나절 · 다음 날
     else if (h12 && t.h === 12) v += 720;                   // 첫 시각이 12:xx 면 낮 12시
@@ -85,6 +96,14 @@ export function formatTime(abs, { h12, pad }) {
   return (pad && h < 10 ? '0' + h : String(h)) + ':' + (m < 10 ? '0' + m : m);
 }
 
+// 원래 적은 꼴대로 – 오전 · 오후(AM · PM)를 적었으면 새 시각에 맞춰 함께 적는다
+function formatLike(abs, tok, info) {
+  if (!tok || tok.pm == null) return formatTime(abs, info);
+  const pm = (((abs % 1440) + 1440) % 1440) >= 720, t = formatTime(abs, { h12: true, pad: tok.pad });
+  const label = /[오]/.test(tok.label) ? (pm ? '오후' : '오전') : tok.label[0] === tok.label[0].toLowerCase() ? (pm ? 'pm' : 'am') : (pm ? 'PM' : 'AM');
+  return tok.after ? t + tok.gap + label : label + tok.gap + t;
+}
+
 /** 시각을 minutes 분 민다 (음수면 당긴다). fromRow(몸통 행 번호, 0부터)부터만 – 없으면 모두. 바뀐 칸 수 */
 export function shiftTimes(model, minutes, fromRow = 0) {
   const tc = timeColumn(model);
@@ -97,20 +116,20 @@ export function shiftTimes(model, minutes, fromRow = 0) {
     if (!toks.length) return;
     let k = 0;
     TIME.lastIndex = 0;
-    row[tc] = String(row[tc]).replace(TIME, () => { const t = toks[k++]; return t ? formatTime(t.abs + minutes, info) : ''; });
+    row[tc] = String(row[tc]).replace(TIME, () => { const t = toks[k++]; return t ? formatLike(t.abs + minutes, t, info) : ''; });
     n++;
   });
   return n;
 }
 
-/** 줄글로 쓴 분(10 · -15 · +1:30 · 90분 · 1시간 · 1시간 30분) → 분 (모르면 null) */
+/** 줄글로 쓴 분(10 · -15 · +1:30 · 90분 · 1시간 · 1시간 30분 · 1.5시간 · 1시간 반) → 분 (모르면 null) */
 export function parseMinutes(s) {
   s = String(s || '').normalize('NFKC').replace(/[−–—]/g, '-').replace(/\s+/g, '');   // 전각 숫자 · 빼기 기호(−)도
   const m = /^([+-]?)(\d+):(\d{1,2})$/.exec(s);
   if (m) return (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]);
-  const k = /^([+-]?)(?:(\d+)(?:시간|h))?(?:(\d+)(?:분|m(?:in)?)?)?$/i.exec(s);
-  if (k && (k[2] || k[3])) return (k[1] === '-' ? -1 : 1) * ((+k[2] || 0) * 60 + (+k[3] || 0));
-  return null;
+  const k = /^([+-]?)(?:(\d+(?:\.\d+)?)(?:시간|h))?(?:(\d+)(?:분|m(?:in)?)?|(반))?$/i.exec(s);
+  if (k && (k[2] || k[3])) return (k[1] === '-' ? -1 : 1) * Math.round((+k[2] || 0) * 60 + (k[4] ? 30 : +k[3] || 0));
+  return /^[+-]?(반시간|30분)$/.test(s) ? (s[0] === '-' ? -30 : 30) : null;
 }
 
 /** 행 i 다음에 다음 시간 행 – 끝 행이면 앞 행과 같은 길이로 (“~끝” 꼴), 가운데면 시각 칸을 비운다. 넣은 행 번호 */
@@ -122,7 +141,8 @@ export function addRow(model, i = model.body.length - 1) {
     if (r && r.end != null) {
       const dur = r.start != null && r.end > r.start ? r.end - r.start : 60;
       const both = model.body[i] && info.rows[i].tokens.length >= 2 && !/^~/.test(bare(model.body[i][tc]));
-      row[tc] = (both ? formatTime(r.end, info) : '') + '~' + formatTime(r.end + dur, info);
+      const like = info.rows[i].tokens[info.rows[i].tokens.length - 1];
+      row[tc] = (both ? formatLike(r.end, like, info) : '') + '~' + formatLike(r.end + dur, like, info);
     }
   }
   model.body.splice(i + 1, 0, row);
@@ -137,13 +157,14 @@ export function isDone(model, i, tc = timeColumn(model)) {
 }
 // 칸 전체가 취소선 하나 (“~~가~~ 나 ~~다~~” 는 아니다)
 const DONE = /^~~(?:(?!~~)[\s\S])+~~$/;
-/** 끝낸 일 표시 켜기 · 끄기 (할 일 칸 전체를 ~~ ~~) */
+/** 끝낸 일 표시 켜기 · 끄기 (할 일 칸 전체를 ~~ ~~). 적은 일이 없으면 false */
 export function toggleDone(model, i) {
   const c = taskColumn(model);
   if (c < 0 || !model.body[i]) return false;
   const s = String(model.body[i][c] || '').trim();
+  if (!s) return false;
   // 일부만 그은 칸은 안쪽 ~~ 를 걷고 전체에 – 그대로 감싸면 ~~~~가~~ 나~~ 로 깨진다
-  model.body[i][c] = DONE.test(s) ? s.slice(2, -2) : s ? '~~' + s.replace(/~~/g, '') + '~~' : s;
+  model.body[i][c] = DONE.test(s) ? s.slice(2, -2) : '~~' + s.replace(/~~/g, '') + '~~';
   return true;
 }
 

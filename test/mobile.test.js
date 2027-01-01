@@ -672,13 +672,40 @@ function fakeCapacitor(opts) {
     assert.deepStrictEqual(await m.p.evaluate(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/째 판/.test(w.currentNode.data)) { let e = w.currentNode.parentElement, at = []; for (; e && at.length < 5; e = e.parentElement) at.push(e.id ? '#' + e.id : '.' + e.className); out.push(at.join(' < ')); } return out; }), [], '풀린 글이 화면에 남지 않음');
     await m.p.evaluate(() => fluorite.runCommand('note:history')); await m.p.waitForTimeout(400);
     assert.ok(!(await m.p.isVisible('.history-backdrop')) && (await m.p.$$eval('.notice', (n) => n.map((x) => x.textContent))).some((t) => /잠긴 노트입니다/.test(t)), '잠긴 채로는 기록을 열지 않는다');
+    // 잠금 화면이 떠 있는 동안, 그리고 여는 동안 이름을 바꿔도 비밀번호를 넣으면 열린다
+    const unlock = async (during) => { await m.p.fill('.lock-input', 'pass1234'); await m.p.tap('.lock-card .mod-cta'); if (during) await during(); await m.p.waitForFunction(() => !document.querySelector('.lock-screen:not([hidden])') && /셋째 판/.test(fluorite.editor.getText()), null, { timeout: 15000 }); };
+    await m.p.evaluate(() => fluorite.rename('비밀.md', '숨긴 글.md')); assert.strictEqual(await m.p.textContent('.lock-name'), '숨긴 글'); await unlock();
+    await m.p.evaluate(() => fluorite.runCommand('note:relock')); await unlock(() => m.p.evaluate(() => fluorite.rename('숨긴 글.md', '비밀.md')));
+    await m.p.evaluate(() => fluorite.runCommand('note:relock'));
     await m.p.evaluate(async () => { await fluorite.deletePath('비밀.md', { quiet: true }); fluorite.runCommand('file:trash'); }); await m.p.waitForSelector('#modal .suggestion'); await m.p.waitForTimeout(200);
     const tr = await m.p.textContent('#modal .suggestion'); await m.p.tap('#modal .suggestion'); await m.p.waitForTimeout(300);
     const q = await m.p.evaluate(() => document.querySelector('#modal-question').textContent || document.querySelector('#modal-input').value);
     assert.ok(!/fluorite-lock|[A-Za-z0-9+/]{30}/.test(tr + q) && /잠긴 노트/.test(q), '휴지통에 암호문이 보이지 않음: ' + tr + ' | ' + q);
     assert.deepStrictEqual(m.errs, []);
     await m.ctx.close();
-    ok('뒤로 단추: 기록 · 공부 기록 · 손글씨 · 빠른 메모 · 비밀번호 창 · 설정 · 그래프 · 찾기를 차례로 닫음 / 잠금 노트의 기록은 열어 둔 동안에만 풀어서 보이고 되돌린 뒤에도 암호문으로 저장');
+    ok('뒤로 단추: 기록 · 공부 기록 · 손글씨 · 빠른 메모 · 비밀번호 창 · 설정 · 그래프 · 찾기를 차례로 닫음 / 잠금 노트의 기록은 열어 둔 동안에만 풀어서 보이고 되돌린 뒤에도 암호문으로 저장, 잠금 화면에서 이름을 바꿔도 열림');
+  }
+
+  // 23. 알림이 누를 것을 가리지 않는다 – 메뉴는 알림 위에, 창을 열면 그 전의 알림은 비킴, 누르면 바로 치움, 쌓이지 않음
+  {
+    const m = await page(), shown = () => m.p.$$eval('#notices .notice:not(.is-leaving)', (l) => l.filter((n) => n.offsetParent).map((n) => n.textContent));
+    await m.p.evaluate(async () => { await fluorite.createFile('과목/수학.md', '가'); await fluorite.createFile('과목/물리.md', '[[수학]]'); fluorite.open('과목/물리.md'); });
+    await m.p.evaluate(async () => { fluorite.runCommand('pane:side-open'); await fluorite.rename('과목/수학.md', '과목/미적분.md'); fluorite.runCommand('note:save'); }); await m.p.waitForTimeout(400);
+    assert.ok((await shown()).length === 2, '휴대폰에서는 두 개까지: ' + JSON.stringify(await shown()));
+    await m.p.evaluate(() => { if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); }); await m.p.waitForTimeout(350);
+    await m.p.evaluate(() => { const r = document.querySelector('#tree .is-folder[data-folder="과목"]'), b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 4 })); }); await m.p.waitForTimeout(250);
+    const under = await m.p.$$eval('#menu .menu-item', (l) => l.filter((x) => { const b = x.getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !e || !e.closest('#menu'); }).map((x) => x.textContent));
+    assert.ok((await shown()).length && !under.length, '알림에 가린 메뉴: ' + JSON.stringify([under, await shown()]));
+    await fire(m.p, 'backButton'); await m.p.waitForTimeout(600);
+    await m.p.evaluate(() => fluorite.runCommand('switcher:open')); await m.p.waitForTimeout(200);
+    assert.deepStrictEqual(await shown(), [], '창을 열면 비킨다');
+    await fire(m.p, 'backButton'); await m.p.waitForTimeout(250);
+    await m.p.evaluate(() => fluorite.runCommand('pane:side-open')); await m.p.waitForTimeout(150); const n0 = (await shown()).length;
+    assert.ok(n0 >= 1, '닫으면 다시'); await m.p.tap('#notices .notice:last-child'); await m.p.waitForTimeout(300);
+    assert.strictEqual((await shown()).length, n0 - 1, '누르면 바로 치운다');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('알림: 메뉴를 가리지 않음, 창을 열면 비킴, 누르면 치움, 두 개까지만');
   }
 
   console.log('  페이지 오류 없음');

@@ -257,8 +257,12 @@
   const REV_KEY = 'fluorite.rev';
   class WebVault {
     constructor() { this.kind = 'local'; this.web = true; this.name = 'Fluorite 보관함'; this.assets = new Map(); this.rev = store.get(REV_KEY, ''); }
-    changedElsewhere() { return store.get(REV_KEY, '') !== this.rev; }
-    touch() { this.rev = Date.now() + '-' + Math.random().toString(36).slice(2, 8); store.set(REV_KEY, this.rev); }
+    // missed: 다른 탭이 바꿨는데 아직 다시 읽지 않았다 – 이 탭도 저장하면 표시가 덮여, 표시만 견주면 다른 탭에서 바꾼 것을 끝내 보지 못했다
+    changedElsewhere() { return this.missed || store.get(REV_KEY, '') !== this.rev; }
+    touch() {
+      if (store.get(REV_KEY, '') !== this.rev) this.missed = true;
+      this.rev = Date.now() + '-' + Math.random().toString(36).slice(2, 8); store.set(REV_KEY, this.rev);
+    }
     async load() {
       // 처음: 예전 브라우저 보관함(localStorage)이 있으면 옮기고, 없으면 안내 노트를 넣는다
       const old = store.get('fluorite.vault', null);
@@ -269,7 +273,10 @@
       return this.scan();
     }
     async scan() {
-      this.rev = store.get(REV_KEY, '');
+      this.rev = store.get(REV_KEY, ''); this.missed = false;
+      try { return await this.readAll(); } catch (e) { this.missed = true; throw e; }
+    }
+    async readAll() {
       const [keys, recs] = await idb.run('notes', 'readonly', (os) => Promise.all([idb.req(os.getAllKeys()), idb.req(os.getAll())]));
       const [names, blobs] = await idb.run('assets', 'readonly', (os) => Promise.all([idb.req(os.getAllKeys()), idb.req(os.getAll())]));
       return {
@@ -1160,7 +1167,7 @@
   }
   // 합칠 수 없는 글은 “(충돌 날짜)” 사본으로 – 이미 같은 사본이 있으면 또 만들지 않는다
   async function keepOther(path, text) {
-    const stem = path.replace(NOTE_RE, '') + ' (충돌 ';
+    const stem = FluoriteSync.conflictStem(path) + ' (충돌 ';
     let copy = null;
     for (const [p, g] of files) if (p.startsWith(stem) && g.content === text) copy = p;
     if (!copy) { copy = FluoriteSync.conflictName(path, hasPathCI); await createFile(copy, text); }
@@ -1212,6 +1219,7 @@
     }
     editor.rename(from, to);
     if (unlocked.has(from)) { unlocked.set(to, unlocked.get(from)); unlocked.get(to).path = to; unlocked.delete(from); }
+    if (lockEl && lockEl.dataset.path === from) { lockEl.dataset.path = to; lockEl.querySelector('.lock-name').textContent = baseName(to); }        // 떠 있는 잠금 화면도 새 이름의 노트를 연다
     if (sideEditor) sideEditor.rename(from, to);
     if (sideState && sideState.path === from) { sideState.path = to; saveSide(); }
     noteHistory.rename(from, to);
@@ -5303,7 +5311,7 @@
     return { model: t, row: t.row >= 2 ? t.row - 2 : null, apply: (fn) => run('tableEdit', fn) };
   }
   function askMinutes(title, then) {
-    ask(title + '  (예: 10 · -15 · 1:30 · 1시간)', '10', (v) => {
+    ask(title + '  (예: 10 · -15 · 1:30 · 1.5시간)', '10', (v) => {
       const n = PL().parseMinutes(v);
       if (n == null || !n) { notice('분을 알아보지 못했습니다. 10 · -15 · 1:30 처럼 쓰세요.', 3500); return; }
       then(n);
@@ -5319,7 +5327,7 @@
         let at = null;
         t.apply((m) => { at = P.addRow(m, row == null ? m.body.length - 1 : row); }, t.grid ? { r: (row == null ? t.model.body.length : row + 1) + 1, c: Math.max(0, P.taskColumn(t.model)), caret: 'end' } : undefined);
       } },
-      row != null && { title: done ? '끝낸 일 표시 지우기' : '끝낸 일로 표시 (취소선)', icon: 'check', run: () => t.apply((m) => { P.toggleDone(m, row); }) },
+      row != null && { title: done ? '끝낸 일 표시 지우기' : '끝낸 일로 표시 (취소선)', icon: 'check', run: () => { let ok = true; t.apply((m) => { ok = P.toggleDone(m, row); }); if (!ok) notice('이 행에는 적은 일이 없습니다. 할 일을 적은 뒤에 표시하세요.', 3000); } },
       { title: '시간 요약', icon: 'chart', run: () => plannerSummary(t.model) }
     ].filter(Boolean);
   }
@@ -5831,7 +5839,11 @@
   window.addEventListener('focus', rescan);
   // 브라우저 보관함: 다른 탭에서 고치면 곧바로
   let elsewhereT = 0;
-  window.addEventListener('storage', (e) => { if (e.key === REV_KEY || e.key === 'fluorite.vault') { clearTimeout(elsewhereT); elsewhereT = setTimeout(rescan, 250); } });
+  window.addEventListener('storage', (e) => {
+    if (e.key !== REV_KEY && e.key !== 'fluorite.vault') return;
+    if (vault.web) vault.missed = true;
+    clearTimeout(elsewhereT); elsewhereT = setTimeout(rescan, 250);
+  });
 
   /* 안내 노트 – 앱이 업데이트되면 새 판으로 */
   function textHash(text) {
@@ -6321,7 +6333,7 @@
     const names = (list) => list.slice(0, 3).map(baseName).join(', ') + (list.length > 3 ? ' …' : '');
     const parts = [[r.down, '받음'], [r.up, '올림'], [r.moved, '이름 바꿈'], [r.merged.length, '합침'], [r.removedLocal, '지움(휴지통)'], [r.removedRemote, '저장소에서 지움']].filter(([n]) => n).map(([n, t]) => t + ' ' + n);
     if (r.conflicts.length) {
-      const p = r.conflicts[0], stem = p.replace(/\.\w+$/, '') + ' (충돌 ', copy = Array.from(files.keys()).filter((k) => k.startsWith(stem)).sort().pop();
+      const p = r.conflicts[0], stem = FluoriteSync.conflictStem(p) + ' (충돌 ', copy = Array.from(files.keys()).filter((k) => k.startsWith(stem)).sort().pop();
       notice('양쪽에서 같은 곳을 고친 파일 ' + r.conflicts.length + '개는 두 판을 모두 남겼습니다 (“(충돌 …)” 사본): ' + names(r.conflicts), 9000,
         files.has(p) && copy ? { label: '견줘 보기', run: () => { open(p); if (window.innerWidth < 700) open(copy); else openSide(copy); } } : undefined);
     } else if (syncLoud || r.down || r.removedLocal || r.merged.length) notice(parts.length ? '동기화했습니다: ' + parts.join(' · ') : '이미 맞춰져 있습니다.', 3000);       // 저절로 올리기만 한 것은 알리지 않는다
@@ -6451,7 +6463,7 @@
   }
   function openSide(path, mode) {
     if (!path || !files.has(path)) return;
-    if (window.innerWidth < 700) { notice('화면이 좁아 나란히 볼 수 없습니다. 가로로 돌리거나 더 넓은 화면에서 쓰세요.', 4000); return; }
+    if (tooNarrow()) return;
     sideState = { path, mode: mode || (sideState && sideState.mode) || 'edit' };
     saveSide(); renderSide();
   }
@@ -6464,7 +6476,13 @@
     open(next);
     renderSide();
   }
+  function tooNarrow() {
+    if (window.innerWidth >= 700) return false;
+    notice('화면이 좁아 나란히 볼 수 없습니다. 가로로 돌리거나 더 넓은 화면에서 쓰세요.', 4000);
+    return true;
+  }
   function pickSide() {
+    if (tooNarrow()) return;                 // 노트를 고른 뒤가 아니라 고르기 전에 알린다
     modal.open({
       placeholder: '옆에 열 노트…',
       emptyText: '노트가 없습니다.',
@@ -6480,6 +6498,7 @@
    * ------------------------------------------------------------------ */
   var unlocked = new Map();       // 경로 → { plain, ctx, f, path, dirty, job, timer }   (var: 위쪽 함수들이 먼저 불러도 되게)
   var sideEditor = null;          // 화면 나누기의 두 번째 편집기 (아래에서 만든다)
+  var lockEl = null;              // 잠금 화면 (showLockScreen)
   function isLockedNote(path) { const f = files.get(path); return !!(f && window.FluoriteLock && FluoriteLock.isLocked(f.content)); }
   // 화면에 보일 노트 글 (열어 둔 잠금 노트는 평문, 그 밖에는 파일 내용)
   function noteText(path) { const u = unlocked.get(path); if (u) return u.plain; const f = files.get(path); return f ? f.content : ''; }
@@ -6609,7 +6628,6 @@
     else if (hiddenAt && Date.now() - hiddenAt > 5 * 60000) relockAll(true);
   });
   // 잠금 화면 (노트 자리에)
-  let lockEl = null;
   function showLockScreen(path) {
     if (!lockEl) {
       lockEl = document.createElement('div');
@@ -6620,13 +6638,14 @@
       el.view.appendChild(lockEl);
       lockEl.querySelector('form').addEventListener('submit', async (e) => {
         e.preventDefault();
-        const p = lockEl.dataset.path, inp = lockEl.querySelector('.lock-input'), err = lockEl.querySelector('.lock-err');
-        if (!files.has(p) || !inp.value) return;
+        const f = files.get(lockEl.dataset.path), inp = lockEl.querySelector('.lock-input'), err = lockEl.querySelector('.lock-err');
+        if (!f || !inp.value) return;
         err.textContent = '여는 중…';
         try {
           let text, got;
-          do { text = files.get(p).content; got = await FluoriteLock.unlock(text, inp.value); } while (files.has(p) && files.get(p).content !== text);      // 푸는 동안 동기화로 바뀌었으면 새 글을 다시 푼다
-          if (!files.has(p)) return;
+          do { text = f.content; got = await FluoriteLock.unlock(text, inp.value); } while (f.content !== text);      // 푸는 동안 동기화로 바뀌었으면 새 글을 다시 푼다
+          const p = (Array.from(files).find(([, g]) => g === f) || [])[0];        // 푸는 동안 이름을 바꿨을 수 있다
+          if (p == null) return;
           keepOpen(p, got.plain, got.ctx);
           inp.value = ''; err.textContent = '';
           editor.forget(p);
@@ -6635,6 +6654,7 @@
         } catch (ex) { err.textContent = ex.message; inp.select(); }
       });
     }
+    if (lockEl.dataset.path !== path) lockEl.querySelector('.lock-input').value = '';        // 다른 노트에 넣던 비밀번호를 남기지 않는다
     lockEl.dataset.path = path;
     lockEl.querySelector('.lock-name').textContent = baseName(path);
     lockEl.querySelector('.lock-err').textContent = '';

@@ -80,8 +80,10 @@
     const z = (n) => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + z(d.getMinutes());
   }
+  // 사본의 사본도 “노트 (충돌 …)” 하나로 – “노트 (충돌 …) (충돌 …)” 처럼 길어지지 않게
+  const conflictStem = (path) => path.replace(/\.\w+$/, '').replace(/ \(충돌 [^()]*\)$/, '');
   function conflictName(path, taken) {
-    const dot = path.lastIndexOf('.'), stem = path.slice(0, dot), ext = path.slice(dot), at = stamp(new Date());
+    const stem = conflictStem(path), ext = path.slice(path.lastIndexOf('.')), at = stamp(new Date());
     let name = stem + ' (충돌 ' + at + ')' + ext;
     for (let n = 2; taken(name); n++) name = stem + ' (충돌 ' + at + ' ' + n + ')' + ext;
     return name;
@@ -435,7 +437,7 @@
     const drop = [];                                                 // 저장소에서 뺄 열쇠 (대소문자만 다른 같은 이름)
     // 저장소 판을 “(충돌 날짜)” 사본으로 이 기기에 두고 저장소에도 올린다. 두었으면 true
     const keepCopy = async (k, data) => {
-      const note = isNote(k), sha = note ? await blobSha(enc.encode(data)) : remote.get(k), stem = low(pathOf(k)).replace(/\.\w+$/, '') + ' (충돌 ';
+      const note = isNote(k), sha = note ? await blobSha(enc.encode(data)) : remote.get(k), stem = low(conflictStem(pathOf(k))) + ' (충돌 ';
       for (const [q, p] of here) if (low(p).startsWith(stem) && L.get(q) === sha) return true;        // 같은 사본이 이미 있다
       const q = conflictName(k, taken), p = toHere(q);
       names.set(low(q), q);
@@ -585,5 +587,5 @@
     saveState();
   }
 
-  return { run, blobSha, conflictName, retryAfter, patience };
+  return { run, blobSha, conflictName, conflictStem, retryAfter, patience };
 });

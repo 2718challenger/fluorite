@@ -33,6 +33,14 @@ eq(M.merge3('- 09:00 가\n', '- 09:00 가\n- 09:12 PC\n', '- 09:00 가\n- 09:10 
 eq(M.merge3('가', '가\nPC', '가\n휴대폰').text, '가\n휴대폰\nPC', '끝 줄바꿈이 없어도');
 eq(M.merge3('', 'PC', '휴대폰'), { clean: false, text: null }, '빈 노트에 서로 다른 첫 줄은 합치지 않는다 (빈 줄 하나를 서로 다르게 고친 것)');
 eq(M.merge3('가\n나\n', '가\n같이 넣음\nPC 만\n나\n', '가\n같이 넣음\n나\n').text, '가\n같이 넣음\nPC 만\n나\n', '똑같이 넣은 줄은 한 번만');
+// 2-1) 먼저 합친 글을 옛 기준 글로 다시 합쳐도 그대로 – 같은 줄이 두 번 들어가지 않는다
+eq(M.merge3('파\n하\n', '파\n새 줄\n하\n', '파 고침\n새 줄\n하\n').text, '파 고침\n새 줄\n하\n', '윗줄도 고친 쪽에 이미 들어 있다');
+eq(M.merge3('파\n하\n', '파\n새 줄\n이어서\n하\n', '파 고침\n새 줄\n하\n').text, '파 고침\n새 줄\n이어서\n하\n', '함께 넣은 줄은 한 번, 한쪽만 넣은 줄은 그대로');
+eq(M.merge3('마\n마\n마\n끝', '마 1\n마\n마\n끝', '마 1\n마\n마\n끝 2').text, '마 1\n마\n마\n끝 2', '같은 줄이 여럿이어도');
+// 2-2) 같은 줄이 여럿일 때 서로 다른 것을 고쳤으면 둘 다 (이미 들어 있는 것으로 보지 않는다)
+eq(M.merge3('- [ ] 물\n- [ ] 물\n', '- [x] 물\n- [ ] 물\n', '- [ ] 물\n- [x] 물\n').text, '- [x] 물\n- [x] 물\n', '똑같은 할 일 둘을 하나씩');
+eq(M.merge3('월\n화\n', '월\n커피\n화\n', '월\n화\n커피\n').text, '월\n커피\n화\n커피\n', '같은 줄을 다른 자리에');
+eq(M.merge3('앞\n\n뒤\n', '앞\n\n피시 문단\n\n뒤\n', '앞\n\n폰 문단\n\n뒤\n').text, '앞\n\n폰 문단\n\n피시 문단\n\n뒤\n', '빈 줄로 나눈 두 문단이 붙지 않는다');
 // 3) 같은 줄을 서로 다르게 고치면 합치지 않는다
 eq(M.merge3(todo, todo.replace('숙제', '수학 숙제'), todo.replace('숙제', '영어 숙제')), { clean: false, text: null }, '같은 줄');
 eq(M.merge3('가\n나\n다\n', '가\n다\n', '가\n나 고침\n다\n'), { clean: false, text: null }, '한쪽은 지우고 한쪽은 고침');
@@ -106,5 +114,54 @@ for (let i = 0; i < 3000; i++) {
   assert.deepStrictEqual(M.merge3(L.join('\n'), O.join('\n'), T.join('\n')), { clean: true, text: W.join('\n') });
 }
 n += 3000;
+// 아래 둘은 같은 줄이 많은 글이라 위의 씨앗 셈으로는 고르게 섞이지 않는다
+let seed2 = 7;
+const pick = (k) => { seed2 = (seed2 + 0x6D2B79F5) | 0; let z = Math.imul(seed2 ^ (seed2 >>> 15), 1 | seed2); z = (z + Math.imul(z ^ (z >>> 7), 61 | z)) ^ z; return ((z ^ (z >>> 14)) >>> 0) % k; };
+const few = ['가', '나', '', '- [ ] 일', '- [x] 일', '| 물 |  |'];
+const count = (lines) => lines.reduce((m, l) => m.set(l, (m.get(l) || 0) + 1), new Map());
+// 10) 무작위: 이미 합친 글을 옛 기준 글로 다시 합쳐도 새로 쓴 줄이 두 번 들어가거나 빠지지 않는다 – 다른 탭 · 기기가 늦게 알아챘을 때
+{
+  let fresh = 0, first = 0, again = 0, same = 0;
+  const edit = (L0) => {
+    const L = L0.slice();
+    for (let k = 1 + pick(3); k > 0; k--) {
+      const i = pick(L.length + 1), r = pick(4);
+      if (r === 0 && i < L.length) L[i] += ' 글' + ++fresh;
+      else if (r === 1) L.splice(i, 0, '줄' + ++fresh);
+      else if (r === 2) L.splice(i, 0, '줄' + ++fresh, '줄' + ++fresh);
+      else if (i < L.length && L.length > 2) L.splice(i, 1);
+    }
+    return L;
+  };
+  for (let i = 0; i < 12000; i++) {
+    const B = Array.from({ length: 3 + pick(6) }, () => few[pick(few.length)]), O = edit(B), T = edit(B);
+    const base = B.join('\n'), ours = O.join('\n'), m = M.merge3(base, ours, T.join('\n'));
+    if (!m.clean) continue;
+    first++;
+    const fine = (text, what) => { const have = count(text.split('\n')); for (const l of O.concat(T)) if (/[글줄]\d/.test(l)) assert.strictEqual(have.get(l), 1, what + ' ' + JSON.stringify({ base, ours, theirs: T.join('\n'), text, l })); };
+    fine(m.text, '처음 합침');
+    for (const r of [M.merge3(base, ours, m.text), M.merge3(base, m.text, ours)]) { if (r.clean) { fine(r.text, '다시 합침'); again++; if (r.text === m.text) same++; } }
+  }
+  ok(first > 6000 && again > first * 1.9 && same > again * 0.99, `처음 ${first} · 다시 ${again} · 그대로 ${same}`);
+  n += first + again;
+}
+// 11) 무작위: 같은 줄이 많은 글에서 떨어진 곳을 고쳐도 반드시 합쳐지고, 아무도 지우지 않은 줄은 빠지지 않는다
+{
+  let exact = 0;
+  for (let i = 0; i < 8000; i++) {
+    const L = Array.from({ length: 6 + pick(8) }, () => few[pick(few.length)]), mid = 2 + pick(L.length - 4);
+    const plan = (lo, hi, tag) => Array.from({ length: 1 + pick(2) }, () => [lo + pick(Math.max(1, hi - lo)), pick(4), pick(3) ? tag + pick(1e6) : few[pick(few.length)]]).sort((x, y) => y[0] - x[0]);
+    const run = (lines, list) => { const R = lines.slice(); for (const [k, r, w] of list) { if (r === 0) R.splice(k, 0, w); else if (r === 1) R[k] = w; else if (r === 2) R[k] += '!' + w; else R.splice(k, 1); } return R; };
+    const a = plan(0, mid - 1, '피'), b = plan(mid + 1, L.length, '폰'), O = run(L, a), T = run(L, b), W = run(T, a), swap = pick(2);
+    const r = M.merge3(L.join('\n'), (swap ? T : O).join('\n'), (swap ? O : T).join('\n')), why = JSON.stringify({ L, O, T, W, got: r.text && r.text.split('\n') });
+    assert.ok(r.clean, why);
+    if (r.text === W.join('\n')) { exact++; continue; }
+    // 둘이 똑같은 줄을 하나씩 지웠으면 같은 것을 지웠는지 알 수 없다 – 그때는 남기는 쪽으로
+    const have = count(r.text.split('\n'));
+    for (const [l, c] of count(W)) assert.ok((have.get(l) || 0) >= c, l + ' 빠짐 ' + why);
+  }
+  ok(exact > 7950, '그대로 ' + exact);
+  n += 8000;
+}
 
 console.log(`[글 합치기]         ${n}개 테스트 통과`);
