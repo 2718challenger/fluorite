@@ -1971,7 +1971,7 @@
     if (pdfLibP) return pdfLibP;
     const add = (src) => new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = src; s.onload = res; s.onerror = () => rej(new Error('앱 파일 ' + src.split('/').pop() + ' 를 읽지 못했습니다'));
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error('앱 파일을 읽지 못했습니다: ' + src.split('/').pop()));
       document.head.appendChild(s);
     });
     const css = document.createElement('link');
@@ -2327,7 +2327,10 @@
   }
   function openPdfPicker() {
     const list = Array.from((vault.assets || new Map()).keys()).filter((p) => PDF_RE.test(p)).sort((a, z) => a.localeCompare(z, 'ko'));
-    if (!list.length) { notice('보관함에 PDF 가 없습니다. PDF 파일을 노트에 끌어다 놓으면 첨부됩니다.', 5000); return; }
+    if (!list.length) {
+      notice('보관함에 PDF 가 없습니다. “그림 · 파일 넣기…” 로 노트에 넣' + (touchScreen() ? '' : '거나 노트로 끌어다 놓') + '으면 여기에서 열 수 있습니다.', 7000, current ? { label: 'PDF 넣기', run: () => runCommand('file:attach') } : undefined);
+      return;
+    }
     modal.open({
       placeholder: '열 PDF 고르기…',
       emptyText: '맞는 PDF 가 없습니다.',
@@ -4118,8 +4121,10 @@
     else { list.push(heading ? { path: p, heading } : { path: p }); notice('북마크에 넣었습니다: ' + baseName(p) + (heading ? ' › ' + heading : ''), 1800); }
     setBookmarks(list);
   }
+  // 읽기 보기에는 커서가 없다 – 화면 맨 위에 있는 제목으로 (아직 제목 앞이면 첫 제목)
   function headingAtCursor() {
-    if (!current || !canEdit()) return null;
+    if (!current) return null;
+    if (!canEdit()) { const list = headingsOf(current), top = previewLineAtTop(el.preview, el.previewPane); return list.filter((o) => o.line <= top + 1).pop() || list[0] || null; }
     const st = ed().view.state, line = st.doc.lineAt(st.selection.main.head).number - 1;
     let h = null;
     for (const o of headingsOf(edPath())) if (o.line <= line) h = o;
@@ -4660,7 +4665,7 @@
     C('view:outgoing', '보기', '나가는 링크 보기', () => showRight('outgoing'), { icon: 'link-out', keywords: 'outgoing links' }),
     C('view:bookmarks', '보기', '북마크 보기', () => showRight('bookmarks'), { icon: 'bookmark', keywords: 'bookmarks starred' }),
     C('bookmark:toggle', '북마크', '현재 노트 북마크 넣기/지우기', () => toggleBookmark(current), { when: () => !!current, icon: 'bookmark', keywords: 'bookmark star 즐겨찾기 별표 고정' }),
-    C('bookmark:heading', '북마크', '커서가 있는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice('커서 위에 제목(#)이 없습니다.', 2000); return; } toggleBookmark(edPath(), hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
+    C('bookmark:heading', '북마크', '지금 보는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice(canEdit() ? '커서 위에 제목(#)이 없습니다.' : '이 노트에는 제목(#)이 없습니다.', 2500); return; } toggleBookmark(canEdit() ? edPath() : current, hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
     C('bookmark:list', '북마크', '북마크 목록', openBookmarkList, { icon: 'bookmark', keywords: 'bookmarks list 즐겨찾기' }),
     C('template:insert', '노트', '템플릿 넣기', openTemplates, { when: () => !!current, icon: 'template', keywords: 'template insert 템플릿 양식' }),
     C('app:toggle-left-sidebar', '보기', '왼쪽 사이드바 열기/닫기', () => { settings.left = !settings.left; saveSettings(); renderView(); }, { icon: 'panel-left', keywords: 'left sidebar' }),
@@ -4684,7 +4689,7 @@
     C('tab:split-open', '탭', '현재 노트를 새 탭에서 열기', () => newTab(current), { when: () => !!current, keywords: 'duplicate tab' }),
     C('nav:back', '탐색', '뒤로', back, { hotkey: 'Alt+ArrowLeft', icon: 'arrow-left', keywords: 'back' }),
     C('nav:forward', '탐색', '앞으로', forward, { hotkey: 'Alt+ArrowRight', icon: 'arrow-right', keywords: 'forward' }),
-    C('nav:random', '탐색', '무작위 노트 열기', () => { const a = Array.from(files.keys()); if (a.length) open(a[Math.floor(Math.random() * a.length)]); }, { keywords: 'random' }),
+    C('nav:random', '탐색', '무작위 노트 열기', () => { const a = Array.from(files.keys()).filter((p) => p !== current); if (a.length) open(a[Math.floor(Math.random() * a.length)]); else notice('열 다른 노트가 없습니다.', 2500); }, { keywords: 'random 랜덤 아무 노트 우연' }),
     C('explorer:collapse', '탐색', '파일 탐색기 모두 접기', collapseAll, { icon: 'collapse', keywords: 'collapse folders' }),
     C('explorer:reveal', '탐색', '파일 탐색기에서 현재 노트 보기', reveal, { when: () => !!current, keywords: 'reveal' }),
     C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list 해시태그 꼬리표' }),
@@ -5188,12 +5193,12 @@
     const src = current;
     if (isLockedNote(src)) { notice('잠긴 노트는 합칠 수 없습니다. 먼저 “잠금 풀기” 를 하세요.', 4000); return; }        // 암호화한 글이 평문으로 나가거나, 평문이 암호문 뒤에 붙는다
     modal.open({
-      placeholder: '“' + baseName(src) + '” 를 어느 노트 끝에 합칠까요?',
+      placeholder: josa('“' + baseName(src) + '”', '을') + ' 어느 노트 끝에 합칠까요?',
       emptyText: '합칠 다른 노트가 없습니다.',
       help: [['↑ ↓', '이동'], ['↵', '고르기'], ['esc', '닫기']],
       items: (q) => recentPaths().filter((p) => p !== src && !isLockedNote(p) && (!q.trim() || fuzzy(q, baseName(p)))).slice(0, 60).map((p) => ({
         html: esc(baseName(p)), note: folderOf(p) ? esc(folderOf(p)) + ' /' : '', icon: 'file',
-        run: () => setTimeout(() => confirmAsk('“' + baseName(src) + '” 의 내용을 “' + baseName(p) + '” 끝에 붙이고 “' + baseName(src) + '” 는 지울까요? 이 노트를 가리키던 링크도 바꿉니다.', '합치기', () => mergeNotes(src, p)), 0)
+        run: () => setTimeout(() => confirmAsk('“' + baseName(src) + '” 의 내용을 “' + baseName(p) + '” 끝에 붙이고 ' + josa('“' + baseName(src) + '”', '은') + ' 지울까요? 이 노트를 가리키던 링크도 바꿉니다.', '합치기', () => mergeNotes(src, p)), 0)
       }))
     });
   }
@@ -5230,10 +5235,10 @@
       });
       if (next !== text) setNoteText(p, next);
     }
-    if (!(await flushAll())) { notice('합친 글을 아직 저장하지 못해 “' + baseName(src) + '” 는 지우지 않았습니다.', 6000); return; }
+    if (!(await flushAll())) { notice('합친 글을 아직 저장하지 못해 ' + josa('“' + baseName(src) + '”', '은') + ' 지우지 않았습니다.', 6000); return; }
     await deletePath(src, { quiet: true });
     open(dst);
-    notice('“' + baseName(src) + '” 를 “' + newName + '” 에 합쳤습니다.' + (relinked ? ' 링크 ' + relinked + '개를 바꿨습니다.' : ''), 3500);
+    notice(josa('“' + baseName(src) + '”', '을') + ' “' + newName + '” 노트에 합쳤습니다.' + (relinked ? ' 링크 ' + relinked + '개를 바꿨습니다.' : ''), 3500);
   }
 
   /* 코나미 커맨드 – 그래프 보기나 설정 창에서 ↑ ↑ ↓ ↓ ← → ← → B A : 8비트 모드 켜고 끄기 (숨은 기능)
@@ -5374,7 +5379,7 @@
       settings.left = true; saveSettings();
       renderView(); renderTree();
       revealFolder(folder);
-      notice('폴더 “' + folder + '”를 만들었습니다. 노트를 끌어다 놓거나 ' + (touchScreen() ? '길게 눌러' : '오른쪽 클릭') + ' → 이 폴더에 새 노트.', 5000);
+      notice('폴더 “' + folder + '”를 만들었습니다. ' + (touchScreen() ? '길게 누르면 이 폴더에 새 노트를 만들 수 있습니다.' : '노트를 끌어다 놓거나, 오른쪽 클릭 → 이 폴더에 새 노트.'), 5000);
     }, {
       hint: (parent ? '“' + parent + '” 안에 만듭니다. ' : '') + '“위/아래” 처럼 / 를 쓰면 하위 폴더까지 만듭니다.',
       check: (v) => {
@@ -6276,24 +6281,12 @@
 
   /* 내보내기 */
   function download(name, text, type) {
-    const sh = webShare(name, text, type);
-    if (sh) { sh.catch((e) => { if (!e || e.name !== 'AbortError') anchorSave(name, new Blob([text], { type })); }); return; }
-    if (mobile && vault.kind === 'mobile') {
-      const rel = '내보내기/' + name;
-      vault.write(rel, text).then(() => notice('저장했습니다: ' + vault.where + '/' + rel, 5000), (e) => notice('저장하지 못했습니다: ' + errText(e), 6000));
-      return;
-    }
-    if (native) {
-      native.saveFile(name, text).then((saved) => { if (saved) notice('저장했습니다: ' + saved); }).catch((e) => notice('저장하지 못했습니다: ' + errText(e), 6000));
-      return;
-    }
-    const blob = new Blob([text], { type });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    const sh = webShare(name, text, type), done = (where) => notice('저장했습니다: ' + (where || name), 5000), failed = (e) => notice('저장하지 못했습니다: ' + errText(e), 6000);
+    const save = () => { anchorSave(name, new Blob([text], { type })); done(); };
+    if (sh) sh.then(() => done(), (e) => { if (!e || e.name !== 'AbortError') save(); });
+    else if (mobile && vault.kind === 'mobile') { const rel = '내보내기/' + name; vault.write(rel, text).then(() => done(vault.where + '/' + rel), failed); }
+    else if (native) native.saveFile(name, text).then((saved) => { if (saved) done(saved); }).catch(failed);
+    else save();
   }
   let katexCssLoad = null;
   function loadKatexCss() {
@@ -7220,8 +7213,20 @@
       drawn.innerHTML = FluoriteSyntax.renderTex(tex, false) || '';
       script = FluoriteHwp.equationScript(tex, drawn).trim();
     } catch (e) { notice('한글 수식으로 바꾸지 못했습니다: ' + errText(e), 5000); return; }
-    (navigator.clipboard ? navigator.clipboard.writeText(script) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
-      .then(() => notice('한글 수식을 복사했습니다: ' + script, 5000), (e) => notice(errText(e)));
+    copyText(script).then(() => notice('한글 수식을 복사했습니다: ' + script, 5000), (e) => notice(e.message));
+  }
+  // 글을 클립보드에. 브라우저가 클립보드 기능을 막거나 모르면 예전 방식(숨은 칸을 골라 복사)으로
+  function copyText(text) {
+    const old = () => {
+      const was = document.activeElement, t = h('textarea', { readonly: 'readonly', 'aria-hidden': 'true', style: 'position:fixed;top:0;left:0;opacity:0' });
+      t.value = text; document.body.appendChild(t); t.focus({ preventScroll: true }); t.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { /* 막힘 */ }
+      t.remove();
+      if (was && was.focus) was.focus({ preventScroll: true });
+      if (!ok) throw new Error('브라우저가 복사를 막아 클립보드에 넣지 못했습니다');
+    };
+    return navigator.clipboard ? navigator.clipboard.writeText(text).catch(old) : new Promise((res) => { old(); res(); });
   }
   // 아이폰 홈 화면 앱에서는 a[download] 가 잘 안 되므로 공유 시트(파일에 저장 등)를 먼저 쓴다
   function webShare(name, data, type) {
@@ -7259,9 +7264,8 @@
   function copyHTML() {
     const html = sanitize(mdExport.render(noteText(current), { resolve, embed: renderEmbed })), whole = embedAssets(html), clip = navigator.clipboard;
     // 그림을 읽는 동안 기다리면 Safari 는 복사를 막는다 – 그림이 없으면 바로, 있으면 나중에 채우는 항목으로
-    (!clip ? Promise.reject(new Error('클립보드를 쓸 수 없습니다')) : !/data-asset=/.test(html) ? clip.writeText(html)
-      : window.ClipboardItem && IS_IOS ? clip.write([new ClipboardItem({ 'text/plain': whole.then((h) => new Blob([h], { type: 'text/plain' })) })]) : whole.then((h) => clip.writeText(h)))
-      .then(() => notice('HTML 을 클립보드에 복사했습니다.'), (e) => notice(errText(e)));
+    (!/data-asset=/.test(html) ? copyText(html) : clip && window.ClipboardItem && IS_IOS ? clip.write([new ClipboardItem({ 'text/plain': whole.then((h) => new Blob([h], { type: 'text/plain' })) })]) : whole.then(copyText))
+      .then(() => notice('HTML 을 클립보드에 복사했습니다.'), (e) => notice('HTML 을 복사하지 못했습니다: ' + e.message, 5000));
   }
   async function printNote() {
     const was = settings.mode, path = current, until = Date.now() + 6000, wait = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -7679,7 +7683,7 @@
       setMUpdate({ state: 'available', version, url: apk.browser_download_url, name: apk.name, size: apk.size || 0 });
       const conn = navigator.connection || {};
       if (manual || (settings.autoUpdate !== false && !conn.saveData)) await downloadMobileUpdate();
-      else notice('새 버전 ' + version + ' 이 있습니다 (' + Math.round(mUpdate.size / 1048576) + ' MB).', 12000, { label: '내려받기', run: () => downloadMobileUpdate() });
+      else notice('새 버전 ' + josa(version, '이') + ' 있습니다 (' + Math.round(mUpdate.size / 1048576) + ' MB).', 12000, { label: '내려받기', run: () => downloadMobileUpdate() });
     } catch (e) {
       setMUpdate({ state: 'error', message: (e && e.message) || String(e) });
       if (manual) notice('업데이트를 확인하지 못했습니다: ' + mUpdate.message, 5000);
@@ -7708,7 +7712,7 @@
     }
   }
   function offerMobileInstall() {
-    notice('새 버전 ' + mUpdate.version + ' 을 받았습니다.', 15000, { label: '설치', run: () => installMobileUpdate() });
+    notice('새 버전 ' + josa(mUpdate.version, '을') + ' 받았습니다.', 15000, { label: '설치', run: () => installMobileUpdate() });
   }
   async function installMobileUpdate() {
     if (mUpdate.state !== 'ready' || !mUpdate.path) return;
@@ -7746,7 +7750,7 @@
   function mobileUpdateLabel(s) {
     switch (s.state) {
       case 'checking': return '확인하는 중…';
-      case 'available': return esc('새 버전 ' + s.version + ' 이 있습니다' + (s.size ? ' (' + Math.round(s.size / 1048576) + ' MB)' : '') + '.');
+      case 'available': return esc('새 버전 ' + josa(s.version, '이') + ' 있습니다' + (s.size ? ' (' + Math.round(s.size / 1048576) + ' MB)' : '') + '.');
       case 'downloading': return esc('새 버전 ' + s.version + ' 내려받는 중… ' + (s.percent || 0) + '%');
       case 'ready': return esc('새 버전 ' + s.version + ' 준비됨 – “설치”를 누르면 Android 설치 화면이 열립니다.');
       case 'latest': return '최신 버전입니다.';
@@ -8408,7 +8412,7 @@
     const copy = e.target.closest('.fl-code-copy');
     if (copy) {
       const code = copy.parentElement.querySelector('code');
-      if (code && navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(() => { copy.textContent = '복사됨'; setTimeout(() => { copy.textContent = '복사'; }, 1200); });
+      if (code) copyText(code.textContent).then(() => { copy.textContent = '복사됨'; setTimeout(() => { copy.textContent = '복사'; }, 1200); }, (e) => notice(e.message, 4000));
       return;
     }
     const tagEl = e.target.closest('a.tag');
@@ -9058,7 +9062,7 @@
     let last = '';
     try { last = localStorage.getItem('fl-last-version') || ''; if (APP_VERSION) localStorage.setItem('fl-last-version', APP_VERSION); } catch (e) { /* 그대로 */ }
     if (last && APP_VERSION && newerVersion(APP_VERSION, last)) {
-      notice('Fluorite ' + APP_VERSION + ' 로 업데이트했습니다.', 7000, { label: '새 소식', run: () => openExternal('https://github.com/2718challenger/fluorite/releases/tag/v' + APP_VERSION) });
+      notice('Fluorite ' + josa(APP_VERSION, '로') + ' 업데이트했습니다.', 7000, { label: '새 소식', run: () => openExternal('https://github.com/2718challenger/fluorite/releases/tag/v' + APP_VERSION) });
     }
   }
   /* 웹 앱(아이폰 홈 화면 등): 서비스 워커가 새 버전을 받으면 (js/web.js 가 fl-sw-updated 를 보낸다)
@@ -9101,7 +9105,7 @@
         const was = updateStatus.state;
         updateStatus = st;
         if (updateSection.refresh) updateSection.refresh();
-        if (st.state === 'ready' && was !== 'ready') notice('새 버전 ' + st.version + ' 을 내려받았습니다. 앱을 끄면 설치됩니다. (명령: 업데이트 설치)', 8000);
+        if (st.state === 'ready' && was !== 'ready') notice('새 버전 ' + josa(st.version, '을') + ' 내려받았습니다. 앱을 끄면 설치됩니다. (명령: 업데이트 설치)', 8000);
       });
     }
     if (mobile) { await startMobile(); return; }

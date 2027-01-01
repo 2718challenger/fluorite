@@ -2308,6 +2308,19 @@ const url = require('url');
     assert.ok(await p.evaluate(() => { const l = document.querySelector('.cm-selectionLayer'), s = getComputedStyle(l); return l.children.length > 0 && +s.zIndex >= 1 && s.pointerEvents === 'none' && s.mixBlendMode !== 'normal'; }), '선택 표시가 코드 바탕 위에');
     ok('고른 글의 표시가 코드 블록 바탕에 가려지지 않음');
 
+    // 클립보드 기능이 막힌 브라우저에서도 코드를 복사한다. 읽기 보기에는 커서가 없으니 제목 북마크는 화면 맨 위의 제목으로
+    await put('# 하나\n\n```js\nlet 복사 = 1;\n```\n\n## 둘\n\n' + '글\n\n'.repeat(80), 0);
+    await p.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException('막힘', 'NotAllowedError')); fluorite.runCommand('view:read'); }); await p.waitForTimeout(200);
+    await p.hover('#preview .fl-code'); await p.click('#preview .fl-code-copy'); await p.waitForFunction(() => document.querySelector('#preview .fl-code-copy').textContent === '복사됨', null, { timeout: 2000 });
+    const marks = await p.evaluate(async () => {
+      delete navigator.clipboard.writeText; const said = () => [...document.querySelectorAll('.notice')].map((n) => n.textContent).pop(), out = [];
+      fluorite.runCommand('bookmark:heading'); out.push(said());
+      const pane = document.querySelector('#preview-pane'), h2 = document.querySelector('#preview h2'); pane.scrollTop += h2.getBoundingClientRect().top - pane.getBoundingClientRect().top; await new Promise((r) => setTimeout(r, 60));
+      fluorite.runCommand('bookmark:heading'); out.push(said()); fluorite.runCommand('view:edit'); return out.map((t) => t.replace(/.*› /, ''));
+    });
+    assert.deepStrictEqual(marks, ['하나', '둘'], '읽기 보기의 제목 북마크');
+    ok('클립보드가 막혀도 코드 복사, 읽기 보기에서 지금 보는 제목 북마크');
+
     // 글 옆 여백을 눌러도 그 줄에 커서가 오고 바로 칠 수 있다
     await put('첫 줄\n\n둘째 문단\n\n셋째', 0);
     const gap = await p.evaluate(() => { const pane = document.querySelector('#editor-pane').getBoundingClientRect(), c = document.querySelector('#editor-pane .cm-content').getBoundingClientRect(), l = [...document.querySelectorAll('#editor-pane .cm-line')].find((e) => e.textContent === '둘째 문단').getBoundingClientRect(); return [pane.left + 5, c.left, l.top + l.height / 2]; });
