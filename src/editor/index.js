@@ -1441,6 +1441,13 @@ export function create(opts) {
 
   const view = new EditorView({ parent: o.parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
 
+  // 편집기를 비운다 – 닫거나 다시 잠근 노트의 글이 화면 뒤에 남지 않게
+  const blank = () => {
+    currentPath = null;
+    silent = true;
+    view.setState(EditorState.create({ doc: '', extensions: extensions() }));
+    silent = false;
+  };
   const api = {
     view,
     commands,
@@ -1481,18 +1488,13 @@ export function create(opts) {
       }
     },
     // 보관함을 바꿀 때: 열었던 노트의 상태(되돌리기 기록 · 커서)를 모두 버린다
-    reset() {
-      states.clear(); currentPath = null;
-      silent = true;
-      view.setState(EditorState.create({ doc: '', extensions: extensions() }));
-      silent = false;
-    },
+    reset() { states.clear(); blank(); },
     rename(from, to) {
       if (states.has(from)) { states.set(to, states.get(from)); states.delete(from); }
       if (currentPath === from) currentPath = to;
     },
-    forget(path) { states.delete(path); if (currentPath === path) currentPath = null; },
-    close() { if (currentPath != null) states.set(currentPath, view.state); currentPath = null; },
+    forget(path) { states.delete(path); if (currentPath === path) blank(); },
+    close() { if (currentPath != null) states.set(currentPath, view.state); blank(); },
     getText() { return view.state.doc.toString(); },
     focus() { view.focus(); },
     hasFocus() { return view.hasFocus; },

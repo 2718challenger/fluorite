@@ -196,7 +196,7 @@
           }
           case 'fence': case 'code_block': {
             var lang = (t.info || '').trim().split(/\s+/)[0];
-            if (/^(mermaid|graph|그래프)$/i.test(lang)) { out += '\n% ' + (lang === 'mermaid' ? 'Mermaid 다이어그램' : '함수 그래프') + '은(는) LaTeX 로 옮기지 않았습니다. 그림으로 저장해 넣으세요.\n'; break; }
+            if (/^(mermaid|graph|그래프)$/i.test(lang)) { out += '\n% ' + (lang === 'mermaid' ? 'Mermaid 다이어그램은' : '함수 그래프는') + ' LaTeX 로 옮기지 않았습니다. 그림으로 저장해 넣으세요.\n'; break; }
             used.verbatim = true;
             out += '\n\\begin{verbatim}\n' + verb(t.content.replace(/\n$/, '')) + '\n\\end{verbatim}\n';
             break;

@@ -516,6 +516,42 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await pm.close();
     ok('많은 노트(' + N + '개): 폴더 이름 바꾸기 ' + renameMs + 'ms · 지우기 ' + delMs + 'ms(목록 다시 만들기 ' + rebuilds + '번) · 휴지통에서 폴더째 되살리기 ' + restoreMs + 'ms, 경로 링크 · [글](…) 링크 고침');
   }
+  // 탭 두 개: 한쪽에서 고친 노트 · 그림 · 이름이 다른 쪽에 나타나고, 함께 고친 글은 합치거나 두 판을 남긴다
+  {
+    const two = await b.newContext({ viewport: { width: 1200, height: 800 } });
+    const tab = async () => { const q = await two.newPage(); q.on('pageerror', (e) => errs.push(e.message)); q.on('dialog', (d) => d.accept()); await q.goto(base); await q.waitForFunction(() => window.fluorite && window.fluorite.files().size > 0); return q; };
+    const A = await tab(), B = await tab();
+    const until = (q, fn, arg, what) => q.waitForFunction(fn, arg, { timeout: 6000 }).catch(() => { throw new Error('탭 두 개: ' + what); });
+    const text = (q, k) => q.evaluate((k) => (fluorite.files().get(k) || {}).content, k);
+    const edit = (q, k, from, to) => q.evaluate(([k, from, to]) => { fluorite.open(k); fluorite.runCommand('view:edit'); const v = fluorite.editor.view, i = v.state.doc.toString().indexOf(from); v.dispatch({ changes: { from: i, to: i + from.length, insert: to } }); }, [k, from, to]);
+    const disk = (q) => q.evaluate(() => new Promise((res) => { const r = indexedDB.open('fluorite'); r.onsuccess = () => { const os = r.result.transaction('notes').objectStore('notes'), k = os.getAllKeys(), v = os.getAll(); os.transaction.oncomplete = () => res(Object.fromEntries(k.result.map((x, i) => [x, v.result[i].c]).filter(([x]) => /함께|새 이름|할인/.test(x)))); }; }));
+    await A.evaluate(async () => { await fluorite.createFile('함께.md', '하나\n둘\n셋\n넷\n다섯\n'); });
+    await until(B, () => fluorite.files().has('함께.md'), null, '다른 탭에서 만든 노트');
+    // 다른 줄 – 합친다 · 같은 줄 – 두 판
+    await Promise.all([edit(A, '함께.md', '하나', '하나 (왼쪽 탭)'), edit(B, '함께.md', '다섯', '다섯 (오른쪽 탭)')]);
+    const both = '하나 (왼쪽 탭)\n둘\n셋\n넷\n다섯 (오른쪽 탭)\n';
+    for (const q of [A, B]) await until(q, (t) => fluorite.files().get('함께.md').content === t && fluorite.editor.getText() === t, both, '다른 줄을 함께 고침 – ' + await text(q, '함께.md'));
+    await Promise.all([edit(A, '함께.md', '셋', '셋 – 왼쪽'), edit(B, '함께.md', '셋', '셋 – 오른쪽')]);
+    await A.waitForTimeout(2500);
+    const d = await disk(A), all = Object.values(d).join('|');
+    assert.ok(Object.keys(d).length === 2 && /셋 – 왼쪽/.test(all) && /셋 – 오른쪽/.test(all), '같은 줄을 함께 고치면 두 판: ' + JSON.stringify(d));
+    for (const q of [A, B]) assert.deepStrictEqual(await q.evaluate((ks) => ks.map((k) => (fluorite.files().get(k) || {}).content), Object.keys(d)), Object.values(d), '두 탭이 같은 것을 보인다');
+    // 한쪽에서 이름을 바꾸는 동안 다른 쪽에서 쓴 글이 남는다
+    await A.evaluate((ks) => Promise.all(ks.filter((k) => k !== '함께.md').map((k) => fluorite.deletePath(k, { quiet: true }))), Object.keys(d)); await B.waitForTimeout(600);
+    await Promise.all([A.evaluate(() => fluorite.rename('함께.md', '새 이름.md')), edit(B, '함께.md', '둘', '둘 (이름을 바꾸는 사이에)')]); await A.waitForTimeout(1500);
+    const e = await disk(A);
+    assert.ok(Object.values(e).some((t) => /둘 \(이름을 바꾸는 사이에\)/.test(t)) && '새 이름.md' in e, '이름을 바꾸는 사이에 쓴 글: ' + JSON.stringify(e));
+    // 같은 이름의 그림을 바꾸면 다른 탭에도 새 그림이
+    const png = (q, w) => q.evaluate(async (w) => { const c = document.createElement('canvas'); c.width = w; c.height = 2; const blob = await new Promise((r) => c.toBlob(r)); await fluorite.vault().writeBinary('첨부/50% 할인.png', new Uint8Array(await blob.arrayBuffer())); await fluorite.rescan(); }, w);
+    await png(A, 3); await A.evaluate(async () => { await fluorite.createFile('할인.md', '![[50% 할인.png]] ![](첨부/50%25%20할인.png)'); });
+    await until(B, () => fluorite.files().has('할인.md'), null, '그림 노트');
+    await B.evaluate(() => { fluorite.open('할인.md'); fluorite.runCommand('view:read'); });
+    await until(B, () => { const i = [...document.querySelectorAll('#preview img')]; return i.length === 2 && i.every((x) => x.naturalWidth === 3); }, null, '이름에 % 가 든 그림');
+    await B.waitForTimeout(1100); await png(A, 7);
+    await until(B, () => { const i = [...document.querySelectorAll('#preview img')]; return i.length === 2 && i.every((x) => x.naturalWidth === 7); }, null, '다른 탭에서 바꾼 그림');
+    await two.close();
+    ok('탭 두 개: 만든 노트 · 바꾼 그림이 다른 탭에 나타남, 함께 고친 글은 합치거나 두 판을 남김, 이름을 바꾸는 사이에 쓴 글도 남음, 이름에 % 가 든 그림');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close(); server.close();
   fs.rmSync(out, { recursive: true, force: true });

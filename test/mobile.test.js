@@ -4,8 +4,19 @@
 'use strict';
 const { chromium, devices } = require('playwright');
 const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
 const path = require('path');
-const url = require('url');
+
+// 앱 안에서처럼 http 로 띄운다. file:// 로 열면 맨 먼저 도는 스크립트(아래 가짜 플러그인)가 저장소를 건드릴 때
+// Chromium 이 localStorage 를 통째로 비우는 일이 가끔 있다 (새로고침 네 번에 한 번쯤 – 앱과는 상관없다)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const root = path.join(__dirname, '..'), full = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (!full.startsWith(root) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream' });
+  fs.createReadStream(full).pipe(res);
+});
 
 // 브라우저 안에서 실행될 가짜 Capacitor (localStorage 에 파일을 둔다 → 새로고침해도 남는다)
 function fakeCapacitor(opts) {
@@ -129,6 +140,7 @@ function fakeCapacitor(opts) {
 }
 
 (async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const b = await chromium.launch();
   const ok = (m) => console.log('  ✓ ' + m);
   const page = async (opts = {}, setup) => {
@@ -140,7 +152,7 @@ function fakeCapacitor(opts) {
     p.on('pageerror', (e) => errs.push(e.message));
     await p.addInitScript(fakeCapacitor, opts);
     if (setup) await setup(p);
-    await p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
+    await p.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 });
     await p.waitForTimeout(200);
     return { p, ctx, errs };
@@ -592,6 +604,83 @@ function fakeCapacitor(opts) {
     ok('가로 휴대폰 · 8단 폴더: 붙은 폴더 이름이 지금 노트를 가리지 않음, 빈 곳 길게 누르기 메뉴');
   }
 
+  // 21. 저장이 어긋날 때: 대소문자만 바꾸기 · 저장 공간 부족 · 쓰는 도중에 앱이 꺼짐 · 옮기기가 안 되는 저장소
+  {
+    const m = await page(), R = 'DOCUMENTS:Fluorite/';
+    const disk = () => m.p.evaluate((R) => Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('__fakefs'))).filter(([k, e]) => k.startsWith(R) && e.type === 'file').map(([k, e]) => [k.slice(R.length), e.data])), R);
+    const mine = async () => { const d = await disk(); return Object.fromEntries(Object.entries(d).filter(([k]) => /글|note|study/i.test(k) && !/Fluorite|광물/.test(k))); };
+    const fail = (src) => m.p.evaluate((s) => { window.__fsWhy = s; window.__fsFail = s ? (op, path) => { const w = window.__fsWhy[op]; return w && /글/.test(path) ? w : ''; } : null; }, src);
+    const reopen = async () => { await m.p.reload(); await m.p.waitForFunction(() => window.fluorite && window.fluorite.current); await m.p.waitForTimeout(200); };
+    const put = (t) => m.p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: t } }); }, t);
+    const state = () => m.p.evaluate(() => ({ 못씀: fluorite.unsaved(), 알림: [...document.querySelectorAll('.notice')].map((n) => n.textContent) }));
+    await m.p.evaluate(async () => { await fluorite.createFile('note.md', '소중한 글'); await fluorite.createFile('study/글.md', '폴더 속 글 [[note]]'); await fluorite.rename('note.md', 'Note.md'); await fluorite.flushAll(); });
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'study/글.md': '폴더 속 글 [[Note]]' }, '대소문자만 바꿔도 노트가 남는다');
+    await m.p.evaluate(() => fluorite.runCommand('explorer:reveal')); await m.p.evaluate(() => { const r = document.querySelector('.is-folder[data-folder="study"]').getBoundingClientRect(); document.querySelector('.is-folder[data-folder="study"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 20, clientY: r.top + 5 })); });
+    await m.p.tap('#menu .menu-item:has-text("이름 바꾸기")'); await m.p.fill('#modal-input', 'Study'); await m.p.keyboard.press('Enter'); await m.p.waitForTimeout(500);
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'Study/글.md': '폴더 속 글 [[Note]]' }, '폴더도');
+
+    await m.p.evaluate(() => { fluorite.open('Study/글.md'); fluorite.runCommand('view:edit'); });
+    await fail({ write: 'ENOSPC (No space left on device)' }); await put('\n공간이 없을 때 쓴 줄'); await m.p.waitForTimeout(900);
+    let st = await state();
+    assert.ok(st.못씀.length === 1 && st.알림.some((n) => /“글” 노트를 저장하지 못했습니다: 남은 저장 공간이 없습니다/.test(n)), JSON.stringify(st));
+    assert.deepStrictEqual((await mine())['Study/글.md'], '폴더 속 글 [[Note]]', '원래 파일은 그대로 (빈 노트가 되지 않는다)');
+    await fail(null); await m.p.waitForFunction(() => !fluorite.unsaved().length, null, { timeout: 8000 });
+    const two = '폴더 속 글 [[Note]]\n공간이 없을 때 쓴 줄';
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'Study/글.md': two }, '공간이 생기면 저절로');
+
+    await fail({ write: 'half' }); await put('\n쓰는 도중에 꺼짐'); await m.p.waitForTimeout(700); await reopen();
+    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': two }, two], '반만 쓴 임시 파일은 버리고 앞의 글이 남는다');
+    // 다 쓴 임시 파일을 제자리로 옮기는 사이에 꺼짐 – 옛 파일은 이미 지워졌다
+    await m.p.evaluate((R) => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs[R + 'Study/글.md.fluorite-tmp'] = Object.assign({}, fs[R + 'Study/글.md'], { data: '새로 쓴 판' }); delete fs[R + 'Study/글.md']; localStorage.setItem('__fakefs', JSON.stringify(fs)); }, R); await reopen();
+    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': '새로 쓴 판' }, '새로 쓴 판'], '임시 파일에서 되살린다');
+
+    await m.p.evaluate(() => { fluorite.open('Study/글.md'); fluorite.runCommand('view:edit'); });
+    await fail({ rename: "'rename' failed: not supported" }); await put(' 더'); await m.p.waitForTimeout(700); await m.p.evaluate(() => fluorite.rename('Study/글.md', 'Study/다른 글.md'));
+    assert.deepStrictEqual([await mine(), (await state()).못씀], [{ 'Note.md': '소중한 글', 'Study/다른 글.md': '새로 쓴 판 더' }, []], '옮기기가 안 되는 저장소에서도 쓰고 이름을 바꾼다');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('저장이 어긋날 때: 대소문자만 바꾼 이름, 저장 공간 부족(원본 그대로 · 나중에 저절로), 쓰는 도중에 꺼짐, 옮기기가 안 되는 저장소');
+  }
+
+  // 22. 뒤로 단추는 떠 있는 것부터 하나씩 닫는다 (앱을 내리지 않는다) · 잠금 노트의 기록
+  {
+    const m = await page(), back = async () => { await fire(m.p, 'backButton'); await m.p.waitForTimeout(250); };
+    const open = async (cmd, sel) => { await m.p.evaluate((c) => { fluorite.runCommand(c); }, cmd); await m.p.waitForSelector(sel, { timeout: 5000 }); await m.p.waitForTimeout(200); };
+    await m.p.evaluate(async () => { await fluorite.createFile('비밀.md', '# 비밀\n첫째 판'); fluorite.open('비밀.md'); fluorite.runCommand('view:edit'); });
+    for (const [cmd, sel] of [['note:history', '.history-backdrop'], ['study:open', '.study-backdrop'], ['ink:new', '.ink-overlay'], ['note:quick', '.quick-text'], ['note:lock', '.lock-dialog'], ['app:settings', '#settings'], ['graph:open', '.graph-view'], ['editor:find', '.cm-search'], ['switcher:open', '#modal']]) {
+      await open(cmd, sel); await back();
+      assert.ok(!(await m.p.isVisible(sel)), cmd + ' 가 뒤로 단추로 닫힘');
+    }
+    assert.ok(!(await m.p.evaluate(() => window.__minimized)), '앱을 내리지 않음');
+
+    await open('note:lock', '.lock-dialog'); await m.p.fill('.lock-dialog [name=p1]', 'pass1234'); await m.p.fill('.lock-dialog [name=p2]', 'pass1234'); await m.p.tap('.lock-dialog .mod-cta');
+    await m.p.waitForFunction(() => /fluorite-lock/.test(fluorite.files().get('비밀.md').content), null, { timeout: 15000 });
+    for (const t of ['둘째 판', '셋째 판']) {
+      await m.p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '# 비밀\n' + t } }); }, t);
+      await m.p.evaluate(async () => { await fluorite.flushAll(); await fluorite.noteHistory.add('비밀.md', fluorite.files().get('비밀.md').content, true); });
+    }
+    await m.p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '# 비밀\n넷째 판' } }); });
+    await open('note:history', '.history-item');
+    const seen = await m.p.evaluate(() => ({ 판: document.querySelectorAll('.history-item').length, 글: document.querySelector('.history-body').textContent }));
+    assert.ok(/셋째 판/.test(seen.글) && /넷째 판/.test(seen.글) && !/fluorite-lock/.test(seen.글), JSON.stringify(seen));
+    await m.p.tap('.history-restore'); await m.p.waitForTimeout(700);
+    assert.strictEqual(await m.p.evaluate(() => fluorite.editor.getText()), '# 비밀\n셋째 판', '되돌리기');
+    await m.p.evaluate(() => fluorite.flushAll());
+    assert.ok(/fluorite-lock/.test(await fsGet(m.p, 'DOCUMENTS:Fluorite/비밀.md')) && !/셋째/.test(await fsGet(m.p, 'DOCUMENTS:Fluorite/비밀.md')), '되돌린 뒤에도 파일에는 암호문만');
+    await open('note:history', '.history-item'); await m.p.evaluate(() => fluorite.runCommand('note:relock')); await m.p.waitForTimeout(300);
+    assert.ok(!(await m.p.isVisible('.history-backdrop')), '다시 잠그면 풀어 보이던 기록도 닫힘');
+    assert.deepStrictEqual(await m.p.evaluate(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/째 판/.test(w.currentNode.data)) { let e = w.currentNode.parentElement, at = []; for (; e && at.length < 5; e = e.parentElement) at.push(e.id ? '#' + e.id : '.' + e.className); out.push(at.join(' < ')); } return out; }), [], '풀린 글이 화면에 남지 않음');
+    await m.p.evaluate(() => fluorite.runCommand('note:history')); await m.p.waitForTimeout(400);
+    assert.ok(!(await m.p.isVisible('.history-backdrop')) && (await m.p.$$eval('.notice', (n) => n.map((x) => x.textContent))).some((t) => /잠긴 노트입니다/.test(t)), '잠긴 채로는 기록을 열지 않는다');
+    await m.p.evaluate(async () => { await fluorite.deletePath('비밀.md', { quiet: true }); fluorite.runCommand('file:trash'); }); await m.p.waitForSelector('#modal .suggestion'); await m.p.waitForTimeout(200);
+    const tr = await m.p.textContent('#modal .suggestion'); await m.p.tap('#modal .suggestion'); await m.p.waitForTimeout(300);
+    const q = await m.p.evaluate(() => document.querySelector('#modal-question').textContent || document.querySelector('#modal-input').value);
+    assert.ok(!/fluorite-lock|[A-Za-z0-9+/]{30}/.test(tr + q) && /잠긴 노트/.test(q), '휴지통에 암호문이 보이지 않음: ' + tr + ' | ' + q);
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('뒤로 단추: 기록 · 공부 기록 · 손글씨 · 빠른 메모 · 비밀번호 창 · 설정 · 그래프 · 찾기를 차례로 닫음 / 잠금 노트의 기록은 열어 둔 동안에만 풀어서 보이고 되돌린 뒤에도 암호문으로 저장');
+  }
+
   console.log('  페이지 오류 없음');
-  await b.close();
+  await b.close(); server.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
