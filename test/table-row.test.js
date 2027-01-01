@@ -33,6 +33,11 @@ const cellsOf = (row, cols) => {
     assert.deepStrictEqual(r.cells, split(row));
   }
   assert.strictEqual(row, '| 가`x|y` | `코드` | 나 |');
+  // 짝 없는 기호가 이미 있는 칸이 옆에 있으면 고치는 칸만 못 박는다 (옆 칸의 글은 건드리지 않는다)
+  {
+    const r = setCell('| 가 | ` | 나 |', 0, '값`');
+    assert.deepStrictEqual([r.text, r.changes.length], ['| 값\\` | ` | 나 |', 1]);
+  }
   assert.strictEqual(setCell('| 가 |', 2, '나').text, '| 가 |  | 나 |', '모자란 칸');
   assert.strictEqual(setCell('가 | 나', 1, '다').text, '가 | 다 ');
   assert.deepStrictEqual(safeCells(['`', 'x`']), ['\\`', 'x\\`'], '열을 옮겨 짝 없는 것끼리 이어질 때');

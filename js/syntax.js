@@ -1516,7 +1516,7 @@
 
   return {
     createParser: createParser, DEFAULTS: DEFAULTS, tableSpans: tableSpans, tableCuts: tableCuts, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
-    texDefs: texDefs, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
+    texDefs: texDefs, parseTexDef: parseDef, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

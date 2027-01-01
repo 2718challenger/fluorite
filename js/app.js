@@ -7157,7 +7157,10 @@
       const web = await webPictures(urls.filter((u) => /^https?:/i.test(u)));
       const scope = FluoriteSyntax.calcScope(exportText(current));
       const r = FluoriteTex.toLatex(tokens, env, { title: name, find: findAsset, web: (u) => web.has(u), embed, captions: settings.imageCaption !== false, breaks: !!settings.breaks, macros: FluoriteSyntax.vaultMacroDefs ? FluoriteSyntax.vaultMacroDefs() : null,
-        answer: settings.mathCalc === false ? null : (tex) => FluoriteSyntax.calcSuffix(tex, scope), pu: FluoriteHwp.puToLatex });
+        answer: settings.mathCalc === false ? null : (tex) => FluoriteSyntax.calcSuffix(tex, scope), pu: FluoriteHwp.puToLatex,
+        // 화면에서 그려 보아 잘못 쓴 수식과 KaTeX 가 모르는 명령을 가려낸다 (그대로 옮기면 컴파일이 멈춘다)
+        check: (tex, display) => { const h = FluoriteSyntax.renderTex(tex, display); return { error: /class="katex-error"/.test(h), unknown: Array.from(h.matchAll(/color:\s*#cc0000[^>]*>(\\[A-Za-z]+)</g), (m) => m[1]) }; },
+        color: (css) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle; } });
       // 글에서 부르는 그림: 보관함의 파일은 LaTeX 가 여는 형식으로, 다이어그램 · 함수 그래프는 그려서
       const found = [], missing = [];
       let tex = r.tex;
@@ -7207,7 +7210,11 @@
     tex = tex.trim().replace(/^\$\$?|\$\$?$/g, '').trim();
     if (!tex) { notice('수식($…$) 안에 커서를 두거나 LaTeX 를 고르세요.'); return; }
     let script;
-    try { script = FluoriteHwp.latexToHwp(tex); } catch (e) { notice('한글 수식으로 바꾸지 못했습니다: ' + errText(e), 5000); return; }
+    try {
+      const drawn = document.createElement('div');       // 규칙에 없는 명령(보관함 매크로 등)은 그려 놓은 수식에서 읽는다
+      drawn.innerHTML = FluoriteSyntax.renderTex(tex, false) || '';
+      script = FluoriteHwp.equationScript(tex, drawn).trim();
+    } catch (e) { notice('한글 수식으로 바꾸지 못했습니다: ' + errText(e), 5000); return; }
     (navigator.clipboard ? navigator.clipboard.writeText(script) : Promise.reject(new Error('클립보드를 쓸 수 없습니다')))
       .then(() => notice('한글 수식을 복사했습니다: ' + script, 5000), (e) => notice(errText(e)));
   }

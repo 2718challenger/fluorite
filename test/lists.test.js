@@ -32,6 +32,10 @@ const md = require('../js/syntax.js').createParser();
     assert.strictEqual(it('-'), '0 0 2  '); assert.strictEqual(it('- '), '0 0 2  '); assert.strictEqual(it('-\t가'), '0 0 4  '); assert.strictEqual(it('-가'), null); assert.strictEqual(it('1.5 배'), null); assert.strictEqual(it('**굵게**'), null);
     assert.strictEqual(L.reindent('\t', 4, '\t'), '\t\t'); assert.strictEqual(L.reindent('  ', 2, '\t'), '    '); assert.strictEqual(L.reindent('\t  ', -4, '\t'), '  '); assert.strictEqual(L.reindent('\t', -2, '\t'), '  '); assert.strictEqual(L.reindent('  ', 4, '\t'), '\t  '); assert.strictEqual(L.reindent('\t', 2, '  '), '\t  ');
   });
+  t('인용 · 목록 안 블록의 줄 머리: 글이 시작하는 자리', () => {
+    for (const [head, text, want] of [['', '    코드', 0], ['- ', '  코드', 2], ['- ', '    코드', 2], ['- ', '코드', 0], ['- ', ' 코드', 1], ['1. ', '   코드', 3], ['- ', '\t코드', 1], ['> ', '> 코드', 2], ['> ', '>코드', 1], ['> ', '>   코드', 2], ['> - ', '>   코드', 4], ['> - ', '> 코드', 2], ['- > ', '  > 코드', 4], ['> > ', '> > 코드', 4], ['> > ', '>> 코드', 3], ['> ', '코드', 0], ['', '', 0], ['> - ', '>', 1]])
+      assert.strictEqual(L.leadOf(head, text), want, JSON.stringify([head, text]));
+  });
   t('Tab: 바로 앞 형제의 하위로, 번호도 다시', () => {
     tab('- 가\n- 나▮', '- 가\n\t- 나'); tab('- 가\n- 나▮', '- 가\n  - 나', '  '); tab('1. 가\n2. 나▮\n3. 다', '1. 가\n\t1. 나\n2. 다'); tab('1. 가\n2. 나▮\n3. 다', '1. 가\n   1. 나\n2. 다', '  ');
     tab('1. 가\n\t1. 안\n2. 나▮\n3. 다', '1. 가\n\t1. 안\n\t2. 나\n2. 다'); tab('- 가\n  - 안\n- 나▮', '- 가\n  - 안\n  - 나'); tab('> - 가\n> - 나▮', '> - 가\n> \t- 나'); tab('> 1. 가\n> 2. 나▮', '> 1. 가\n> \t\t1. 나'); tab('> - 가\n> \t- 나\n> \t- 다▮', '> - 가\n> \t- 나\n> \t\t- 다');

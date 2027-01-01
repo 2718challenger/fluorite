@@ -1428,13 +1428,13 @@ const url = require('url');
     FluoriteHwp.latexToHwp('\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}'), FluoriteHwp.latexToHwp('\\sum_{k=1}^{n} \\Gamma \\pm \\text{속도}'),
     (() => { try { FluoriteHwp.latexToHwp('\\mathring{x}'); return 'no'; } catch (e) { return 'throws'; } })(),
     FluoriteHwp.measure('{a} over {b}', 1100)
-  ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도"}', 'throws',
+  ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도" it}', 'throws',
     { width: 1133, height: 2552, baseLine: 66 }], 'LaTeX → 한글 수식, 상자 크기');
   assert.deepStrictEqual(await p.evaluate(() => ['\\lfloor x \\rfloor', '\\overbrace{a+b}^{n}', '\\boxed{E}', '\\begin{array}{cc}1&2\\\\3&4\\end{array}', '\\xrightarrow{\\Delta}', '\\stackrel{?}{=}', '\\color{red}{x}', 'x \\label{a} \\tag{1}']
     .map((t) => FluoriteHwp.latexToHwp(t))),
-  ['⌊ x ⌋', '{ a + b } ^{ n }', '{ E }', 'matrix { 1 & 2 # 3 & 4 }', '{->} ^{ DELTA }', '{ = } ^{?}', '{ x }', 'x ~~ ( {rm "1"} )'], '한글 수식에 없는 명령은 가까운 꼴로');
+  ['LEFT lfloor x RIGHT rfloor', '{ a + b } ^{ n }', 'box { E }', 'matrix { 1 & 2 # 3 & 4 }', '{->} ^{ DELTA }', '{ = } ^{?}', '{ x }', 'x ~~ ( {rm "1" it} )'], '한글 수식에 없는 명령은 가까운 꼴로');
   await p.evaluate(async () => {
-    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n못 바꿈 $\\mathring{x}$\n');
+    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n규칙에 없는 명령 $\\mathring{x}$, 못 바꿈 $\\frac{a$\n');
     fluorite.open('한글 내보내기.md');
   });
   await p.waitForTimeout(300);
@@ -1444,7 +1444,7 @@ const url = require('url');
   assert.strictEqual(hwpx.slice(30, 38).toString(), 'mimetype', 'mimetype 이 맨 앞');
   const hx = hwpx.toString('utf8');
   for (const want of ['application/hwp+zip', '<hp:script>x = {{ - b +- sqrt { b ^{2} - 4 a c }} over {2 a }}</hp:script>', '<hp:script>a x ^{2} + b x + c = 0</hp:script>',
-    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '• ', 'font="HancomEQN"', '$\\mathring{x}$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
+    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '<hh:bullet id="1" char="•"', 'font="HancomEQN"', '$\\frac{a$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
   await p.waitForTimeout(100);
   assert.ok(/수식 1개는 한글 수식으로 바꾸지 못해/.test(await p.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).join(' '))), '못 바꾼 수식 알림');
   await p.evaluate(() => { fluorite.runCommand('view:edit'); navigator.clipboard.writeText = (t) => { window.__clip = t; return Promise.resolve(); }; });

@@ -9,7 +9,7 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/commonmark.test.js && node test/syntax.test.js && node test/text.test.js && node test/disk.test.js && node test/sync.test.js && node test/hwpx.test.js && node test/planner.test.js && node test/inline.test.js && node test/lists.test.js && node test/table-row.test.js",
+    "test": "node test/commonmark.test.js && node test/syntax.test.js && node test/text.test.js && node test/disk.test.js && node test/sync.test.js && node test/hwpx.test.js && node test/omml.test.js && node test/planner.test.js && node test/inline.test.js && node test/lists.test.js && node test/table-row.test.js",
     "test:e2e": "node test/e2e.test.js",
     "dist": "electron-builder --win",
     "dist:dir": "electron-builder --win --dir",
@@ -18,6 +18,7 @@
     "build:web": "node tools/build-web.js",
     "build:site": "node tools/build-site.js",
     "test:site": "node test/site.test.js",
+    "test:export": "node test/export.test.js",
     "test:web": "node test/web.test.js",
     "test:sync-web": "node test/sync-web.test.js",
     "test:store": "node test/store.test.js",

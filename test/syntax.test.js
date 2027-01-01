@@ -142,6 +142,31 @@ const TX = require('../js/tex.js');
 const tenv = {}; const tres = TX.toLatex(md2.parse('# 제목\n\n**a** $x$ 50% ![[그림.png|300]]\n\n각주[^1]\n\n[^1]: 각주 내용', tenv), tenv, { title: '노트' });
 for (const w of ['\\section{제목}', '\\textbf{a} $x$ 50\\%', '\\flimage[width=0.50\\linewidth, max height=0.8\\textheight]{그림.png}', '\\footnote{각주 내용}', '\\title{노트}']) { assert.ok(tres.tex.includes(w), w); n++; }
 assert.deepStrictEqual(tres.images, ['그림.png']); n++;
+// LaTeX 내보내기: 그림 · 다이어그램 · 시간표 · 색 · 인용 · 단위 · 계산한 답 · 윗주와 밑주
+{
+  const body = (src, o) => { const env = {}, r = TX.toLatex(md2.parse(src, env), env, o || {}); return { tex: r.tex.split('\\begin{document}')[1].replace('\\end{document}', '').trim(), files: r.files, head: r.tex.split('\\begin{document}')[0] }; };
+  const pic = body('![[a.png|300|설명 50%]]\n\n```graph\ny = x\n```\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n![[사진.webp]]');
+  assert.deepStrictEqual(pic.files, [{ name: 'a.png', src: 'a.png' }, { name: '그래프.png', fence: '```graph\ny = x\n```' }, { name: '그래프-2.png', fence: '```mermaid\nflowchart LR\nA-->B\n```' }, { name: '사진.png', src: '사진.webp' }]); n++;
+  assert.ok(pic.tex.includes('{a.png}\\\\\\small 설명 50\\%\\end{center}') && pic.head.includes('\\IfFileExists'), pic.tex); n++;
+  for (const [src, want, o] of [
+    ['=={red}빨강== ++밑줄++ ~~취소~~', '\\hlmark{red!25}{빨강} \\uline{밑줄} \\sout{취소}'],
+    ['```시간표\n요일: 월, 화\n1교시 09:00: 국어, 수학\n점심\n```', '\\begin{center}\n\\begin{tabular}{|c|c|c|}\n\\hline\n & 월 & 화 \\\\ \\hline\n1교시 09:00 & 국어 & 수학 \\\\ \\hline\n & \\multicolumn{2}{c|}{점심} \\\\ \\hline\n\\end{tabular}\n\\end{center}'],
+    ['> 인용\n> > 겹침', '\\begin{quote}\n\n인용\n\n\\begin{quote}\n\n겹침\n\\end{quote}\n\\end{quote}'],
+    ['$\\pu{9.8 m/s^2}$ $\\ce{H2O}$', '$9.8\\,\\mathrm{m/s^{2}}$ $\\ce{H2O}$', { pu: (x) => x === '9.8 m/s^2' ? '9.8\\,\\mathrm{m/s^{2}}' : x }],
+    ['$2^{10}=$', '$2^{10}= 1024$', { answer: (x) => (x === '2^{10}=' ? '1024' : null) }],
+    ['{漢字|かんじ||kanji} {{Ctrl+C}}', '漢字(かんじ)(kanji) \\fbox{\\texttt{Ctrl}}+\\fbox{\\texttt{C}}'],
+    ['3. 셋\n4. 넷', '\\begin{enumerate}[start=3]\n  \\item 셋\n\n  \\item 넷\n\n\\end{enumerate}']
+  ]) { const got = body(src, o).tex; assert.strictEqual(got, want, src); n++; }
+}
+// 각주와 시간표를 함께 써도 각주 목록은 하나 (칸의 글을 따로 읽을 때 각주가 지워지거나 두 번 나왔다)
+{
+  const h = md2.render('글[^1]\n\n```시간표\n요일: 월, 화\n1교시: **국어**, 수학\n```\n\n뒤[^2]\n\n[^1]: 하나\n[^2]: 둘');
+  assert.ok((h.match(/class="footnotes"/g) || []).length === 1 && (h.match(/class="footnote-item"/g) || []).length === 2 && h.includes('<strong>국어</strong>'), h); n++;
+}
+// 따로 읽는 글(콜아웃 제목 · 루비 · 링크 별칭)의 \* · &amp; · U+코드 – 앞에는 "< />" 로 그려졌다
+for (const [src, want] of [['{\\*나|x\\_y}', '<ruby>*나<rp>(</rp><rt>x_y</rt><rp>)</rp></ruby>'], ['{漢\\*|かん|\\*}', '<ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp>*<rp>(</rp><rt>*</rt><rp>)</rp></ruby>'],
+  ['[[노트|별 \\*칭 U+2605]]', '<a class="internal-link" data-href="노트" href="#">별 *칭 ★</a>'], ['![a\\*b](x.png)', '<img src="x.png" alt="a*b" />']]) { assert.strictEqual(md2.renderInline(src), want, src); n++; }
+assert.ok(md2.render('> [!note] 메모 \\[1\\] &amp; **\\*** {\\_|x}\n> 본문').includes('<span class="callout-title-inner">메모 [1] &amp; <strong>*</strong> <ruby>_<rp>(</rp><rt>x</rt><rp>)</rp></ruby></span>')); n++;
 // 문법 겹쳐 쓰기 (한국어 조사가 바로 붙어도)
 for (const [src, want] of [
   ['**"인용"**은', '<strong>&quot;인용&quot;</strong>은'],
@@ -199,8 +224,10 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
   const src = '$x \\in \\RR$, $\\cancel{a}$, $30\\degree$, $\\SI{3}{m/s}$, $\\dv{y}{x}$, $\\bm{v}$\n\n$$\n\\begin{CD} A @>>> B \\end{CD}\n$$\n';
   const env = {};
   const pre = T.toLatex(mdx.parse(src, env), env, { title: 't', macros: S.vaultMacroDefs() }).tex.split('\\begin{document}')[0];
-  for (const pkg of ['cancel', 'gensymb', 'siunitx', 'physics', 'bm', 'amscd']) { assert.ok(pre.includes('\\usepackage{' + pkg + '}'), pkg + ' 패키지'); n++; }
-  assert.ok(pre.includes('\\providecommand{\\RR}{\\mathbb{R}}') && !pre.includes('\\sgn'), '쓴 명령의 정의만 서문에'); n++;
+  for (const pkg of ['cancel', 'gensymb', 'bm', 'amscd']) { assert.ok(pre.includes('\\usepackage{' + pkg + '}'), pkg + ' 패키지'); n++; }
+  assert.ok(pre.includes('\\DeclareRobustCommand{\\RR}{\\mathbb{R}}') && !pre.includes('\\sgn'), '쓴 명령의 정의만 서문에'); n++;
+  // siunitx 는 \num{1,234} 를 1.234 로 바꾸고 physics 는 다른 명령들까지 바꾼다 → 화면과 같은 뜻으로 직접 정의한다
+  assert.ok(pre.includes('\\providecommand{\\SI}[2]{#1\\,\\mathrm{#2}}') && pre.includes('\\providecommand{\\dv}[2]{\\frac{\\mathrm{d}#1}{\\mathrm{d}#2}}') && !/siunitx|physics/.test(pre), pre); n++;
   S.setVaultMacros([], K);
   assert.ok(red(S.renderTex('\\RR', false, K)), '정의를 지우면 다시 모를 때 사라짐'); n++;
 }
