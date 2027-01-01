@@ -19,159 +19,222 @@
   'use strict';
 
   /* ---------- 한글 수식 → LaTeX ---------- */
-  var GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega'.split(' ');
-  var GREEK_UP = { GAMMA: '\\Gamma', DELTA: '\\Delta', THETA: '\\Theta', LAMBDA: '\\Lambda', XI: '\\Xi', PI: '\\Pi', SIGMA: '\\Sigma', UPSILON: '\\Upsilon', PHI: '\\Phi', PSI: '\\Psi', OMEGA: '\\Omega',
-    ALPHA: 'A', BETA: 'B', EPSILON: 'E', ZETA: 'Z', ETA: 'H', IOTA: 'I', KAPPA: 'K', MU: 'M', NU: 'N', OMICRON: 'O', RHO: 'P', TAU: 'T', CHI: 'X' };
-  var WORDS = {   // 대소문자 가리지 않는 낱말 (그리스 글자는 위에서 따로)
-    times: '\\times', cdot: '\\cdot', div: '\\div', leq: '\\leq', le: '\\leq', geq: '\\geq', ge: '\\geq', neq: '\\neq', ne: '\\neq', approx: '\\approx', equiv: '\\equiv',
-    sim: '\\sim', simeq: '\\simeq', cong: '\\cong', propto: '\\propto', 'in': '\\in', notin: '\\notin', owns: '\\ni', subset: '\\subset', supset: '\\supset',
-    subseteq: '\\subseteq', supseteq: '\\supseteq', inter: '\\bigcap', union: '\\bigcup', smallinter: '\\cap', smallunion: '\\cup', partial: '\\partial', nabla: '\\nabla',
-    hbar: '\\hbar', emptyset: '\\emptyset', aleph: '\\aleph', forall: '\\forall', exist: '\\exists', lnot: '\\neg', cdots: '\\cdots', ldots: '\\ldots', vdots: '\\vdots',
-    ddots: '\\ddots', therefore: '\\therefore', because: '\\because', angle: '\\angle', triangle: '\\triangle', circ: '\\circ', bullet: '\\bullet', star: '\\star', ast: '\\ast',
-    oplus: '\\oplus', otimes: '\\otimes', odot: '\\odot', vee: '\\vee', wedge: '\\wedge', mapsto: '\\mapsto', prec: '\\prec', succ: '\\succ', dagger: '\\dagger', bot: '\\perp',
-    inf: '\\infty', infinity: '\\infty', rarrow: '\\Rightarrow', larrow: '\\Leftarrow', lrarrow: '\\Leftrightarrow', uparrow: '\\uparrow', downarrow: '\\downarrow',
-    lbrace: '\\{', rbrace: '\\}', langle: '\\langle', rangle: '\\rangle', lfloor: '\\lfloor', rfloor: '\\rfloor', lceil: '\\lceil', rceil: '\\rceil',
-    prime: "'", deg: '^{\\circ}', sum: '\\sum', prod: '\\prod', coprod: '\\coprod', 'int': '\\int', oint: '\\oint', dint: '\\iint', tint: '\\iiint', odint: '\\oiint',
-    lim: '\\lim', max: '\\max', min: '\\min', sup: '\\sup', liminf: '\\liminf', limsup: '\\limsup',
-    sin: '\\sin', cos: '\\cos', tan: '\\tan', cot: '\\cot', sec: '\\sec', csc: '\\csc', sinh: '\\sinh', cosh: '\\cosh', tanh: '\\tanh', coth: '\\coth',
-    arcsin: '\\arcsin', arccos: '\\arccos', arctan: '\\arctan', log: '\\log', ln: '\\ln', lg: '\\lg', exp: '\\exp', det: '\\det', dim: '\\dim', gcd: '\\gcd', mod: '\\bmod'
-  };
+  function table(text) { var o = {}; text.split(' ').forEach(function (w, k, all) { if (k % 2) o[all[k - 1]] = w; }); return o; }
+  var GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega vartheta varphi varepsilon varpi varrho varsigma'.split(' ');
+  var GREEK_UP = table('GAMMA \\Gamma DELTA \\Delta THETA \\Theta LAMBDA \\Lambda XI \\Xi PI \\Pi SIGMA \\Sigma UPSILON \\Upsilon PHI \\Phi PSI \\Psi OMEGA \\Omega ' +
+    'ALPHA A BETA B EPSILON E ZETA Z ETA H IOTA I KAPPA K MU M NU N OMICRON O RHO P TAU T CHI X');
+  // 대소문자로 뜻이 갈리는 것: 소문자 화살표는 한 줄, 대문자는 두 줄
+  var CASED = table('rarrow \\rightarrow larrow \\leftarrow lrarrow \\leftrightarrow RARROW \\Rightarrow LARROW \\Leftarrow LRARROW \\Leftrightarrow uparrow \\uparrow downarrow \\downarrow UPARROW \\Uparrow ' +
+    'DOWNARROW \\Downarrow udarrow \\updownarrow UDARROW \\Updownarrow VERT \\| vert | LINE | line |');
+  var WORDS = table('times \\times cdot \\cdot div \\div leq \\leq le \\leq geq \\geq ge \\geq neq \\neq ne \\neq approx \\approx equiv \\equiv sim \\sim simeq \\simeq cong \\cong propto \\propto prop \\propto ' +
+    'in \\in notin \\notin owns \\ni ni \\ni subset \\subset supset \\supset subseteq \\subseteq supseteq \\supseteq nsubset \\not\\subset nsupset \\not\\supset inter \\bigcap union \\bigcup bigcap \\bigcap bigcup \\bigcup ' +
+    'smallinter \\cap smallunion \\cup cap \\cap cup \\cup partial \\partial nabla \\nabla hbar \\hbar ell \\ell emptyset \\emptyset aleph \\aleph forall \\forall exist \\exists exists \\exists lnot \\neg neg \\neg not \\not ' +
+    'cdots \\cdots ldots \\ldots vdots \\vdots ddots \\ddots dots \\ldots therefore \\therefore because \\because angle \\angle triangle \\triangle circ \\circ bullet \\bullet star \\star ast \\ast diamond \\diamond ' +
+    'oplus \\oplus otimes \\otimes odot \\odot vee \\vee wedge \\wedge land \\land lor \\lor mapsto \\mapsto prec \\prec succ \\succ dagger \\dagger bot \\perp perp \\perp top \\top parallel \\parallel pm \\pm mp \\mp ' +
+    'inf \\infty infty \\infty infinity \\infty nearrow \\nearrow searrow \\searrow nwarrow \\nwarrow swarrow \\swarrow exarrow \\rightleftharpoons rightarrow \\rightarrow leftarrow \\leftarrow leftrightarrow \\leftrightarrow ' +
+    'lbrace \\{ rbrace \\} langle \\langle rangle \\rangle lfloor \\lfloor rfloor \\rfloor lceil \\lceil rceil \\rceil prime \\prime deg ^{\\circ} centigrade ^{\\circ}\\mathrm{C} sum \\sum prod \\prod coprod \\coprod smallsum \\sum smallprod \\prod ' +
+    'int \\int oint \\oint dint \\iint tint \\iiint odint \\oiint iint \\iint iiint \\iiint lim \\lim max \\max min \\min sup \\sup liminf \\liminf limsup \\limsup sin \\sin cos \\cos tan \\tan cot \\cot sec \\sec csc \\csc ' +
+    'sinh \\sinh cosh \\cosh tanh \\tanh coth \\coth arcsin \\arcsin arccos \\arccos arctan \\arctan log \\log ln \\ln lg \\lg exp \\exp det \\det dim \\dim gcd \\gcd mod \\bmod');
   var OPS = { '<=': '\\leq', '>=': '\\geq', '!=': '\\neq', '==': '\\equiv', '+-': '\\pm', '-+': '\\mp', '->': '\\to', '<-': '\\leftarrow', '<->': '\\leftrightarrow',
-    '<<': '\\ll', '>>': '\\gg', '<<<': '\\lll', '>>>': '\\ggg', '=>': '\\Rightarrow' };
-  var ACCENT = { bar: '\\overline', vec: '\\vec', hat: '\\hat', tilde: '\\tilde', dot: '\\dot', ddot: '\\ddot', check: '\\check', acute: '\\acute', grave: '\\grave',
-    under: '\\underline', dyad: '\\overleftrightarrow', arch: '\\overset{\\frown}' };
-  var MATRIX = { matrix: 'matrix', pmatrix: 'pmatrix', bmatrix: 'bmatrix', dmatrix: 'vmatrix', cases: 'cases', eqalign: 'aligned', pile: 'matrix', lpile: 'matrix', rpile: 'matrix' };
-  var DELIM = { '(': '(', ')': ')', '[': '[', ']': ']', '{': '\\{', '}': '\\}', '|': '|', '||': '\\|', '.': '.', lbrace: '\\{', rbrace: '\\}', langle: '\\langle', rangle: '\\rangle',
-    lfloor: '\\lfloor', rfloor: '\\rfloor', lceil: '\\lceil', rceil: '\\rceil' };
+    '<<': '\\ll', '>>': '\\gg', '<<<': '\\lll', '>>>': '\\ggg', '=>': '\\Rightarrow', '||': '\\|' };
+  var ACCENT = { bar: '\\overline', vec: '\\vec', hat: '\\hat', tilde: '\\tilde', dot: '\\dot', ddot: '\\ddot', check: '\\check', acute: '\\acute', grave: '\\grave', breve: '\\breve',
+    under: '\\underline', overline: '\\overline', underline: '\\underline', dyad: '\\overleftrightarrow', arch: '\\overset{\\frown}', box: '\\boxed' };
+  var MATRIX = { matrix: 'matrix', pmatrix: 'pmatrix', bmatrix: 'bmatrix', dmatrix: 'vmatrix', cases: 'cases', eqalign: 'aligned', pile: 'gathered', lpile: 'l', rpile: 'r' };
+  var DELIM = { '(': '(', ')': ')', '[': '[', ']': ']', '{': '\\{', '}': '\\}', '|': '|', '||': '\\|', '/': '/', '.': '.', '<': '\\langle', '>': '\\rangle', lbrace: '\\{', rbrace: '\\}', langle: '\\langle', rangle: '\\rangle',
+    lfloor: '\\lfloor', rfloor: '\\rfloor', lceil: '\\lceil', rceil: '\\rceil', line: '|', vert: '|' };
+  var ARROWS = { '\\to': 'xrightarrow', '\\rightarrow': 'xrightarrow', '\\leftarrow': 'xleftarrow', '\\leftrightarrow': 'xleftrightarrow', '\\Rightarrow': 'xRightarrow', '\\Leftarrow': 'xLeftarrow',
+    '\\Leftrightarrow': 'xLeftrightarrow', '\\rightleftharpoons': 'xrightleftharpoons', '\\mapsto': 'xmapsto' };
+  var NAMED = { inf: '\\inf', sup: '\\sup', 'lim sup': '\\limsup', 'lim inf': '\\liminf', arg: '\\arg', deg: '\\deg', hom: '\\hom', ker: '\\ker', Pr: '\\Pr' };
 
   function tokenize(s) {
     var out = [], i = 0, m;
     while (i < s.length) {
       var c = s.charAt(i);
       if (/\s/.test(c)) { i++; continue; }
-      if (c === '~' || c === '`') { out.push({ t: 'space', v: c === '~' ? '\\ ' : '\\,' }); i++; continue; }
+      if (c === '~' || c === '`') { out.push({ t: 'space', v: c }); i++; continue; }
       if (c === '"') { var e = s.indexOf('"', i + 1); if (e < 0) e = s.length; out.push({ t: 'text', v: s.slice(i + 1, e) }); i = e + 1; continue; }
       if ((m = /^[A-Za-z]+/.exec(s.slice(i)))) { out.push({ t: 'word', v: m[0] }); i += m[0].length; continue; }
       if ((m = /^\d+(\.\d+)?/.exec(s.slice(i)))) { out.push({ t: 'num', v: m[0] }); i += m[0].length; continue; }
       if ((m = /^(<<<|>>>|<->|<=|>=|!=|==|\+-|-\+|->|<-|<<|>>|=>|\|\|)/.exec(s.slice(i)))) { out.push({ t: 'op', v: m[0] }); i += m[0].length; continue; }
+      if ((m = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]+/.exec(s.slice(i)))) { out.push({ t: 'text', v: m[0] }); i += m[0].length; continue; }      // 따옴표 없이 적은 한글
       out.push({ t: 'ch', v: c }); i++;
     }
     return out;
   }
-  function hwpToLatex(script) {
-    var tk = tokenize(String(script || '').replace(/\r?\n/g, ' ')), p = 0, depth = 0;
+  function escTeX(s) { return s.replace(/\\/g, '\u0001').replace(/[{}%$&#_]/g, '\\$&').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}').replace(/\u0001/g, '\\textbackslash{}'); }
+  // display: 홀로 선 수식 – 끝에 붙은 번호를 \tag 로 읽는다
+  function hwpToLatex(script, display) {
+    var tk = tokenize(String(script || '').replace(/\r?\n/g, ' ')), p = 0, depth = 0, up = false;
     var peek = function () { return tk[p]; };
-    var isWord = function (t, w) { return t && t.t === 'word' && t.v.toLowerCase() === w; };
-    function group(stopRow) {          // { … } 안 – 닫는 } 까지
-      depth++; if (depth > 60) throw new Error('너무 깊은 수식');
-      var r = seq(function (t) { return t.t === 'ch' && t.v === '}'; }, stopRow);
-      if (peek() && peek().t === 'ch' && peek().v === '}') p++;
-      depth--;
-      return r;
+    var isWord = function (t, w) { return !!t && t.t === 'word' && t.v.toLowerCase() === w; };
+    var isCh = function (t, c) { return !!t && t.t === 'ch' && t.v === c; };
+    // 조각: { s: LaTeX, k: 'text'(v 글) · 'bf'(굵은 글) · 'space' · 'let'(글자 하나짜리 변수) · '' }
+    function piece(s, k, v) { return { s: s, k: k || '', v: v }; }
+    function blank(t) { return piece(t.v === '~' ? '\\ ' : '\\,', 'space', t.v === '~' ? ' ' : '\\,'); }
+    function textOf(list) { return list.map(function (x) { return x.k === 'text' ? escTeX(x.v) : x.k === 'bf' ? '\\textbf{' + escTeX(x.v) + '}' : x.v; }).join(''); }
+    // 조각들을 잇는다. 글과 글 사이의 빈칸은 \text{…} 하나로, all 이면 앞뒤의 빈칸까지
+    function join(list, all) {
+      var out = [], k = 0, isText = function (x) { return x.k === 'text' || x.k === 'bf'; };
+      while (k < list.length) {
+        if (!isText(list[k]) && !(all && list[k].k === 'space')) { out.push(list[k].s); k++; continue; }
+        for (var e = k, last = -1; e < list.length && (isText(list[e]) || list[e].k === 'space'); e++) if (isText(list[e])) last = e;
+        if (last < 0) { for (; k < e; k++) out.push(list[k].s); continue; }
+        if (!all) e = last + 1;
+        var run = list.slice(k, e), t = textOf(run);
+        out.push(NAMED[t] || (run.length === 1 && run[0].k === 'text' && /^[$&#_%]$/.test(run[0].v) ? '\\' + run[0].v : run.length === 1 && run[0].k === 'bf' ? t : '\\text{' + t + '}'));
+        k = e;
+      }
+      return out.join(' ').replace(/\s+([\^_'])/g, '$1').replace(/ +/g, ' ').trim();
     }
+    function one(x) { return join([x]); }
+    function group(inRow) {          // { … } 안 – 닫는 } 까지
+      if (++depth > 60) throw new Error('너무 깊은 수식');
+      var list = seq(function (t) { return isCh(t, '}'); }, inRow);
+      if (isCh(peek(), '}')) p++;
+      depth--;
+      return list;
+    }
+    // 첨자 · 분자처럼 묶음이 필요한 자리의 속 (바깥 { } 는 벗긴다)
+    function inner(x) { return x.list ? join(x.list, x.all) : one(x); }
     // 원자 하나: { … }, 낱말, 숫자, 기호 – 뒤의 ^ _ 까지
     function atom(noScripts) {
-      var t = tk[p++];
-      if (!t) return '';
-      var s;
-      if (t.t === 'ch' && t.v === '{') { var g = group(); s = oneCommand(g) ? g : '{' + g + '}'; }   // {{a} over {b}} → \frac{a}{b}
-      else if (t.t === 'text') s = '\\text{' + t.v.replace(/[{}\\]/g, '') + '}';
-      else if (t.t === 'num') s = t.v;
-      else if (t.t === 'space') s = t.v;
-      else if (t.t === 'op') s = OPS[t.v] || t.v;
-      else if (t.t === 'ch') s = t.v === '#' || t.v === '&' ? t.v : t.v === '\\' ? '\\backslash' : t.v;
-      else s = wordAtom(t.v);
-      return noScripts ? s : scripts(s);
+      var t = tk[p++], x;
+      if (!t) return piece('');
+      if (isCh(t, '{')) {
+        var list = group();
+        if (list.length === 1 && !list[0].list) { x = list[0]; if (x.k === 'let' || /^[^\\]/.test(x.s) && x.s.length > 1 && x.k !== 'text' || x.k === 'space') x = { s: '{' + x.s + '}', k: '', list: list }; }
+        else x = { s: '{' + join(list) + '}', k: '', list: list };
+        // 화살표 위 · 아래의 글: {->} ^{k} → \xrightarrow{k}
+        var ar = list.length === 1 && ARROWS[list[0].s.trim()];
+        if (ar && !noScripts && (isCh(peek(), '^') || isCh(peek(), '_'))) {
+          var hi = '', lo = '';
+          while (isCh(peek(), '^') || isCh(peek(), '_')) { var which = tk[p++].v, v = inner(atom(true)); if (which === '^') hi = v; else lo = v; }
+          return piece('\\' + ar + (lo ? '[' + lo + ']' : '') + '{' + hi + '}');
+        }
+      }
+      else if (t.t === 'text') x = piece('', 'text', t.v);
+      else if (t.t === 'num') x = piece(t.v);
+      else if (t.t === 'space') return blank(t);
+      else if (t.t === 'op') x = piece(OPS[t.v] || t.v);
+      else if (t.t === 'ch') x = piece(t.v === '\\' ? '\\backslash' : t.v === '%' || t.v === '$' ? '\\' + t.v : t.v, /[^\x00-\x7f]/.test(t.v) ? '' : '');
+      else x = wordAtom(t.v);
+      return noScripts ? x : scripts(x);
     }
-    function scripts(s) {
+    function scripts(x) {
+      var list = function (add, pre) { var s = x.k === 'text' || x.k === 'bf' ? one(x) : x.s; x = piece((pre || '') + s + add); };
       for (;;) {
-        var t = peek();
-        if (t && t.t === 'ch' && (t.v === '^' || t.v === '_')) { p++; s += t.v + '{' + bare(atom(true)) + '}'; continue; }
-        if (isWord(t, 'sup') && tk[p + 1] && !(tk[p + 1].t === 'ch' && tk[p + 1].v === '}')) { p++; s += '^{' + bare(atom(true)) + '}'; continue; }
-        if (isWord(t, 'sub')) { p++; s += '_{' + bare(atom(true)) + '}'; continue; }
-        if (isWord(t, 'from')) { p++; s += '_{' + bare(atom(true)) + '}'; continue; }        // sum from {k=1} to {n}
-        if (isWord(t, 'to') && /\\(sum|prod|int|iint|iiint|oint|lim|bigcup|bigcap|coprod)\b|_\{/.test(s)) { p++; s += '^{' + bare(atom(true)) + '}'; continue; }
-        return s;
+        var t = peek(), n = tk[p + 1];
+        if (isCh(t, '^') || isCh(t, '_')) { p++; list(t.v + '{' + inner(atom(true)) + '}'); }
+        else if (isWord(t, 'sup') && n && !isCh(n, '}')) { p++; list('^{' + inner(atom(true)) + '}'); }
+        else if (isWord(t, 'sub') || isWord(t, 'from')) { p++; list('_{' + inner(atom(true)) + '}'); }        // sum from {k=1} to {n}
+        else if (isWord(t, 'to') && /\\(sum|prod|int|iint|iiint|oint|lim|bigcup|bigcap|coprod)\b|_\{/.test(x.s)) { p++; list('^{' + inner(atom(true)) + '}'); }
+        else if (isWord(t, 'lsub') || isWord(t, 'lsup')) { p++; list('', '{}' + (isWord(t, 'lsub') ? '_' : '^') + '{' + inner(atom(true)) + '}'); }      // C LSUB {3}
+        else if (isCh(t, "'") || isWord(t, 'prime')) { p++; list("'"); }
+        else return x;
       }
     }
-    // \frac{…}{…} · \sqrt[…]{…} 처럼 명령 하나로 된 덩어리인지
-    function oneCommand(g) {
-      var m = /^\\(frac|sqrt|binom|mathrm|mathbf|text|overline|vec|hat|tilde|dot|ddot|underline)(?![A-Za-z])/.exec(g);
-      if (!m) return false;
-      var k = m[0].length;
-      for (;;) {
-        var open = g.charAt(k), close = open === '{' ? '}' : open === '[' ? ']' : null;
-        if (!close) break;
-        for (var d = 0; k < g.length; k++) { var ch = g.charAt(k); if (ch === '\\') { k++; continue; } if (ch === open) d++; else if (ch === close && --d === 0) { k++; break; } }
-      }
-      return k === g.length;
+    // rm … it: 사이의 글자를 곧게. it 가 없으면 바로 뒤의 { } 만, 그것도 아니면 묶음 끝까지
+    function romanRun() {
+      var d = 0, k = p, end = -1;
+      for (; k < tk.length; k++) { if (isCh(tk[k], '{')) d++; else if (isCh(tk[k], '}')) { if (--d < 0) break; } else if (!d && isWord(tk[k], 'it')) { end = k; break; } }
+      var old = up, list; up = true;
+      if (end < 0 && isCh(peek(), '{')) { p++; list = group(); } else list = seq(function (t) { return end < 0 ? isCh(t, '}') || isCh(t, '#') || isCh(t, '&') : p >= end; }, true);
+      up = old;
+      if (end >= 0) p = end + 1;
+      while (list.length === 1 && list[0].list) list = list[0].list;
+      if (!list.length) return piece('');
+      if (list.every(function (x) { return x.k === 'text' || x.k === 'bf' || x.k === 'space'; })) return list.length === 1 ? list[0] : { s: join(list, true), k: '', roman: list };
+      if (list.length === 1 && /^\\mathbf\{/.test(list[0].s)) return list[0];
+      // 이어진 글자는 붙여 쓴다: N a → \mathrm{Na}
+      var out = '', prev = null;
+      list.forEach(function (x) { out += (prev && !(prev.k === 'let' && /^[A-Za-z]/.test(x.s)) ? ' ' : '') + (x.k === 'text' || x.k === 'bf' ? one(x) : x.s); prev = x; });
+      return piece('\\mathrm{' + out.replace(/\s+([\^_'])/g, '$1') + '}');
     }
-    // 바깥 { } 한 겹 벗기기 (그 { 가 끝에서 닫힐 때만)
-    function bare(s) {
-      s = s.trim();
-      if (s.charAt(0) !== '{' || s.charAt(s.length - 1) !== '}') return s;
-      for (var d = 0, k = 0; k < s.length; k++) { var ch = s.charAt(k); if (ch === '\\') { k++; continue; } if (ch === '{') d++; else if (ch === '}' && --d === 0 && k < s.length - 1) return s; }
-      return s.slice(1, -1);
+    function matrix(lw) {
+      var env = MATRIX[lw];
+      if (!isCh(peek(), '{')) return piece('');
+      p++;
+      var rows = [[[]]];
+      group(true).forEach(function (x) { if (x.k === 'row') rows.push([[]]); else if (x.k === 'col') rows[rows.length - 1].push([]); else { var r = rows[rows.length - 1]; r[r.length - 1].push(x); } });
+      rows = rows.map(function (r) { return r.map(function (c) { return join(c); }); });
+      if (rows.length > 1 && rows[rows.length - 1].join('') === '') rows.pop();
+      if (env === 'gathered' && !display) env = 'matrix';
+      if (env === 'aligned' && !rows.some(function (r) { return r.length > 1; })) rows.forEach(function (r) { r.unshift(''); });
+      // 세로줄만 든 열은 array 의 열 정의로
+      var bars = [], cols = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+      if (env === 'matrix' && rows.length) for (var c = 1; c < cols - 1; c++) if (rows.every(function (r) { return r[c] === '|'; })) bars[c] = 1;
+      var body = rows.map(function (r) { return r.filter(function (x, k) { return !bars[k]; }).join(' & '); }).join(' \\\\ ').replace(/ +/g, ' ').trim(), spec = '';
+      if (bars.length) for (c = 0; c < cols; c++) spec += bars[c] ? '|' : 'c';
+      if (env === 'l' || env === 'r') { spec = new Array(cols + 1).join(env); env = 'matrix'; }
+      return piece('\\begin{' + (spec ? 'array}{' + spec : env) + '} ' + body + ' \\end{' + (spec ? 'array' : env) + '}', 'env');
     }
     function wordAtom(w) {
-      var lw = w.toLowerCase();
-      if (GREEK.indexOf(w) >= 0) return '\\' + w + ' ';
-      if (w === 'vartheta' || w === 'varphi' || w === 'varepsilon' || w === 'varpi' || w === 'varrho' || w === 'varsigma') return '\\' + w + ' ';
-      if (GREEK_UP[w]) return GREEK_UP[w] + ' ';
-      if (lw === 'sqrt') return '\\sqrt{' + bare(atom()) + '}';
-      if (lw === 'root') { var n = bare(atom()); if (isWord(peek(), 'of')) p++; return '\\sqrt[' + n + ']{' + bare(atom()) + '}'; }
-      if (ACCENT[lw]) return ACCENT[lw] + '{' + bare(atom()) + '}';
-      if (lw === 'rm' || lw === 'roman') { var ra = bare(atom()); return /^\\text\{[^{}]*\}$/.test(ra) ? ra : '\\mathrm{' + ra + '}'; }
-      if (lw === 'bold') return '\\mathbf{' + bare(atom()) + '}';
-      if (lw === 'it') return '';
+      var lw = w.toLowerCase(), a;
+      if (GREEK.indexOf(w) >= 0) return piece('\\' + w);
+      if (GREEK_UP[w]) return piece(GREEK_UP[w]);
+      if (CASED[w]) return piece(CASED[w]);
+      if (lw === 'sqrt') return piece('\\sqrt{' + inner(atom(true)) + '}');
+      if (lw === 'root') { a = inner(atom(true)); if (!isWord(peek(), 'of')) return piece('\\sqrt{' + a + '}'); p++; return piece('\\sqrt[' + a + ']{' + inner(atom(true)) + '}'); }
+      if (ACCENT[lw]) return piece(ACCENT[lw] + '{' + inner(atom(true)) + '}');
+      if (lw === 'rm' || lw === 'roman') return romanRun();
+      if (lw === 'bold') {
+        a = atom(true); while (a.list && a.list.length === 1) a = a.list[0];
+        return a.k === 'text' ? piece('', 'bf', a.v) : a.list && a.list.every(function (x) { return x.k === 'text' || x.k === 'space'; }) ? piece('\\textbf{' + textOf(a.list) + '}') : piece((up ? '\\mathbf{' : '\\boldsymbol{') + inner(a) + '}');
+      }
+      if (lw === 'it' || lw === 'right') return piece('');
       if (lw === 'left') {
-        var d = delim(), inner = seq(function (t) { return isWord(t, 'right'); });
+        var l = delim(), list = seq(function (t) { return isWord(t, 'right'); });
         if (isWord(peek(), 'right')) p++;
-        return '\\left' + d + ' ' + inner + ' \\right' + delim();
+        return piece('\\left' + l + ' ' + join(list) + ' \\right' + delim());
       }
-      if (lw === 'right') return '';
-      if (MATRIX[lw]) {
-        var env = MATRIX[lw];
-        if (peek() && peek().t === 'ch' && peek().v === '{') {
-          p++;
-          var body = group(true).replace(/\s*#\s*/g, ' \\\\ ');
-          if (lw === 'eqalign' && body.indexOf('&') < 0) body = body.replace(/(^|\\\\ )/g, '$1&');
-          return '\\begin{' + env + '} ' + body + ' \\end{' + env + '}';
-        }
-        return '';
-      }
-      if (lw === 'binom') { var a = bare(atom()); return '\\binom{' + a + '}{' + bare(atom()) + '}'; }
-      if (WORDS[lw] != null) return WORDS[lw] + (/^\\[a-z]+$/i.test(WORDS[lw]) ? ' ' : '');
-      if (lw === 'large' || lw === 'small' || lw === 'bigg' || lw === 'big' || lw === 'color' || lw === 'it' || lw === 'scale') return '';
-      return w;                                   // 그 밖의 글자들은 그대로 (변수 이름 xy 등)
+      if (MATRIX[lw]) return matrix(lw);
+      if (lw === 'binom') { a = inner(atom(true)); return piece('\\binom{' + a + '}{' + inner(atom(true)) + '}'); }
+      if (WORDS[lw] != null) return piece(WORDS[lw]);
+      if (/^(large|small|bigg?|color|scale)$/.test(lw)) return piece('');
+      return piece(w, w.length === 1 ? 'let' : '');                                   // 그 밖의 글자들은 그대로 (변수 이름 xy 등)
     }
     function delim() {
       var t = tk[p++];
       if (!t) return '.';
-      var v = t.t === 'word' ? t.v.toLowerCase() : t.v;
-      return DELIM[v] || DELIM[t.v] || '.';
+      return t.v === 'VERT' ? '\\|' : DELIM[t.t === 'word' ? t.v.toLowerCase() : t.v] || '.';
     }
     // 차례: 원자들, 사이의 over · atop · choose 는 앞뒤 원자를 묶는다
     function seq(stop, inRow) {
-      var parts = [];
+      var list = [];
       while (p < tk.length) {
         var t = peek();
         if (stop && stop(t)) break;
         if (isWord(t, 'over') || isWord(t, 'atop') || isWord(t, 'choose')) {
           p++;
-          var num = parts.length ? parts.pop() : '', den = atom(), k = t.v.toLowerCase();
-          parts.push(k === 'over' ? '\\frac{' + bare(num) + '}{' + bare(den) + '}' : k === 'choose' ? '\\binom{' + bare(num) + '}{' + bare(den) + '}' : '{' + bare(num) + ' \\atop ' + bare(den) + '}');
+          var num = list.length ? inner(list.pop()) : '', den = atom(), k = t.v.toLowerCase(); den = inner(den);
+          list.push(piece(k === 'over' ? '\\frac{' + num + '}{' + den + '}' : k === 'choose' ? '\\binom{' + num + '}{' + den + '}' : '{' + num + ' \\atop ' + den + '}'));
           continue;
         }
-        if (!inRow && t.t === 'ch' && t.v === '#') { p++; parts.push(' \\\\ '); continue; }
-        parts.push(atom());
+        if (isCh(t, '#')) { p++; list.push(piece('\\\\', inRow ? 'row' : 'br')); continue; }
+        if (isCh(t, '&')) { p++; list.push(piece('&', inRow ? 'col' : '')); continue; }
+        if (isCh(t, '}')) { p++; continue; }      // 짝이 없는 }
+        var x = atom();
+        if (x.s || x.k === 'text' || x.k === 'bf') list.push(x);
       }
-      return parts.join(' ').replace(/\s+/g, ' ').trim();
+      return list;
     }
-    var out = bare(seq(null, false));
-    // 줄 나눔(#)이 바깥에 있으면 여러 줄 정렬
-    if (/\\\\/.test(out.replace(/\\begin\{(\w+)\}[\s\S]*?\\end\{\1\}/g, ''))) out = '\\begin{' + (out.indexOf('&') >= 0 ? 'aligned' : 'gathered') + '} ' + out + ' \\end{' + (out.indexOf('&') >= 0 ? 'aligned' : 'gathered') + '}';
-    return out.replace(/\s+([\^_])/g, '$1').replace(/\{\s+/g, '{').replace(/\s+\}/g, '}').replace(/ +/g, ' ').trim();
+    var list = seq(null), out = '', tag = '';
+    while (list.length === 1 && list[0].list) list = list[0].list;
+    // 끝에 붙은 번호: … ~~~~ {rm "(1)" it} · … ~~ ( {rm "1" it} )
+    var number = function (tex) {
+      var m = /^([\s\S]*?\S)\s*(?:\\ ){3,}\\text\{\(([^{}()]+)\)\}$/.exec(tex) || /^([\s\S]*?\S)\s*(?:\\ ){2}\( \\text\{([^{}()]+)\} \)$/.exec(tex);
+      if (m) return m[1] + ' \\tag{' + m[2] + '}';
+      m = /^([\s\S]*?\S)\s*(?:\\ ){3,}\\text\{([^{}]+)\}$/.exec(tex);
+      return m ? m[1] + ' \\tag*{' + m[2] + '}' : tex;
+    };
+    out = join(list);
+    if (list.some(function (x) { return x.k === 'br'; })) { var env = /(^|[^\\])&/.test(list.filter(function (x) { return x.k !== 'env'; }).map(function (x) { return x.s; }).join(' ')) ? 'aligned' : 'gathered'; out = '\\begin{' + env + '} ' + out + ' \\end{' + env + '}'; }      // 줄 나눔(#)이 바깥에 있으면 여러 줄
+    if (display) {
+      var m = list.length === 1 && /^\\begin\{(aligned|gathered)\} ([\s\S]*) \\end\{\1\}$/.exec(out);
+      if (m) { var lines = m[2].split(' \\\\ '), marked = lines.map(number); if (marked.some(function (l, k) { return l !== lines[k]; })) { tag = m[1] === 'aligned' ? 'align' : 'gather'; out = '\\begin{' + tag + '} ' + marked.map(function (l, k) { return l === lines[k] ? l + ' \\notag' : l; }).join(' \\\\ ') + ' \\end{' + tag + '}'; } }
+      else out = number(out);
+    }
+    return out.replace(/\{\s+/g, '{').replace(/([^\\])\s+\}/g, '$1}').replace(/ +/g, ' ').trim();
   }
 
   /* ---------- XML 도우미 ---------- */

@@ -4,6 +4,7 @@
 const assert = require('assert');
 const katex = require('katex');
 global.window = global;
+require('../js/docbuild.js');
 require('../js/hwp.js');
 const { hwpToLatex } = require('../js/hwpx-import.js');
 let n = 0;

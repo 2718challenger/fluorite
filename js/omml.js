@@ -302,7 +302,9 @@
   // 줄마다의 번호: align · equation 이 스스로 매기는 것은 KaTeX 가 화면에서 CSS 로 센다 – 문서에서도 같은 차례로 센다 (count.n)
   function labelsOf(el, count) {
     var t = el.querySelector('.katex-html .katex-tag'), list = t && t.firstElementChild && /vlist-t/.test(t.firstElementChild.className) ? t.querySelector('.vlist') : null;
-    return list ? Array.prototype.map.call(list.children, function (c) { return c.querySelector('.eqn-num') ? '(' + (++count.n) + ')' : c.textContent.replace(/\u200b/g, '').trim(); }) : [];
+    if (list) return Array.prototype.map.call(list.children, function (c) { return c.querySelector('.eqn-num') ? '(' + (++count.n) + ')' : c.textContent.replace(/\u200b/g, '').trim(); });
+    var own = el.querySelector('math > semantics > mtable[width="100%"] > mtr');      // \tag{1}: [여백 | 수식 | 여백 | (1)]
+    return own ? [kids(own).slice(2).map(function (c) { return c.textContent; }).join('').trim()] : [];
   }
   /** KaTeX 가 그린 .katex 요소 → { xml: '<m:oMath>…', label: '(1)' } (MathML 이 없으면 null). 번호가 여럿이면 줄마다 수식 안에 적는다 */
   function equation(el, count) {
@@ -312,5 +314,5 @@
     try { return { xml: fromMathML(math), label: single }; } finally { labels = []; }
   }
 
-  root.FluoriteOmml = { fromMathML: fromMathML, fromKatex: fromKatex, equation: equation };
+  root.FluoriteOmml = { fromMathML: fromMathML, fromKatex: fromKatex, equation: equation, labels: labelsOf };
 })(typeof window !== 'undefined' ? window : this);
