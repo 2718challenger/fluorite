@@ -22,6 +22,7 @@ import { FluoriteTable } from './table-block.js';
 import { TableToolbar, tableOp, tableAt, editTable } from './table-edit.js';
 import { TableGridWidget, enterGrid, gridNear, gridAt } from './table-grid.js';
 import { splitRow, cutsOf } from './table-row.js';
+import { frames, numberSize, spaceWidth } from './frames.js';
 import { toggleInline, inlineMarked } from './inline-mark.js';
 import {
   unitSlot, blockEnter, itemEnter, emptyItemEnter, styledEnter, softEnter, fenceOver, indentLines, moveItems, copyItems, deleteItems,
@@ -300,11 +301,15 @@ function buildLivePreview(state, opts, range) {
     }
   };
   // 고치는 중인 수식을 그 아래에 그려 보여 준다 (Obsidian 처럼)
-  const mathPreview = (pos, tex) => {
+  const mathPreview = (pos, tex, n) => {
     if (!tex.trim()) return;
-    deco.push({ from: pos, to: pos, value: Decoration.widget({ widget: new HtmlWidget(opts.renderMath(tex.trim(), true, doc), 'cm-fl-math-block cm-fl-math-preview', 'div'), block: true, side: 1 }), widget: true });
+    deco.push({ from: pos, to: pos, value: Decoration.widget({ widget: shape.boxed(n, opts.renderMath(tex.trim(), true, doc), 'cm-fl-math-block cm-fl-math-preview', doc.lineAt(pos).number), block: true, side: 1 }), widget: true });
   };
   const hideMark = (from, to) => add(from, to, hide, true);
+  const shape = frames({
+    doc, tree, opts, range: vr, text, add, addLine, active, hide: hideMark, addWidget: (pos, value) => deco.push({ from: pos, to: pos, value, widget: true }),
+    html: (html, cls, tag, style) => new HtmlWidget(html, cls, tag, style), label: (lang) => { const name = languageLabel(lang); return name ? new LabelWidget(name) : null; }
+  });
   const hideWithSpace = (m) => { const end = text(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to; hideMark(m.from, end); };
 
   tree.iterate({
@@ -459,7 +464,7 @@ function buildLivePreview(state, opts, range) {
             add(to - d, to, markCls('cm-fl-tex-delim'));
             texMarks(from + d, to - d);
             add(from, to, markCls('cm-fl-math-src-inline'));
-            if (display) mathPreview(doc.lineAt(to).to, tex);
+            if (display) mathPreview(doc.lineAt(to).to, tex, n);
             return false;
           }
           add(from, to, Decoration.replace({ widget: new HtmlWidget(opts.renderMath(tex, display, doc), 'cm-fl-inline-widget cm-fl-' + name.toLowerCase()) }), true);
@@ -502,12 +507,14 @@ function buildLivePreview(state, opts, range) {
         case 'Table': {
           // 표 – 커서가 없으면 표로 그린다
           const first = doc.lineAt(from), last = doc.lineAt(to);
-          if (n.parent && n.parent.name !== 'Document') return false;
+          if (!shape.framed(n)) return false;
           // 격자 편집(기본): 표는 늘 격자로 그리고 칸 안에서 고친다. 커서·고른 글의 끝이 표 안에 들어오면(찾기, 원문 보기) 원문
-          const grid = opts.tableGrid !== false;
+          //  인용 · 콜아웃 · 목록 안의 표는 그려서 보이고, 누르면 원문을 고친다
+          const box = shape.box(n, last.number), grid = opts.tableGrid !== false && !box;
           // 빈 커서가 표의 맨 끝(마지막 행을 치는 중 – 손으로 표를 쳐 나갈 때)에 붙어 있어도 원문: 격자로 바꾸면 치는 글이 격자에 막혀 사라진다
           //  (맨 앞은 그대로 격자 – 표로 시작하는 노트를 열면 커서가 맨 앞에 놓인다)
-          const inner = grid ? focused && ranges.some((r) => (r.from > first.from && r.from < last.to) || (r.to > first.from && r.to < last.to) || (r.empty && r.head === last.to && last.to > last.from)) : active(first.from, last.to);
+          const on = (pos) => (grid ? pos > first.from && pos < last.to : pos >= first.from && pos <= last.to);
+          const inner = focused && ranges.some((r) => on(r.from) || on(r.to) || (r.empty && r.head === last.to && last.to > last.from));
           if (grid && !inner) {
             add(first.from, last.to, Decoration.replace({ block: true, widget: new TableGridWidget(text(first.from, last.to), opts) }), true);
             return false;
@@ -515,10 +522,10 @@ function buildLivePreview(state, opts, range) {
           if (inner) {
             for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls('cm-fl-table-src'));
             // 표 편집 도구 막대 (행·열 넣기·지우기·옮기기, 정렬, 너비 맞추기)
-            if (opts.tableTools !== false) deco.push({ from: first.from, to: first.from, value: Decoration.widget({ widget: new TableToolbar(), block: true, side: -1 }), widget: true });
+            if (opts.tableTools !== false) deco.push({ from: first.from, to: first.from, value: Decoration.widget({ widget: new TableToolbar(shape.box(n, 0)), block: true, side: -1 }), widget: true });
             return false;
           }
-          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-table markdown-preview', 'div') }), true);
+          shape.put(n, first, last, shape.boxed(n, opts.renderBlock(shape.source(n, last)), 'cm-fl-table markdown-preview', last.number));
           return false;
         }
         case 'Tag':
@@ -562,10 +569,10 @@ function buildLivePreview(state, opts, range) {
             const closeAt = close && (close.index > 1) ? from + close.index : -1;
             if (closeAt >= 0) add(closeAt, closeAt + 2, markCls('cm-fl-tex-delim'));
             texMarks(from + 2, closeAt >= 0 ? closeAt : to);
-            mathPreview(last.to, tex);
+            mathPreview(last.to, tex, n);
             return false;
           }
-          add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderMath(tex.trim(), true, doc) + (tail && opts.renderInline ? '<p class="cm-fl-math-tail">' + opts.renderInline(tail) + '</p>' : ''), 'cm-fl-math-block', 'div') }), true);
+          shape.put(n, first, last, shape.boxed(n, opts.renderMath(tex.trim(), true, doc) + (tail && opts.renderInline ? '<p class="cm-fl-math-tail">' + opts.renderInline(tail) + '</p>' : ''), 'cm-fl-math-block', last.number));
           return false;
         }
         case 'Escape':
@@ -585,14 +592,17 @@ function buildLivePreview(state, opts, range) {
           return false;
         }
         case 'Blockquote':
-          quote(n);
+          shape.quote(n);
+          return;
+        case 'ListItem':
+          shape.item(n);
           return;
         case 'ListMark': {
           const parent = n.parent;
           const task = parent && parent.getChild('Task');
           const ordered = parent && parent.parent && parent.parent.name === 'OrderedList';
-          if (ordered) { add(from, to, markCls('cm-fl-list-number')); return false; }
-          if (lineActive(from)) { add(from, to, markCls('cm-fl-list-mark')); return false; }
+          if (ordered) { add(from, to, markCls('cm-fl-list-number', { style: 'min-width: ' + numberSize(to - from) })); return false; }
+          if (task ? active(from, to) : lineActive(from)) { add(from, to, markCls('cm-fl-list-mark')); return false; }       // 체크 상자는 표시(-) 에 커서를 댔을 때만 – 줄에 들어설 때마다 글이 밀리지 않게
           if (task) hideWithSpace(n);
           else add(from, to, Decoration.replace({ widget: new BulletWidget() }), true);
           return false;
@@ -600,21 +610,17 @@ function buildLivePreview(state, opts, range) {
         case 'TaskMarker': {
           const checked = /x/i.test(text(from, to));
           const task = n.parent;
-          if (checked && task) add(to, task.to, markCls('cm-fl-task-done'));
+          if (checked && task) add(Math.min(task.to, to + /^[ \t]*/.exec(text(to, task.to))[0].length), task.to, markCls('cm-fl-task-done'));
           const r = ranges.some((s) => focused && s.from > from && s.from < to);
           if (!r) add(from, to, Decoration.replace({ widget: new CheckboxWidget(checked, from) }), true);
           return false;
         }
         case 'FencedCode':
-          fenced(n);
+          shape.code(n);
           return false;
-        case 'CodeBlock': {
-          const first = doc.lineAt(from), last = doc.lineAt(to);
-          for (let l = first.number; l <= last.number; l++) {
-            addLine(doc.line(l).from, lineCls('cm-fl-codeblock' + (l === first.number ? ' cm-fl-codeblock-begin' : '') + (l === last.number ? ' cm-fl-codeblock-end' : '')));
-          }
+        case 'CodeBlock':
+          shape.indented(n);
           return false;
-        }
         case 'HTMLBlock':
           htmlBlock(n);
           return false;
@@ -660,8 +666,8 @@ function buildLivePreview(state, opts, range) {
     if (stack.length) return;                                // 끝내 닫히지 않으면 그리지 않는다
     const first = doc.lineAt(n.from), last = doc.lineAt(end.to);
     if (active(first.from, last.to)) return;
-    const html = opts.renderBlock(text(first.from, last.to));
-    add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(html, 'cm-fl-html-block markdown-preview', 'div') }), true);
+    const html = opts.renderBlock(shape.source(n, last));
+    shape.put(n, first, last, shape.boxed(n, html, 'cm-fl-html-block markdown-preview', last.number));
   }
   function htmlInline(n) {
     const src = text(n.from, n.to);
@@ -688,66 +694,6 @@ function buildLivePreview(state, opts, range) {
   }
 
   // 인용문·콜아웃 (겹쳐 쓴 > > [!bug] 도 안쪽 콜아웃으로 그린다)
-  function quote(n) {
-    let depth = 0;
-    for (let p = n.parent; p; p = p.parent) if (p.name === 'Blockquote') depth++;
-    const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
-    const re = new RegExp('^(?:\\s{0,3}>[ \\t]?){' + (depth + 1) + '}\\[!([\\p{L}][\\p{L}\\p{N}_-]*)\\]([+-]?)[ \\t]*(.*)$', 'u');
-    const m = re.exec(first.text);
-    if (m) {
-      const info = opts.calloutInfo(m[1]);
-      // 깊이 0: 바깥 콜아웃, 1: 안쪽(n), 2 이상: 그 안쪽(n2) – 단계마다 따로 상자를 겹쳐 그린다
-      const base = depth === 0 ? 'cm-fl-callout' : depth === 1 ? 'cm-fl-callout-n' : 'cm-fl-callout-n2';
-      const style = (depth === 0 ? '--callout-color: ' : depth === 1 ? '--callout-inner: ' : '--callout-inner2: ') + info.color;
-      for (let l = first.number; l <= last.number; l++) {
-        const line = doc.line(l);
-        addLine(line.from, lineCls(base + (l === first.number ? ' ' + base + '-title' : '') + (l === last.number ? ' ' + base + '-end' : ''), { style }));
-      }
-      if (!lineActive(first.from)) {
-        const title = m[3] || (m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase());
-        add(first.from, first.to, Decoration.replace({
-          widget: new HtmlWidget('<span class="callout-icon">' + opts.calloutIcon(m[1]) + '</span><span class="callout-title-inner">' +
-            opts.renderInline(title) + '</span>', 'cm-fl-callout-title-widget', 'span', '--callout-color: ' + info.color)
-        }), true);
-      }
-    } else {
-      for (let l = first.number; l <= last.number; l++) addLine(doc.line(l).from, lineCls(depth > 0 ? 'cm-fl-quote-n' : 'cm-fl-quote'));
-    }
-    // > 표시 숨기기 (커서가 없는 줄만)
-    for (let l = first.number; l <= last.number; l++) {
-      const line = doc.line(l);
-      if (lineActive(line.from)) continue;
-      const mm = /^(\s{0,3}>[ \t]?)+/.exec(line.text);
-      if (mm) hideMark(line.from, line.from + mm[0].length);
-    }
-  }
-
-  function fenced(n) {
-    const first = doc.lineAt(n.from), last = doc.lineAt(n.to);
-    const info = n.getChild('CodeInfo');
-    const lang = info ? text(info.from, info.to).split(/\s+/)[0] : '';
-    const marks = n.getChildren('CodeMark');
-    const closed = marks.length >= 2 && last.number > first.number;
-    const isActive = active(first.from, last.to) || !closed;
-    // ```graph · ```mermaid · ```시간표 는 커서가 없으면 그림으로 (읽기 보기와 같은 결과)
-    if (!isActive && /^(graph|그래프|plot|mermaid|timetable|시간표)$/i.test(lang) && (!n.parent || n.parent.name === 'Document')) {
-      add(first.from, last.to, Decoration.replace({ block: true, widget: new HtmlWidget(opts.renderBlock(text(first.from, last.to)), 'cm-fl-diagram markdown-preview', 'div') }), true);
-      return;
-    }
-    const label = lang ? languageLabel(lang) : '';
-    const innerFirst = first.number + 1, innerLast = closed ? last.number - 1 : last.number;
-    const showFences = isActive || innerLast < innerFirst;
-    for (let l = first.number; l <= last.number; l++) {
-      const line = doc.line(l);
-      const isFence = l === first.number || (closed && l === last.number);
-      if (isFence && !showFences) { add(line.from, line.to, hiddenLine, true); continue; }
-      const top = showFences ? l === first.number : l === innerFirst;
-      const bottom = showFences ? l === last.number : l === innerLast;
-      addLine(line.from, lineCls('cm-fl-codeblock' + (isFence ? ' cm-fl-codeblock-fence' : '') + (top ? ' cm-fl-codeblock-begin' : '') + (bottom ? ' cm-fl-codeblock-end' : '')));
-      if (top && label) deco.push({ from: line.from, to: line.from, value: Decoration.widget({ widget: new LabelWidget(label), side: -1 }), widget: true });
-    }
-  }
-
   // 바뀌는(replace) 범위끼리 겹치면 바깥 것만 남기고, 그 안의 다른 장식은 버린다
   const replaced = deco.filter((d) => d.replace).sort((a, b) => a.from - b.from || (b.to - b.from) - (a.to - a.from));
   const kept = [];
@@ -857,14 +803,14 @@ function livePreview(opts) {
     },
     provide: (f) => EditorView.decorations.from(f)
   });
-  return [rangeField, field, rangeTracker, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
+  return [rangeField, field, rangeTracker, spaceWidth, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
 }
 
 /* ------------------------------------------------------------------
  * 편집 명령
  * ------------------------------------------------------------------ */
-const TABLE_ROW = /^(\s{0,3}(?:>[ \t]?)*)(\|.*\|)[ \t]*$/;
-const TABLE_DELIM = /^\s{0,3}(?:>[ \t]?)*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const TABLE_ROW = /^((?:[ \t]*>)*[ \t]*)(\|.*\|)[ \t]*$/;
+const TABLE_DELIM = /^(?:[ \t]*>)*[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 /** \( x \) → $x$, \[ … \] → 제 줄의 $$ … $$ (코드 블록·인라인 코드 안은 그대로) */
 export function convertLatexDelims(text) {
   if (!/\\[([]/.test(text)) return text;
@@ -1048,11 +994,16 @@ function toggleWrap(view, before, after = before) {
  * 고른 글이 통째로 바뀌면(바깥에서 온 글 · 표 고치기 등) 편집기가 시작이 끝보다 뒤인 선택을 만든다. 그대로 두면 다음에 누르는 Backspace 나
  * 글자가 오류로 먹히지 않으므로, 그런 선택은 바뀐 글 뒤의 커서로 바로잡는다
  */
+const sound = (sel) => (sel.ranges.every((r) => r.from <= r.to) ? null : { selection: EditorSelection.create(sel.ranges.map((r) => (r.from <= r.to ? r : EditorSelection.cursor(r.from))), sel.mainIndex) });
 const soundSelection = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || tr.selection || tr.newSelection.ranges.every((r) => r.from <= r.to)) return tr;
-  const sel = tr.newSelection;
-  return [tr, { selection: EditorSelection.create(sel.ranges.map((r) => (r.from <= r.to ? r : EditorSelection.cursor(r.from))), sel.mainIndex), sequential: true }];
+  const fix = tr.docChanged && !tr.selection && sound(tr.newSelection);
+  return fix ? [tr, { ...fix, sequential: true }] : tr;
 });
+// 되돌리기 · 다시 실행은 위의 거르개를 거치지 않는다 → 화면에 올리기 직전에 바로잡는다
+const dispatchSound = (trs, view) => {
+  const last = trs[trs.length - 1], fix = last && last.docChanged && sound(last.newSelection);
+  view.update(fix ? [...trs, last.state.update(fix)] : trs);
+};
 
 // 줄 머리의 표시(인용 > · 들여쓰기 · 제목 # · 목록 · 체크 상자)의 길이 – 그 뒤가 글
 const markLength = (text) => /^(?:\s{0,3}>[ \t]?)*(?: {0,3}#{1,6}(?:[ \t]+|$)|\s*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)(?:\[[ xX]\](?:[ \t]+|$))?)?)/.exec(text)[0].length;
@@ -1420,7 +1371,7 @@ export function create(opts) {
     })
   ];
 
-  const view = new EditorView({ parent: o.parent, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  const view = new EditorView({ parent: o.parent, dispatchTransactions: dispatchSound, state: EditorState.create({ doc: '', extensions: extensions() }) });
 
   // 상태를 통째로 갈아 끼운다 (노트 바꾸기)
   //   안드로이드 크롬 · 웹뷰에서는 자판과 EditContext 로 글을 주고받는데, view.setState 는 그 안의 글 · 커서를 앞 노트 것으로 둔다

@@ -182,8 +182,16 @@ const TOOLS = [
   ['done', '완료', '표로 보기 (커서를 표 아래로)']
 ];
 export class TableToolbar extends WidgetType {
-  eq() { return true; }
+  /** box: 인용 · 콜아웃 안이면 그 상자의 { cls, style } */
+  constructor(box) { super(); this.box = box; }
+  eq(o) { return (o.box && o.box.cls + o.box.style) === (this.box && this.box.cls + this.box.style); }
   toDOM(view) {
+    const bar = this.bar(view); if (!this.box) return bar;
+    const el = document.createElement('div');
+    el.className = this.box.cls; el.setAttribute('style', this.box.style); el.appendChild(bar);
+    return el;
+  }
+  bar(view) {
     const bar = document.createElement('div');
     bar.className = 'cm-fl-table-tools';
     bar.setAttribute('role', 'toolbar');

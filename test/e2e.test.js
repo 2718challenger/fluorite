@@ -947,11 +947,11 @@ const url = require('url');
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   ok('설정 추가: 읽기 폭, 줄 바꿈, 현재 줄 강조, 제목 숨기기, 코드 언어 이름, 수식 크기, 자동 저장 간격이 바로 적용');
 
-  // 콜아웃: 안쪽 콜아웃이 마지막 줄이면 바깥 아래 여백(22px)이 남고, 아이콘은 종류마다 다르며 Obsidian 연필·불꽃이 아님
+  // 콜아웃: 안쪽 콜아웃이 마지막 줄이면 바깥 아래 여백까지(24px) 남고, 아이콘은 종류마다 다르며 Obsidian 연필·불꽃이 아님
   await p.evaluate(async () => { await fluorite.createFile('콜아웃 여백.md', '> [!example] 바깥\n> > [!bug] 안쪽\n> > 내용\n\n끝\n'); fluorite.open('콜아웃 여백.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
   await p.waitForTimeout(300);
   const pad = await p.evaluate(() => { const l = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n-end.cm-fl-callout-end'))[0]; return l && [getComputedStyle(l).paddingBottom, getComputedStyle(l).backgroundSize]; });
-  assert.ok(pad && pad[0] === '22px' && /calc|px/.test(pad[1]), '바깥 아래 여백: ' + JSON.stringify(pad));
+  assert.ok(pad && pad[0] === '24px' && /calc|px/.test(pad[1]), '바깥 아래 여백: ' + JSON.stringify(pad));
   const icons = await p.evaluate(() => ['note', 'abstract', 'info', 'todo', 'tip', 'success', 'question', 'warning', 'failure', 'danger', 'bug', 'example', 'quote'].map((t) => FluoriteSyntax.calloutIconSvg(t)));
   assert.strictEqual(new Set(icons).size, 13, '아이콘 13종이 모두 다름');
   assert.ok(!icons.some((i) => i.includes('M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5') || i.includes('M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38')), 'Obsidian(Lucide) 연필·불꽃 도안이 아님');
@@ -991,12 +991,12 @@ const url = require('url');
   await p.evaluate(async () => { await fluorite.createFile('3단.md', '> [!example] 1단\n> > [!bug] 2단\n> > > [!warning] 3단\n> > > 안쪽 글\n\n끝\n'); fluorite.open('3단.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
   await p.waitForTimeout(300);
   const nest3 = await p.evaluate(() => {
-    const lines = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n2'));
+    const lines = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n')), count = (l) => getComputedStyle(l).backgroundImage.split('linear-gradient').length - 1;
     const last = lines[lines.length - 1];
-    return { n: lines.length, pad: last && getComputedStyle(last).paddingBottom, layers: last && getComputedStyle(last).backgroundImage.split('linear-gradient').length - 1, title: !!document.querySelector('.cm-fl-callout-n2-title') };
+    return { layers: lines.map(count), pad: last && getComputedStyle(last).paddingBottom, titles: document.querySelectorAll('.cm-fl-callout-n-title').length };
   });
-  assert.ok(nest3.n >= 2 && nest3.pad === '32px' && nest3.layers === 2, JSON.stringify(nest3));
-  ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 32px');
+  assert.deepStrictEqual(nest3, { layers: [1, 2, 2], pad: '36px', titles: 2 }, JSON.stringify(nest3));
+  ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 36px');
 
   // 새 설정들: 집중 모드 · 타자기 스크롤 · 주소 붙여넣기 · 줄바꿈 · 제목 번호 · 문단 간격 · 상태 표시줄 · 내 CSS · 새 노트 이름 · 제외 폴더
   const setS = (k, v) => p.evaluate(([k, v]) => { const s = JSON.parse(localStorage.getItem('fluorite.settings')); s[k] = v; localStorage.setItem('fluorite.settings', JSON.stringify(s)); }, [k, v]);

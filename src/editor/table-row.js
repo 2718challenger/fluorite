@@ -7,7 +7,7 @@ export const cutsOf = (line) => (syntax().tableCuts ? syntax().tableCuts(line) :
 
 /** 한 줄 → { prefix: 인용 기호, cells: 칸 글, cuts: 칸 경계(| 나 줄 끝)의 자리, trail: 오른쪽 끝에 | 가 있는가 }. 바깥 | 는 없어도 된다 */
 export function splitRow(text, from = 0) {
-  const prefix = /^(\s{0,3}(?:>[ \t]?)*)/.exec(text)[0], bars = cutsOf(text).filter((i) => i >= prefix.length);
+  const prefix = /^(?:[ \t]*>)*[ \t]*/.exec(text)[0], bars = cutsOf(text).filter((i) => i >= prefix.length);
   const lead = !!bars.length && !text.slice(prefix.length, bars[0]).trim(), trail = bars.length > (lead ? 1 : 0) && !text.slice(bars[bars.length - 1] + 1).trim();
   const cuts = [lead ? bars.shift() : prefix.length - 1].concat(bars, trail ? [] : [text.length]), cells = [];
   for (let k = 0; k + 1 < cuts.length; k++) cells.push(text.slice(cuts[k] + 1, cuts[k + 1]).trim());
