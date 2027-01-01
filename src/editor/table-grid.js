@@ -335,7 +335,13 @@ class GridState {
     if (from == null) return;
     const view = this.view, end = from + this.src.length;
     let pos;
-    if (dir < 0) pos = from > 0 ? from - 1 : from;
+    if (dir < 0 && !from) {
+      // 표가 글 맨 앞이면 위에 빈 줄을 만든다 – 표 앞에는 글을 쓸 자리가 없다
+      view.dispatch({ changes: { from: 0, insert: '\n' }, selection: { anchor: 0 }, scrollIntoView: true, userEvent: 'input' });
+      view.focus();
+      return;
+    }
+    if (dir < 0) pos = from - 1;
     else if (end >= view.state.doc.length) {
       // 표가 글 끝이면 아래에 빈 줄을 만든다
       view.dispatch({ changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 }, userEvent: 'input' });
@@ -344,6 +350,12 @@ class GridState {
     } else pos = end + 1;
     view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
     view.focus();
+  }
+  // 표 옆 · 둘레의 빈 곳을 눌렀을 때: 그 줄에서 가장 가까운 칸으로 (왼쪽이면 글 앞, 오른쪽이면 글 뒤)
+  editNear(x, y) {
+    const far = (v, a, b) => (v < a ? a - v : v > b ? v - b : 0), best = (list, fn) => list.reduce((m, e) => { const d = fn(e.getBoundingClientRect()); return !m || d < m.d ? { e, d } : m; }, null);
+    const tr = best(Array.from(this.dom.querySelectorAll('tr')), (r) => far(y, r.top, r.bottom)), td = tr && best(Array.from(tr.e.children), (r) => far(x, r.left, r.right)), el = td && td.e.querySelector('.cm-fl-tcell');
+    return !!el && this.startEdit(+el.dataset.r, +el.dataset.c, x < td.e.getBoundingClientRect().left ? 'start' : 'end');
   }
   // 편집기에서 ↑ ↓ 로 들어올 때: x 위치에 맞는 열
   enter(fromTop, x) {
@@ -467,7 +479,13 @@ class GridState {
       if (e.target.closest('.cm-fl-tgrip, .cm-fl-tadd')) { e.preventDefault(); return; }
       if (this.widget.ignoreEvent(e) === false) return;           // 링크·태그는 편집기가 연다
       const el = cellOf(e.target) || (e.target.closest('th,td') && e.target.closest('th,td').querySelector('.cm-fl-tcell'));
-      if (!el || e.button !== 0) return;
+      if (e.button !== 0) return;
+      if (!el) {
+        const sc = e.target.closest('.cm-fl-tscroll');
+        if (sc && e.clientY > sc.getBoundingClientRect().top + sc.clientHeight) return;      // 가로 스크롤 막대
+        e.preventDefault(); this.editNear(e.clientX, e.clientY);
+        return;
+      }
       if (el.classList.contains('is-editing')) return;           // 편집 중인 칸은 브라우저가 커서를 놓는다
       e.preventDefault();
       // 글자 그대로인 칸이면 누른 자리에 커서
@@ -657,7 +675,7 @@ class GridState {
     if (k === 'ArrowDown') { stop(); if (r + 1 < rows) this.startEdit(r + 1, c, 'end'); else this.leave(1); return; }
     if (k === 'ArrowLeft' && cr.start === 0 && cr.end === 0) {
       stop();
-      if (c > 0) this.startEdit(r, c - 1, 'end'); else if (r > 0) this.startEdit(r - 1, cols - 1, 'end'); else this.leave(-1);
+      if (c > 0) this.startEdit(r, c - 1, 'end'); else if (r > 0) this.startEdit(r - 1, cols - 1, 'end'); else if (this.from()) this.leave(-1);        // 글 맨 앞의 표: 첫 칸에서 더 왼쪽은 없다 (위로 나가는 것은 ↑)
       return;
     }
     if (k === 'ArrowRight' && cr.start === len && cr.end === len) {
@@ -787,6 +805,16 @@ class GridState {
 }
 
 /** 편집기에서 ↑ ↓ 로 표에 들어가기 – 바로 다음(앞) 줄이 격자 표이면 그 표의 칸을 연다 */
+/** 문서 자리 from 에서 시작하는 격자 */
+export function gridAt(view, from) {
+  for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) { const st = dom._flGrid; if (st && st.from() === from) return st; }
+  return null;
+}
+/** 화면의 그 높이에 걸친 격자에서 가장 가까운 칸을 고치기 시작한다 */
+export function gridNear(view, x, y) {
+  for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) { const r = dom.getBoundingClientRect(); if (y >= r.top && y <= r.bottom && dom._flGrid) return dom._flGrid.editNear(x, y); }
+  return false;
+}
 export function enterGrid(view, forward) {
   const sel = view.state.selection;
   if (sel.ranges.length > 1 || !sel.main.empty) return false;

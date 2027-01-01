@@ -666,8 +666,9 @@ const url = require('url');
     fluorite.open('표 입력.md'); fluorite.runCommand('view:edit');
   });
   await p.waitForTimeout(200);
-  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(3).to } }); });
-  await p.keyboard.press('Enter'); await p.keyboard.type('나'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
+  // (원문을 손으로 치는 중 – 표 안에 먼저 커서를 두어 원문을 편 뒤 줄 끝으로)
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(3).from + 3 } }); });
+  await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('나'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
   let tdoc = await src();
   assert.strictEqual(tdoc, '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |\n');
   await p.keyboard.press('Tab'); await p.keyboard.type('다');           // 마지막 칸에서 Tab → 새 행

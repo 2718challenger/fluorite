@@ -19,12 +19,14 @@ import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
 import { Strikethrough, TaskList, Table } from '@lezer/markdown';
 import { TableToolbar, tableOp, tableAt, editTable } from './table-edit.js';
-import { TableGridWidget, enterGrid } from './table-grid.js';
+import { TableGridWidget, enterGrid, gridNear, gridAt } from './table-grid.js';
 import { toggleInline, inlineMarked } from './inline-mark.js';
 import {
   unitSlot, blockEnter, itemEnter, emptyItemEnter, styledEnter, softEnter, fenceOver, indentLines, moveItems, copyItems, deleteItems,
   joinNext, joinPrev, pairBackspace, markBackspace
 } from './edit-keys.js';
+import { blockEdges, edgeBackspace, edgeDelete, startPos, toStart } from './block-edge.js';
+import { blockPlace, fenceFor } from './insert-block.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 
 // 자동완성 목록의 아이콘 – CodeMirror 기본 글자 아이콘 대신 앱의 선 아이콘(window.flIcon), 형광펜 색은 색 동그라미
@@ -1154,66 +1156,33 @@ const commands = {
   },
   insertRubyUnder(view) { commands.insertRuby(view, true); },
   insertCodeBlock(view) {
-    const { from, to } = view.state.selection.main;
-    const sel = view.state.sliceDoc(from, to);
-    const atStart = from === view.state.doc.lineAt(from).from;
-    const pre = (atStart ? '' : '\n') + '```\n';
-    commands.insert(view, pre + sel + (sel && !sel.endsWith('\n') ? '\n' : '') + '```\n', pre.length - 1);
+    const at = blockPlace(view, { trail: true }), f = fenceFor(at.picked);
+    at.put([f].concat(at.picked || [], [f]), [0, f.length]);
   },
   insertCallout(view, type) {
-    const { from, to } = view.state.selection.main;
-    const sel = view.state.sliceDoc(from, to);
-    const body = sel ? sel.split('\n').map((l) => '> ' + l).join('\n') : '> ';
-    const atStart = from === view.state.doc.lineAt(from).from;
-    const text = (atStart ? '' : '\n') + '> [!' + (type || 'note') + ']\n' + body;
     // 바로 아랫줄에 글이 붙어 있으면 그 글까지 콜아웃에 끌려 들어간다 (마크다운의 이어 쓰기) → 빈 줄을 하나 둔다
-    const end = view.state.doc.lineAt(to), next = end.number < view.state.doc.lines ? view.state.doc.line(end.number + 1).text : '';
-    const gap = next.trim() && !/^\s{0,3}>/.test(next) && !view.state.sliceDoc(to, end.to).trim() ? '\n' : '';
-    commands.insert(view, text + gap, text.length);
+    const at = blockPlace(view, { below: true }), rows = ['> [!' + (type || 'note') + ']'].concat((at.picked || ['']).map((l) => '> ' + l));
+    at.put(rows, [rows.length - 1, rows[rows.length - 1].length]);
   },
   insertMathBlock(view) {
-    const { from, to } = view.state.selection.main;
-    const sel = view.state.sliceDoc(from, to);
-    const atStart = from === view.state.doc.lineAt(from).from;
-    const pre = (atStart ? '' : '\n') + '$$\n';
-    commands.insert(view, pre + sel + '\n$$\n', pre.length + sel.length);
+    const at = blockPlace(view, { trail: true }), rows = at.picked || [''];
+    at.put(['$$'].concat(rows, ['$$']), [rows.length, rows[rows.length - 1].length]);
   },
-  // 표 넣기: 머리 행의 첫 칸을 골라 둔다
-  // 표 넣기: 머리 행의 첫 칸을 골라 둔다. 콜아웃·인용 안이면 줄마다 > 를 붙인다
+  // 표 넣기: 머리 행의 첫 칸을 골라 둔다. 고른 글이 있으면 첫 칸에
   insertTable(view, cols = 2, rows = 1) {
-    const { from, to } = view.state.selection.main;
-    const line = view.state.doc.lineAt(from);
-    const q = /^(\s{0,3}>[ \t]?)*/.exec(line.text)[0];
-    const blank = !line.text.slice(q.length).trim() && from >= line.from + q.length;
-    const pre = blank ? (from === line.from + q.length ? '' : '') : '\n' + q.trimEnd() + '\n' + q;
-    const head = '| ' + Array.from({ length: cols }, (_, i) => '열 ' + (i + 1)).join(' | ') + ' |';
-    const rowsText = [head, '|' + ' --- |'.repeat(cols)].concat(Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)));
-    // 줄 가운데에 넣으면 뒤에 남는 글이 표의 마지막 행이 되지 않게 빈 줄을 둔다
-    const rest = view.state.sliceDoc(to, view.state.doc.lineAt(to).to).trim();
-    const text = pre + rowsText.join('\n' + q) + '\n' + (rest ? q.trimEnd() + '\n' : '') + q;
-    const at = from + pre.length + 2;
-    if (!q) {
-      // 격자 편집이면 표 아래에 커서를 두고 첫 머리 칸을 연다 (Obsidian 처럼)
-      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: 'input' });
-      const start = from + pre.length;
-      for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) {
-        const st = dom._flGrid;
-        if (st && st.from() === start) { st.startEdit(0, 0, 'all'); return; }
-      }
-      view.dispatch({ selection: { anchor: at, head: at + 3 } });
-      return;
-    }
-    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: at, head: at + 3 }, scrollIntoView: true, userEvent: 'input' });
+    const r = view.state.selection.main, sel = view.state.sliceDoc(r.from, r.to).trim(), word = sel.includes('\n') ? '' : sel.replace(/\\?\|/g, '\\|');
+    const at = blockPlace(view, { above: true, below: true, trail: true, after: !word });
+    const names = Array.from({ length: cols }, (_, i) => (!i && word) || '열 ' + (i + 1));
+    const text = ['| ' + names.join(' | ') + ' |', '|' + ' --- |'.repeat(cols)].concat(Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)));
+    if (at.nested) { at.put(text, [0, 2], [0, 2 + names[0].length]); return; }
+    // 격자 편집이면 표 아래에 커서를 두고 첫 머리 칸을 연다 (Obsidian 처럼)
+    const start = at.put(text), st = gridAt(view, start);
+    if (st) st.startEdit(0, 0, 'all'); else view.dispatch({ selection: { anchor: start + 2, head: start + 2 + names[0].length } });
   },
   insertRule(view) {
-    const { from, to } = view.state.selection.main;
-    const line = view.state.doc.lineAt(from);
-    const q = /^(\s{0,3}>[ \t]?)*/.exec(line.text)[0];
     // 글 바로 아래의 --- 는 가로줄이 아니라 윗글을 제목으로 만든다 → 사이에 빈 줄을 둔다. 노트 맨 처음의 --- 는 속성(YAML)의 시작이라 한 줄 내린다
-    const head = view.state.sliceDoc(line.from + q.length, from), above = line.number > 1 ? view.state.doc.line(line.number - 1).text : '';
-    const pre = head.trim() ? '\n' + q.trimEnd() + '\n' + q : above.replace(/^(\s{0,3}>[ \t]?)*/, '').trim() || (line.number === 1 && !q) ? '\n' + q : '';
-    const text = pre + '---\n' + q;
-    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length }, scrollIntoView: true, userEvent: 'input' });
+    const at = blockPlace(view, { above: true, trail: true, leave: true, after: true });
+    at.put(at.top ? ['', '---'] : ['---']);
   },
   // 글머리 목록 / 번호 목록 켜고 끄기
   toggleList(view, kind) {
@@ -1344,9 +1313,11 @@ export function create(opts) {
     keymap.of(closeBracketsKeymap)
   ] : []);
 
+  const live = () => !!o.livePreview, grid = () => !!o.livePreview && o.tableGrid !== false;
   const extensions = () => [
     history(),
     soundSelection,
+    blockEdges(live, grid),
     drawSelection(),
     dropCursor(),
     rectangularSelection(),
@@ -1376,9 +1347,9 @@ export function create(opts) {
     } }),
     // 자동완성 목록이 열려 있으면 Tab 도 고르기 (들여쓰기 · 표 칸 옮기기보다 먼저)
     Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
-    Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => o.livePreview && o.tableGrid !== false && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
+    Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => grid() && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => grid() && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     Prec.highest(keymap.of([emptyItemEnter, blockEnter(() => o.autoPair), itemEnter, styledEnter].map((run) => ({ key: 'Enter', run })).concat(
-      { key: 'Shift-Enter', run: softEnter }, [pairBackspace, joinPrev, markBackspace].map((run) => ({ key: 'Backspace', run })), { key: 'Delete', run: joinNext }))),
+      { key: 'Shift-Enter', run: softEnter }, [pairBackspace, edgeBackspace(live, grid), joinPrev, markBackspace].map((run) => ({ key: 'Backspace', run })), [edgeDelete(live, grid), joinNext].map((run) => ({ key: 'Delete', run }))))),
     Prec.high(fenceOver(() => o.autoPair)),
     keymap.of([
       { key: 'Tab', run: indentLines(1), shift: indentLines(-1) },
@@ -1496,7 +1467,7 @@ export function create(opts) {
         const old = st.doc.toString();
         if (old !== text) view.dispatch({ changes: textChanges(old, text), annotations: Transaction.addToHistory.of(false) });
       } else {
-        setState(EditorState.create({ doc: text, extensions: extensions() }));
+        setState(EditorState.create({ doc: text, selection: { anchor: startPos(text) }, extensions: extensions() }));
       }
       // 새 상태는 포커스를 모른다 – 편집기에 포커스가 있는 채로 노트를 바꾸면(링크 클릭 등) 알려 줘야 커서 줄이 원문으로 보인다
       if (view.state.field(focusField, false) !== view.hasFocus) view.dispatch({ effects: setFocus.of(view.hasFocus) });
@@ -1530,6 +1501,9 @@ export function create(opts) {
     close() { if (currentPath != null) states.set(currentPath, view.state); blank(); },
     getText() { return view.state.doc.toString(); },
     focus() { view.focus(); },
+    toStart() { toStart(view); },
+    // 그 높이에 격자 표가 있으면 가장 가까운 칸으로 (표 옆 여백을 눌렀을 때)
+    enterTable(x, y) { return grid() && gridNear(view, x, y); },
     hasFocus() { return view.hasFocus; },
     setLivePreview(on) {
       o.livePreview = on;

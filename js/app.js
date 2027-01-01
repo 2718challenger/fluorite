@@ -8258,8 +8258,7 @@
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' || e.key === 'ArrowDown') {
       e.preventDefault();
-      editor.focus();
-      editor.view.dispatch({ selection: { anchor: 0 } });
+      editor.toStart();
     } else if (e.key === 'Escape') { el.title.value = baseName(current); editor.focus(); }
   });
   el.title.addEventListener('blur', commitTitle);
@@ -8320,11 +8319,14 @@
     const from = posAt(e.clientX, e.clientY), anchor = e.shiftKey ? v.state.selection.main.anchor : from;
     v.dispatch({ selection: { anchor, head: from }, scrollIntoView: false, userEvent: 'select.pointer' });
     const move = (ev) => {
-      if (!(ev.buttons & 1)) { stop(); return; }
+      if (!(ev.buttons & 1)) { stop(ev); return; }
       const head = posAt(ev.clientX, ev.clientY);
       if (head !== v.state.selection.main.head) v.dispatch({ selection: { anchor, head }, scrollIntoView: true, userEvent: 'select.pointer' });
     };
-    const stop = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', stop); };
+    const stop = (ev) => {
+      document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', stop);
+      if (ev.type === 'mouseup' && !e.shiftKey && v.state.selection.main.empty) E.enterTable(e.clientX, e.clientY);       // 표 옆을 눌렀으면 그 줄의 칸으로
+    };
     document.addEventListener('mousemove', move); document.addEventListener('mouseup', stop);
   }
   el.editorPane.addEventListener('mousedown', (e) => { if (current) marginDown(e, el.editorPane, editor, el.title); });
