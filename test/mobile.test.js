@@ -90,6 +90,13 @@ function fakeCapacitor(opts) {
       window.__fsLog.push('write ' + o.path.replace(/\.fluorite-tmp$/, ''));
       return { uri: 'file:///storage/' + k.replace(':', '/') };
     },
+    async appendFile(o) {
+      if (deny(o) || denyW(o)) return EACCES(o);
+      const fs = load(), k = real(fs, key(o));
+      if (!fs[k]) return gone(o, 'appendFile');
+      fs[k].data = o.encoding ? fs[k].data + o.data : btoa(atob(fs[k].data) + atob(o.data));
+      save(fs);
+    },
     async deleteFile(o) { const fs = load(), k = real(fs, key(o)); if (!fs[k]) return gone(o, 'deleteFile'); if (hidden(fs[k])) return EACCES(o); delete fs[k]; save(fs); },
     async rmdir(o) { const fs = load(), k = real(fs, key(o)); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
     // 실제 플러그인(IONFILELocalFilesHelper)처럼: 폴더는 받는 쪽이 있으면 거절하고, 파일은 받는 쪽을 먼저 지우고 옮긴다
@@ -349,6 +356,40 @@ function fakeCapacitor(opts) {
   assert.ok(!cmds.includes('export:pdf') && !cmds.includes('export:print') && !cmds.includes('vault:open-folder'), JSON.stringify(cmds.filter((c) => /export|vault/.test(c))));
   ok('내보내기 → 문서/Fluorite/내보내기, Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
 
+  // 9-1. 백업은 보관함 바깥(휴대폰의 문서 폴더)에 zip 으로, 새로 깐 앱에서 가져온다. 큰 것은 나누어 쓴다
+  {
+    const zipOf = (buf, args) => { const at = path.join(require('os').tmpdir(), 'fluorite-mobile-' + process.pid + '.zip'); fs.writeFileSync(at, buf); try { return [at, require('child_process').execFileSync('unzip', [...args, at]).toString()]; } catch (e) { return [at, '실패 ' + e.stdout + e.stderr]; } };
+    const said = (pg, re) => pg.waitForFunction((src) => [...document.querySelectorAll('.notice')].some((n) => new RegExp(src).test(n.textContent)), re.source, { timeout: 6000 });
+    await p.evaluate(async () => { await fluorite.vault().writeBinary('첨부/점.png', Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))); await fluorite.createFile('과제/백업 시험.md', '그림 ![[점.png]]\n'); });
+    await p.evaluate(() => fluorite.runCommand('vault:backup')); await said(p, /첨부 \d+개를 백업했습니다: 문서\/Fluorite 백업 \d{8}-\d{4}\.zip$/);
+    const at = await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).filter((k) => /\.zip$/.test(k)));
+    assert.ok(at.length === 1 && /^DOCUMENTS:Fluorite 백업 /.test(at[0]), '보관함 바깥에 하나: ' + at);
+    const [zipAt, list] = zipOf(Buffer.from(await fsGet(p, at[0]), 'base64'), ['-t']);
+    assert.ok(/No errors detected/.test(list), '성한 zip: ' + list.slice(-300));
+    const fresh = await page();
+    await fresh.p.evaluate(() => { fluorite.runCommand('app:settings'); }); await fresh.p.waitForTimeout(200);
+    const [pick] = await Promise.all([fresh.p.waitForEvent('filechooser'), fresh.p.click('.setting-item:has(.setting-name:text-is("백업")) button:has-text("가져오기")')]);
+    await pick.setFiles(zipAt); await said(fresh.p, /가져왔습니다/);
+    assert.deepStrictEqual([await fsGet(fresh.p, 'DOCUMENTS:Fluorite/과제/백업 시험.md'), (await fsGet(fresh.p, 'DOCUMENTS:Fluorite/첨부/점.png') || '').slice(0, 12), fresh.errs], ['그림 ![[점.png]]\n', 'iVBORw0KGgoA', []], '새로 깐 앱에서 되돌림');
+    await fresh.ctx.close();
+    await p.evaluate(() => {
+      const F = FluoriteMobile.Filesystem, w = F.writeFile, a = F.appendFile, v = fluorite.vault(), r = v.readBinary;
+      window.__zip = null; document.querySelectorAll('.notice').forEach((n) => n.remove());
+      v.assets.set('첨부/큰 책.pdf', ''); v.assets.set('첨부/없어진.pdf', ''); v.readBinary = (k) => (k === '첨부/큰 책.pdf' ? Promise.resolve(new Uint8Array(7 << 20).fill(65)) : k === '첨부/없어진.pdf' ? Promise.reject(new Error('없음')) : r.call(v, k));
+      F.writeFile = (o) => (/\.zip$/.test(o.path) ? (window.__zip = { at: o.path, parts: [o.data] }, Promise.resolve({})) : w(o));
+      F.appendFile = async (o) => { if (!window.__zip || window.__zip.at !== o.path) throw new Error('엉뚱한 파일에 이어 씀'); window.__zip.parts.push(o.data); };
+      window.__undo = () => { F.writeFile = w; F.appendFile = a; delete v.readBinary; v.assets.delete('첨부/큰 책.pdf'); v.assets.delete('첨부/없어진.pdf'); };
+      fluorite.runCommand('vault:backup');
+    });
+    await said(p, /읽지 못한 파일 1개는 빠졌습니다: 첨부\/없어진\.pdf/);
+    const parts = await p.evaluate(() => { window.__undo(); return window.__zip.parts; });
+    const big = zipOf(Buffer.concat(parts.map((x) => Buffer.from(x, 'base64'))), ['-t'])[1];
+    assert.ok(parts.length === 3 && /큰 책\.pdf|No errors detected/.test(big) && /No errors detected/.test(big), '나누어 쓴 zip: ' + parts.length + '조각 ' + big.slice(-300));
+    fs.rmSync(zipAt, { force: true });
+    await p.evaluate(async () => { await fluorite.deletePath('과제/백업 시험.md', { confirm: false }); }).catch(() => {});
+    ok('백업: 휴대폰의 문서 폴더에 zip 으로(큰 것은 나누어, 읽지 못한 것은 알림) → 새로 깐 앱의 설정에서 가져오기');
+  }
+
   // 10. 다른 앱이 바꾼 파일은 앱으로 돌아올 때(resume) 반영, 설정에 버전·위치
   await p.evaluate(() => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs['DOCUMENTS:Fluorite/동기화로 생긴 노트.md'] = { type: 'file', data: '다른 기기에서 씀', mtime: Date.now() }; localStorage.setItem('__fakefs', JSON.stringify(fs)); });
   await fire(p, 'resume');
@@ -389,6 +430,17 @@ function fakeCapacitor(opts) {
   await w.p.evaluate(() => fluorite.runCommand('app:settings')); await w.p.waitForTimeout(150);
   const where = await w.p.$eval('.settings-body', (e) => e.textContent);
   assert.ok(/앱 전용 폴더/.test(where) && /모든 파일 접근/.test(where) && /문서\/Fluorite 로 옮기기/.test(where), where.slice(0, 300));
+  // 문서 폴더에 쓸 수 없으면 백업은 앱 전용 폴더에 두되, 앱과 함께 지워진다고 알린다
+  await w.p.evaluate(() => fluorite.runCommand('vault:backup')); await w.p.waitForFunction(() => [...document.querySelectorAll('.notice')].some((n) => /백업했습니다: 앱 전용 폴더.*내보내기\/Fluorite 백업.*앱을 지우면 이 파일도 지워지니/.test(n.textContent)), null, { timeout: 5000 });
+  assert.ok(await w.p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).some((k) => /^EXTERNAL:Fluorite\/내보내기\/Fluorite 백업 .*\.zip$/.test(k))), '백업 파일');
+  // 예전 설치가 문서/Fluorite 에 남긴 같은 이름의 다른 그림 – 옮길 때 덮지 않는다
+  await w.p.evaluate(async () => {
+    await fluorite.vault().writeBinary('첨부/점.png', new Uint8Array([1, 2, 3])); await fluorite.vault().writeBinary('첨부/같은.png', new Uint8Array([7]));
+    await fluorite.createFile('그림 노트.md', '![[점.png]] ![[같은.png]]');
+    const f = JSON.parse(localStorage.getItem('__fakefs')); for (const d of ['DOCUMENTS:Fluorite', 'DOCUMENTS:Fluorite/첨부']) f[d] = f[d] || { type: 'directory', mtime: 1 };
+    f['DOCUMENTS:Fluorite/첨부/점.png'] = { type: 'file', data: btoa('예전'.length + 'old'), binary: true, mtime: 1 }; f['DOCUMENTS:Fluorite/첨부/같은.png'] = { type: 'file', data: btoa('\x07'), binary: true, mtime: 1 };
+    localStorage.setItem('__fakefs', JSON.stringify(f));
+  });
   // 옮기기 → 권한이 없으면 설정 열기를 묻는다 → 허용 뒤 다시 누르면 옮겨짐
   await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")'); await w.p.waitForTimeout(200);
   assert.ok(await w.p.evaluate(() => !document.querySelector('#modal').hidden), '모든 파일 접근 안내');
@@ -406,6 +458,8 @@ function fakeCapacitor(opts) {
   }
   assert.strictEqual(await fsGet(w.p, 'DOCUMENTS:Fluorite/폰 메모.md'), '쓰기 시험', '노트가 문서/Fluorite 로 옮겨짐');
   assert.ok(await fsGet(w.p, 'DOCUMENTS:Fluorite/광물 노트/형석.md'));
+  assert.deepStrictEqual(await w.p.evaluate(() => { const f = JSON.parse(localStorage.getItem('__fakefs')), at = (k) => (f['DOCUMENTS:Fluorite/' + k] || {}).data; return [atob(at('첨부/점.png')), at('첨부/점 (앱 보관함).png'), at('첨부/같은 (앱 보관함).png') || null, at('그림 노트.md')]; }),
+    ['2old', 'AQID', null, '![[점 (앱 보관함).png]] ![[같은.png]]'], '같은 이름의 다른 그림은 둘 다, 노트는 제 그림을');
   const after = await w.p.evaluate(() => ({ loc: JSON.parse(localStorage.getItem('fluorite.settings')).mobileLocation, count: fluorite.files().size }));
   assert.strictEqual(after.loc, 'documents');
   assert.ok(after.count >= 4, JSON.stringify(after));

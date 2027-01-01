@@ -509,6 +509,11 @@
   }
   // Android 앱: 문서/Fluorite 폴더 (권한이 없으면 앱 전용 저장소)를 보관함으로 쓴다
   const TMP = '.fluorite-tmp';        // 쓰는 중인 파일 이름의 끝
+  function toBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
   class MobileVault {
     constructor(directory, root) {
       this.kind = 'mobile';
@@ -628,9 +633,7 @@
       movedAssets(this, from, to, (url, k, nk) => { const u = String(url || ''); return u.endsWith('/' + enc(k)) ? u.slice(0, -enc(k).length) + enc(nk) : u.endsWith('/' + k) ? u.slice(0, -k.length) + nk : u; });
     }
     async writeBinary(path, data) {
-      let bin = '';
-      for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000));
-      this.assets.set(path, await this.put(path, { data: btoa(bin), recursive: true }));
+      this.assets.set(path, await this.put(path, { data: toBase64(data), recursive: true }));
       if (this.sigs) this.sigs.set(path, await this.sigAt(path));
     }
     async readBinary(path) {
@@ -751,20 +754,31 @@
     }
     if (!(await flushAll())) { tellUnsaved(); return; }
     const dst = new MobileVault(Directory.Documents, 'Fluorite');
-    const existing = new Map(((await dst.load().catch(() => ({ notes: [] }))).notes).map((n) => [n.path, n]));
+    const there = await dst.load().catch(() => ({ notes: [], assets: [] }));
+    const existing = new Map(there.notes.map((n) => [n.path, n]));
+    dst.assets = new Map(there.assets.map(([p, , uri]) => [p, uri]));
     let moved = 0, renamed = 0;
-    const failed = [];
-    for (const [p, f] of Array.from(files)) {
-      let to = p;
-      if (existing.has(p) && existing.get(p).content !== f.content) { to = uniqueIn(existing, folderOf(p), baseName(p) + ' (앱 보관함)'); renamed++; }
-      if (existing.has(to)) continue;
-      try { await dst.write(to, f.content, null); moved++; } catch (e) { failed.push(baseName(p)); }
-    }
-    for (const rel of vault.assets ? vault.assets.keys() : []) {
+    const failed = [], renamedAssets = [];
+    for (const rel of vault.assets ? Array.from(vault.assets.keys()) : []) {
       try {
-        const r = await vault.fs.readFile(vault.opts(rel));
-        await dst.fs.writeFile(dst.opts(rel, { data: r.data, recursive: true }));
+        const data = await vault.readBinary(rel), have = (n) => Array.from(dst.assets.keys()).find((k) => k.toLowerCase() === n.toLowerCase());
+        let to = rel;
+        if (have(rel)) {                                       // 예전 설치가 남긴 같은 이름의 그림 – 다르면 덮지 않고 이름을 바꿔 둘 다 남긴다
+          const old = await dst.readBinary(have(rel)).catch(() => null);
+          if (old && sameBytes(old, data)) continue;
+          const dot = rel.lastIndexOf('.');
+          for (let n = 1; have(to); n++) to = rel.slice(0, dot) + ' (앱 보관함' + (n > 1 ? ' ' + n : '') + ')' + rel.slice(dot);
+          renamedAssets.push([rel, to]); renamed++;
+        }
+        await dst.writeBinary(to, data);
       } catch (e) { failed.push(rel.split('/').pop()); }
+    }
+    for (const [p, f] of Array.from(files)) {
+      const text = pointToAssets(f.content, p, renamedAssets);
+      let to = p;
+      if (existing.has(p) && existing.get(p).content !== text) { to = uniqueIn(existing, folderOf(p), baseName(p) + ' (앱 보관함)'); renamed++; }
+      if (existing.has(to)) continue;
+      try { await dst.write(to, text, null); moved++; } catch (e) { failed.push(baseName(p)); }
     }
     // 하나라도 옮기지 못했으면 지금 폴더를 계속 쓴다 (옮긴 것은 사본으로 남는다)
     if (failed.length) { notice('파일 ' + failed.length + '개를 옮기지 못해 지금 저장 위치를 그대로 씁니다: ' + failed.slice(0, 3).join(', '), 9000); return; }
@@ -4735,10 +4749,10 @@
 
     C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
     C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', when: () => !mobile, keywords: 'open folder directory disk vault' }),
-    C('vault:backup', '보관함', '보관함 백업하기 (.zip 으로 내려받기)', backupVault, { icon: 'download', when: () => vault.kind === 'local', keywords: 'backup export zip 백업 내보내기 아이폰' }),
+    C('vault:backup', '보관함', '보관함 백업하기 (.zip 파일로)', backupVault, { icon: 'download', when: () => vault.kind !== 'none', keywords: 'backup export zip 백업 내보내기 아이폰 안드로이드' }),
     C('note:style', '노트', '이 노트의 색 · 아이콘 바꾸기', () => { const r = el.tree.querySelector('.tree-item.is-active'); const b = r ? r.getBoundingClientRect() : { right: 300, top: 120 }; pickTreeStyle(current, false, b.right + 4, b.top); }, { icon: 'palette', when: () => !!current, keywords: 'color icon folder style 색 아이콘 색깔 꾸미기 iconize' }),
     C('import:hwpx', '파일', '한글 문서(.hwpx) 가져오기', importHwpx, { icon: 'upload', when: () => !!window.FluoriteHwpxImport, keywords: 'import hwp hwpx hangul hancom 한글 한컴 아래아 가져오기 변환' }),
-    C('vault:import', '보관함', '백업·노트 가져오기 (.zip / .md / .hwpx)', importVault, { icon: 'upload', when: () => vault.kind === 'local', keywords: 'import restore zip 복원 가져오기 아이폰' }),
+    C('vault:import', '보관함', '백업·노트 가져오기 (.zip / .md / .hwpx)', importVault, { icon: 'upload', when: () => vault.kind !== 'none', keywords: 'import restore zip 복원 가져오기 아이폰 안드로이드' }),
     C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && !mobile && vault.kind !== 'local', keywords: 'browser local' }),
     C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
@@ -5795,6 +5809,7 @@
         { title: 'Fluorite 보관함 (브라우저)', icon: 'database', checked: vault.kind === 'local', run: useLocalVault },
         { title: vault.kind === 'fs' ? '폴더: ' + vault.name : '컴퓨터의 폴더 열기…', icon: 'folder-open', checked: vault.kind === 'fs', run: openFolder });
     }
+    if (vault.kind !== 'none') items.push('-', { title: '보관함 백업하기…', icon: 'download', run: backupVault }, { title: '백업 · 노트 가져오기…', icon: 'upload', run: importVault });
     items.push('-', { title: '설정', icon: 'settings', run: () => openSettings() },
       { title: '안내 노트 최신판으로 바꾸기', icon: 'help', run: restoreWelcome },
       { label: 'Fluorite ' + APP_VERSION });
@@ -5805,16 +5820,47 @@
     if (shown) el.menu.style.top = Math.max(8, r.top - mh - 4) + 'px';
     else el.menu.style.left = Math.max(8, (innerWidth - el.menu.offsetWidth) / 2) + 'px';
   }
-  /* 브라우저·웹 앱 보관함 백업 – 노트와 그림을 폴더 구조 그대로 ZIP 하나로 */
+  /* 보관함 백업 – 노트와 그림을 폴더 구조 그대로 ZIP 하나로. 어느 기기의 Fluorite 에서든 “백업 · 노트 가져오기” 로 되돌린다 */
+  let backingUp = false;
   async function backupVault() {
-    await flushAll();
-    const entries = [];
-    for (const [p, f] of files) entries.push({ name: p, data: f.content });
-    if (vault.readBinary) for (const p of vault.assets.keys()) { const d = await vault.readBinary(p); if (d) entries.push({ name: p, data: d }); }
-    const d = new Date(), z = (n) => String(n).padStart(2, '0');
-    const name = 'Fluorite 백업 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.zip';
-    saveBinary(name, FluoriteHwp.zip(entries), 'application/zip', () => notice('노트 ' + files.size + '개' + (entries.length > files.size ? '·첨부 ' + (entries.length - files.size) + '개' : '') + '를 백업했습니다: ' + name, 6000));
+    if (backingUp) return;
+    backingUp = true;
+    let busy = null;
+    const slow = setTimeout(() => { busy = notice('백업 파일을 만드는 중입니다…', 600000); }, 700), done = () => { backingUp = false; clearTimeout(slow); if (busy) busy.remove(); };
+    try {
+      await flushAll();
+      const v = vault, entries = Array.from(files, ([p, f]) => ({ name: p, data: f.content })), notes = entries.length, lost = Array.from(v.unread ? v.unread.keys() : []);
+      if (v.readBinary) for (const p of Array.from(v.assets.keys())) { const d = await v.readBinary(p).catch(() => null); if (d) entries.push({ name: p, data: d }); else lost.push(p); }
+      const d = new Date(), z = (n) => String(n).padStart(2, '0');
+      const name = 'Fluorite 백업 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.zip';
+      const bytes = FluoriteHwp.zip(entries), what = '노트 ' + notes + '개' + (entries.length > notes ? '·첨부 ' + (entries.length - notes) + '개' : '') + '를 백업했습니다: ';
+      const tell = (where, warn) => notice(what + (where || name) + (lost.length ? '. 읽지 못한 파일 ' + lost.length + '개는 빠졌습니다: ' + lost.slice(0, 3).join(', ') : '') + (warn || ''), lost.length || warn ? 12000 : 7000);
+      if (mobile && v.kind === 'mobile') {
+        // 보관함 바깥, 휴대폰의 문서 폴더에 – 앱 전용 폴더에 두면 앱을 지울 때 백업까지 지워진다
+        let where = '', warn = '';
+        try { where = await saveToDocuments(name, bytes); }
+        catch (e) {
+          await v.writeBinary('내보내기/' + name, bytes); v.assets.delete('내보내기/' + name);
+          where = v.where + '/내보내기/' + name;
+          if (!v.isDocuments) warn = '. 앱을 지우면 이 파일도 지워지니 파일 관리자로 다른 곳에 복사해 두세요.';
+        }
+        tell(where, warn);
+      } else saveBinary(name, bytes, 'application/zip', (where) => tell(where));
+    } catch (e) { notice('백업하지 못했습니다: ' + errText(e), 7000); }
+    finally { done(); }
   }
+  // Android 의 문서 폴더에 저장. 통째로 넘기면 큰 보관함에서 메모리가 모자라므로 나누어 이어 붙인다
+  async function saveToDocuments(name, bytes) {
+    const at = { path: name, directory: mobile.Directory.Documents }, STEP = 3 << 20;
+    try {
+      for (let i = 0; i === 0 || i < bytes.length; i += STEP) {
+        const o = Object.assign({ data: toBase64(bytes.subarray(i, i + STEP)), recursive: true }, at);
+        await (i ? mobile.Filesystem.appendFile(o) : mobile.Filesystem.writeFile(o));
+      }
+    } catch (e) { await mobile.Filesystem.deleteFile(at).catch(() => { /* 만들지 못했다 */ }); throw e; }
+    return '문서/' + name;
+  }
+  const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   // ZIP 읽기 (압축 안 함 · deflate) – 중앙 디렉터리를 따라 읽는다
   async function unzip(bytes) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -5878,7 +5924,7 @@
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = '.hwpx,.hwp,application/hwp+zip';
+    if (!mobile) input.accept = '.hwpx,.hwp,application/hwp+zip';        // Android 는 모르는 확장자의 파일을 아예 고를 수 없게 한다
     input.addEventListener('change', async () => {
       let last = null;
       for (const f of Array.from(input.files || [])) {
@@ -5893,7 +5939,7 @@
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = '.zip,.md,.markdown,.txt,.hwpx,application/zip,text/markdown,text/plain';
+    if (!mobile) input.accept = '.zip,.md,.markdown,.txt,.hwpx,application/zip,text/markdown,text/plain';
     input.addEventListener('change', async () => {
       const list = Array.from(input.files || []);
       let notes = 0, assets = 0, skipped = 0, both = 0, last = null;
@@ -5908,7 +5954,7 @@
         const there = Array.from(vault.assets.keys()).find((k) => k.toLowerCase() === rel.toLowerCase());
         if (there) {
           const old = await vault.readBinary(there).catch(() => null);
-          if (old && old.length === data.length && old.every((x, i) => x === data[i])) return;
+          if (old && sameBytes(old, data)) return;
           const dot = rel.lastIndexOf('.'), to = freeAsset((n) => rel.slice(0, dot) + ' (가져옴' + (n > 1 ? ' ' + n : '') + ')' + rel.slice(dot));
           moved.push([rel, to]); rel = to; both++;
         }
@@ -6211,7 +6257,7 @@
       return;
     }
     if (native) {
-      native.saveFile(name, text).then((saved) => { if (saved) notice('저장했습니다: ' + saved); });
+      native.saveFile(name, text).then((saved) => { if (saved) notice('저장했습니다: ' + saved); }).catch((e) => notice('저장하지 못했습니다: ' + errText(e), 6000));
       return;
     }
     const blob = new Blob([text], { type });
@@ -7153,7 +7199,7 @@
       vault.writeBinary(rel, bytes).then(() => done(vault.where + '/' + rel), (e) => notice('저장하지 못했습니다: ' + errText(e), 6000));
       return;
     }
-    if (native) { native.saveFile(name, bytes).then((saved) => { if (saved) done(saved); }); return; }
+    if (native) { native.saveFile(name, bytes).then((saved) => { if (saved) done(saved); }).catch((e) => notice('저장하지 못했습니다: ' + errText(e), 6000)); return; }
     anchorSave(name, new Blob([bytes], { type }));
     done('');
   }
@@ -7339,7 +7385,7 @@
 
   // [id, 이름, 아이콘, 묶음, 한 줄 설명]
   const SECTIONS = [
-    ['general', '일반', 'settings', '기본', '보관함 · 업데이트 · 설정 백업'],
+    ['general', '일반', 'settings', '기본', '보관함 · 백업 · 업데이트 · 설정 옮기기'],
     ['appearance', '모양', 'sun', '기본', '테마 · 강조색 · 사이드바 · 상태 표시줄 · 내 CSS'],
     ['fonts', '글꼴 · 글자 크기', 'type', '기본', '본문 · 코드 글꼴, 글자 크기, 줄 간격, 화면 크기'],
     ['editor', '편집 화면', 'pencil', '쓰기', '보기 방식 · 라이브 프리뷰 · 줄 번호 · 집중 모드 · 자동 저장'],
@@ -7458,6 +7504,8 @@
       mobile && vault.kind === 'mobile' ? mobileStorageItem() : null,
       item('보관함', esc(vault.where || vault.root || vault.name) + '<br>노트 ' + files.size + '개',
         mobile ? null : h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
+      vault.kind === 'none' ? null : item('백업', '모든 노트와 그림을 폴더째 <code>.zip</code> 파일 하나로 저장합니다. 다른 기기나 새로 설치한 앱에서 “가져오기”로 되돌립니다. 이미 있는 노트는 덮지 않습니다.',
+        h('div', { class: 'control-row' }, button('백업하기', backupVault), button('가져오기', () => { closeSettings(); importVault(); }))),
       item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 다시 엽니다.', toggle('restoreTabs', true)),
       item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트와 내 스니펫 · 내 CSS 는 그대로 둡니다.', button('초기화', () => {
         confirmAsk('설정을 모두 처음 값으로 되돌릴까요?', '초기화', () => {
@@ -7607,8 +7655,8 @@
       const r = await mobile.AppUpdate.download({ url: mUpdate.url, name: mUpdate.name });
       if (r.signerKnown && !r.sameSigner) {
         // 다른 키로 서명한 APK 는 Android 가 “앱이 설치되지 않음”으로 거절한다 (예전에 다른 곳에서 받은 APK 를 깔았을 때)
-        setMUpdate({ state: 'error', message: '지금 앱과 서명이 달라 덮어 설치할 수 없습니다. 노트를 백업한 뒤 앱을 지우고 새 APK 를 설치하세요.' });
-        notice(mUpdate.message, 9000, { label: '릴리스 열기', run: () => openExternal('https://github.com/2718challenger/fluorite/releases/latest') });
+        setMUpdate({ state: 'error', message: '지금 앱과 서명이 달라 덮어 설치할 수 없습니다. 보관함을 백업한 뒤 앱을 지우고 새 APK 를 설치하세요.' });
+        notice(mUpdate.message, 12000, { label: '백업하기', run: async () => { await backupVault(); openExternal('https://github.com/2718challenger/fluorite/releases/latest'); } });
         return;
       }
       if (!r.newer) { setMUpdate({ state: 'latest' }); return; }
