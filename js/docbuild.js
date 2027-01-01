@@ -63,36 +63,37 @@
 
   /* ---------- 글 너비 어림 (표의 열 너비) ---------- */
   var WIDE = /[\u1100-\u11ff\u2190-\u21ff\u2460-\u27bf\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/;
-  function textEm(s) {
+  function textEm(s, mono) {
     var w = 0;
     for (var i = 0; i < s.length; i++) {
       var c = s[i], k = s.charCodeAt(i);
       if (k >= 0xDC00 && k <= 0xDFFF) continue;
-      w += WIDE.test(c) || k >= 0xD800 && k <= 0xDBFF ? 1 : /[ilj.,:;'|!()[\] ]/.test(c) ? 0.33 : /[MWmw@%]/.test(c) ? 0.9 : 0.58;
+      w += WIDE.test(c) || k >= 0xD800 && k <= 0xDBFF ? 1 : mono ? 0.56 : /[ilj.,:;'|!()[\] ]/.test(c) ? 0.33 : /[MWmw@%]/.test(c) ? 0.9 : 0.58;
     }
     return w;
   }
-  // 칸 안에서 가장 긴 줄(max) · 가장 긴 낱말(min) · 가장 넓은 수식(fix) (em). em: 칸 글자 크기(twip)
-  function extent(td, em) {
+  // 칸 안에서 가장 긴 줄(max) · 가장 긴 낱말(min) · 가장 넓은 수식(fix) (em). em: 칸 글자 크기(twip), room: 수식에 더 줄 너비(배)
+  function extent(td, em, room) {
     var max = 0, min = 0, fix = 0, line = 0, word = 0;
     var add = function (w, least) { line += w; word += w; if (line > max) max = line; if ((least || word) > min) min = least || word; };
     var brk = function () { line = word = 0; };
-    (function walk(n, pad) {
+    (function walk(n, pad, mono) {
       if (n.nodeType === 3) {
-        n.nodeValue.replace(/[\t\n\r ]+/g, ' ').split(/( )/).forEach(function (p) { if (p === ' ') { word = 0; if (line) line += 0.33; } else if (p) add(textEm(p)); });
+        n.nodeValue.replace(/[\t\n\r ]+/g, ' ').split(/( )/).forEach(function (p) { if (p === ' ') { word = 0; if (line) line += mono ? 0.56 : 0.33; } else if (p) add(textEm(p, mono)); });
         return;
       }
       if (n.nodeType !== 1 || SKIP[n.tagName.toUpperCase()] || n.tagName === 'RT') return;
       var cls = n.classList, px;
-      if (cls.contains('katex')) { var w = formulaEm(n, em); fix = Math.max(fix, w); word = 0; add(w, 1); word = 0; return; }
+      if (cls.contains('katex')) { var w = formulaEm(n, em) * (room || 1); fix = Math.max(fix, w); word = 0; add(w, 1); word = 0; return; }
       if (n.tagName === 'IMG') { px = parseFloat(n.getAttribute('width')) || 0; word = 0; add(px = Math.max(1, (px || +n.getAttribute('data-w') || 100) * PX / em), Math.min(px, 8)); word = 0; return; }      // 그림은 칸에 맞춰 줄일 수 있다
       if (n.tagName === 'BR') { brk(); return; }
       var b = BLOCK[n.tagName] || n.tagName === 'SMALL' && n.closest('.fl-timetable');
       if (b) brk();
       if (n.tagName === 'LI') { line = pad = (pad || 0) + 1.6; }
-      each(n.childNodes, function (c) { walk(c, pad); });
+      if (/^(CODE|KBD|SAMP|TT)$/.test(n.tagName)) mono = true;
+      each(n.childNodes, function (c) { walk(c, pad, mono); });
       if (b) brk();
-    })(td, 0);
+    })(td, 0, false);
     return { max: max, min: min, fix: fix };
   }
   // 수식 하나의 너비 (em). 수식은 줄을 나눌 수 없어 칸이 이보다 좁으면 옆 칸으로 넘친다 – 한글 수식 상자의 너비로 잰다
@@ -433,7 +434,7 @@
       if (!cols) return;
       var want = [], least = [], i;
       for (i = 0; i < cols; i++) { want[i] = 460; least[i] = 460; }
-      list.forEach(function (it) { it.ex = extent(it.tds[0], em); var a = it.ex.max * em * 1.0865 + pad + 40, b = Math.max(Math.min(it.ex.min * em * 1.025 + pad, avail / 2), it.ex.fix * em + pad); if (it.cs === 1) { want[it.c] = Math.max(want[it.c], a); least[it.c] = Math.max(least[it.c], b); } });
+      list.forEach(function (it) { it.ex = extent(it.tds[0], em, self.MATH); var a = it.ex.max * em * 1.0865 + pad + 40, b = Math.max(Math.min(it.ex.min * em * 1.025 + pad, avail / 2), it.ex.fix * em + pad); if (it.cs === 1) { want[it.c] = Math.max(want[it.c], a); least[it.c] = Math.max(least[it.c], b); } });
       list.forEach(function (it) { if (it.cs < 2) return; var sum = 0, k; for (k = 0; k < it.cs; k++) sum += want[it.c + k]; var more = (it.ex.max * em * 1.025 + pad - sum) / it.cs; if (more > 0) for (k = 0; k < it.cs; k++) want[it.c + k] += more; });
       var ws;
       if (tt) { var w0 = Math.min(avail * 0.25, want[0]); ws = want.map(function (v, k) { return Math.floor(k ? (avail - w0) / (cols - 1 || 1) : w0); }); } else ws = colWidths(want, least, avail);

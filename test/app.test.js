@@ -95,6 +95,18 @@ const path = require('path');
   assert.ok(docXml.includes('xmlns:m=') && (docXml.match(/<m:oMath>/g) || []).length >= 2 && docXml.includes('<m:oMathPara>') && docXml.includes('<m:f>') && !docXml.includes('⟦M'), 'Word 수식(OMML)');
   ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃, 수식은 Word 수식(OMML)');
 
+  // 인터넷 그림(다른 사이트의 파일은 화면에서 읽을 수 없어 메인 프로세스가 받는다)도 문서에 들어간다
+  const webPng = fs.readFileSync(path.join(__dirname, '..', 'build', 'icon.png'));
+  const web = require('http').createServer((q, r) => { const ok = q.url === '/web.png'; r.writeHead(ok ? 200 : 404, { 'content-type': ok ? 'image/png' : 'text/plain' }); r.end(ok ? webPng : ''); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const webAt = 'http://127.0.0.1:' + web.address().port + '/';
+  await win.evaluate(async (u) => { document.querySelectorAll('.notice').forEach((n) => n.remove()); await window.fluorite.createFile('인터넷 그림.md', `![가|80](${u}web.png)\n\n![없는 것](${u}no.png)\n`); window.fluorite.open('인터넷 그림.md'); window.fluorite.runCommand('export:docx'); }, webAt);
+  await win.waitForFunction(() => /Word 문서로 저장했습니다.*그림 1개는 읽지 못해/.test(document.body.textContent), null, { timeout: 30000 });
+  web.close(); web.closeAllConnections();
+  assert.ok(require('child_process').execFileSync('unzip', ['-p', path.join(saveDir, '인터넷 그림.docx'), 'word/media/image1.png'], { maxBuffer: 1e8 }).equals(webPng), '받은 그림 그대로');
+  await win.evaluate(() => window.fluorite.open('앱 테스트2.md'));
+  ok('인터넷 그림도 Word 문서에 들어가고, 없는 그림은 알림');
+
   // PDF 보기: 보관함 폴더의 PDF 를 열어 글자 층까지
   await win.evaluate(async (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));

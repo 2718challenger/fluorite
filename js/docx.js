@@ -91,7 +91,7 @@
   /* ---------- 문단 · 표를 적는 법 (HTML 을 푸는 일은 js/docbuild.js) ---------- */
   var SIZES = { Title: 44, Heading1: 36, Heading2: 30, Heading3: 26, Heading4: 24, TableText: 20, FootnoteText: 18, Caption: 19, CodeBlock: 19 };
   var Builder = D.extend({
-    W: TEXT_W, PAD: CELL_PAD, COLS: MAX_COLS, BASE: 22, LIST: 60,
+    W: TEXT_W, PAD: CELL_PAD, COLS: MAX_COLS, BASE: 22, LIST: 60, MATH: 1.18,      // 수식은 한글보다 조금 넓게 그려진다 (LibreOffice 는 칸을 넘으면 잘라 버린다)
     sizeOf: function (style) { return SIZES[style] || 22; },
     hang: function (o) { return o.ordered ? 300 + 110 * o.digits : 340; },
     listMark: function (o) { return { id: o.ordered ? this.doc.ordered(o.kind, o.lvl, o.start) : 1, lvl: o.lvl }; },

@@ -6355,8 +6355,13 @@
   }
   // 여러 개를 한꺼번에 받는다 (못 받은 것은 빠진다)
   async function webPictures(urls) {
-    const out = new Map();
-    await Promise.all(Array.from(new Set(urls)).map(async (u) => { const got = await webPicture(u).catch(() => null); if (got && got.data && got.data.length) out.set(u, got); }));
+    const out = new Map(), list = Array.from(new Set(urls));
+    // 그림이 있는 곳이 느리면 몇 초 걸린다 – 멈춘 것처럼 보이지 않게
+    let wait = null;
+    const t = setTimeout(() => { wait = notice('인터넷 그림을 받는 중입니다…', 20000); }, 900);
+    await Promise.all(list.map(async (u) => { const got = await webPicture(u).catch(() => null); if (got && got.data && got.data.length) out.set(u, got); }));
+    clearTimeout(t);
+    if (wait) wait.remove();
     return out;
   }
   // 내보낼 HTML 의 그림을 모아 <img data-pic="번호"> 로 잇는다 (못 읽는 것은 그대로 둔다)
