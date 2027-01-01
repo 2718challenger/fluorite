@@ -208,6 +208,7 @@
 
   // 표 줄 안의 | 를 칸 나눔으로 읽지 않게 잠시 바꿔 두는 글자 (루비·위키링크·임베드 안의 |)
   var BAR = '';
+  var MBAR = '\uE000';
   // 인라인 글을 따로 읽어 토큰으로 (루비 바탕·읽기, 위키링크 별칭 안의 서식)
   function inlineTokens(state, text) {
     var out = [];
@@ -1004,8 +1005,58 @@
     }
     return '<code class="math-source">' + String(tex).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</code>';
   }
+  // 표 한 줄에서 안의 | 가 칸 나눔이 아닌 곳 [[안쪽 시작, 안쪽 끝, 종류, 기호까지 시작, 끝]] – `코드` · $수식$ · [[노트|별칭]] · {漢字|かんじ}. 짝이 없는 기호는 보통 글자다
+  function tableSpans(line) {
+    var out = [], i = 0, n = line.length, j, end;
+    while (i < n) {
+      var c = line[i];
+      if (c === '\\') { i += 2; continue; }
+      if (c === '`') {
+        var tick = /^`+/.exec(line.slice(i))[0].length, runs = /`+/g, m;
+        runs.lastIndex = i + tick; end = -1;
+        while ((m = runs.exec(line))) if (m[0].length === tick) { end = m.index; break; }
+        if (end >= 0) out.push([i + tick, end, 'code', i, end + tick]);
+        i = end < 0 ? i + tick : end + tick; continue;
+      }
+      if (c === '$') {
+        var d = line[i + 1] === '$' ? 2 : 1, start = i + d; end = -1;
+        if (d === 1 && /[\s$]/.test(line[start] || ' ')) { i++; continue; }
+        for (j = start; j < n; j++) {
+          if (line[j] === '\\') { j++; continue; }
+          if (d === 2 ? line.slice(j, j + 2) === '$$' : line[j] === '$') {
+            if (d === 2 || !(/\s/.test(line[j - 1]) || /[0-9]/.test(line[j + 1] || ''))) end = j;
+            break;
+          }
+        }
+        if (end < 0) { i++; continue; }
+        out.push([start, end, 'math', i, end + d]); i = end + d; continue;
+      }
+      // [[노트|별칭]] · ![[그림.png|200]]
+      if (c === '[' && line[i + 1] === '[') {
+        end = line.indexOf(']]', i + 2);
+        var win = end < 0 ? '' : line.slice(i + 2, end);
+        if (win.trim() && !/[\[\]]/.test(win)) { out.push([i + 2, end, 'link', i, end + 2]); i = end + 2; continue; }
+      }
+      // {바탕|읽기}
+      if (c === '{' && line[i + 1] !== '{') {
+        var sc = scanRuby(line, i, n);
+        if (sc && rubyParts(sc.parts)) { out.push([i, sc.end + 1, 'ruby', i, sc.end + 1]); i = sc.end + 1; continue; }
+      }
+      i++;
+    }
+    return out;
+  }
+  // 표 한 줄에서 칸을 나누는 | 의 자리 (편집기의 표 격자도 이것을 쓴다 – 읽기 보기와 칸이 어긋나지 않게)
+  function tableCuts(line) {
+    var spans = tableSpans(line), out = [], k = 0;
+    for (var i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
+      while (k < spans.length && spans[k][1] <= i) k++;
+      if (line[i - 1] !== '\\' && !(k < spans.length && spans[k][0] <= i)) out.push(i);
+    }
+    return out;
+  }
   // 표 줄의 $|x|$ · {漢字|かんじ} · [[노트|별칭]] – 안의 | 를 칸 나눔으로 읽지 않게, 표를 나누기 전에 잠시 바꿔 둔다
-  //   수식 안은  (renderTex 가 되돌림), 루비·링크 안은  (각 규칙이 | 로 읽고, 남은 것은 fl_restore_bar 가 되돌림)
+  //   수식 안은 MBAR (renderTex 가 되돌림), 루비·링크·코드 안은 BAR (각 규칙이 | 로 읽고, 남은 것은 fl_restore_bar 가 되돌림)
   function protectTableMath(src) {
     if (src.indexOf('|') < 0) return src;
     var fence = null;
@@ -1014,43 +1065,9 @@
       if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
       if (f) { fence = f[1]; return line; }
       if (line.indexOf('|') < 0 || !/[$\[{`]/.test(line) || /^ {4,}/.test(line)) return line;
-      var out = '', i = 0, n = line.length;
-      while (i < n) {
-        var c = line[i];
-        if (c === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
-        if (c === '`') {
-          // `a|b` – 코드 안의 | (와 GFM 식 \|) 도 칸 나눔이 아니다
-          var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length);
-          if (close < 0) { out += line.slice(i); break; }
-          out += tick + line.slice(i + tick.length, close).replace(/\\?\|/g, BAR) + tick; i = close + tick.length; continue;
-        }
-        if (c === '$') {
-          var d = line[i + 1] === '$' ? 2 : 1, start = i + d, end = -1;
-          if (d === 1 && /[\s$]/.test(line[start] || ' ')) { out += c; i++; continue; }
-          for (var j = start; j < n; j++) {
-            if (line[j] === '\\') { j++; continue; }
-            if (d === 2 ? line.slice(j, j + 2) === '$$' : line[j] === '$') {
-              if (d === 1 && (/\s/.test(line[j - 1]) || /[0-9]/.test(line[j + 1] || ''))) break;
-              end = j; break;
-            }
-          }
-          if (end < 0) { out += c; i++; continue; }
-          out += line.slice(i, start) + line.slice(start, end).replace(/\|/g, '') + line.slice(end, end + d);
-          i = end + d; continue;
-        }
-        // [[노트|별칭]] · ![[그림.png|200]]
-        if (c === '[' && line[i + 1] === '[') {
-          var wc = line.indexOf(']]', i + 2), win = wc < 0 ? '' : line.slice(i + 2, wc);
-          if (wc > 0 && win.trim() && !/[\[\]]/.test(win)) { out += '[[' + win.replace(/\\?\|/g, BAR) + ']]'; i = wc + 2; continue; }
-        }
-        // {바탕|읽기}
-        if (c === '{' && line[i + 1] !== '{') {
-          var sc = scanRuby(line, i, n);
-          if (sc && rubyParts(sc.parts)) { out += line.slice(i, sc.end + 1).replace(/\|/g, function (b, k, whole) { return BAR; }); i = sc.end + 1; continue; }
-        }
-        out += c; i++;
-      }
-      return out;
+      return tableSpans(line).reduceRight(function (out, x) {
+        return out.slice(0, x[0]) + out.slice(x[0], x[1]).replace(x[2] === 'math' || x[2] === 'ruby' ? /\|/g : /\\?\|/g, x[2] === 'math' ? MBAR : BAR) + out.slice(x[1]);
+      }, line);
     }).join('\n');
   }
   function math(md, katex) {
@@ -1446,7 +1463,7 @@
   }
 
   return {
-    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
+    createParser: createParser, DEFAULTS: DEFAULTS, tableSpans: tableSpans, tableCuts: tableCuts, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
     texDefs: texDefs, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,

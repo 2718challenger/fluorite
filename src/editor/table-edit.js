@@ -2,32 +2,9 @@
 // 행·열 넣기·지우기·옮기기, 열 정렬, 칸 너비 맞추기를 마크다운 원문에 그대로 반영한다.
 import { WidgetType } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import { splitRow, safeCells } from './table-row.js';
 
 const DELIM_CELL = /^\s*:?-+:?\s*$/;
-
-// 한 줄 → { prefix(인용 기호), cells[], pos[] (칸 경계 | 의 문서 위치) }
-//   `코드`·$수식$ 안의 | 와 \| 는 칸 나눔이 아니다. 바깥 | 는 없어도 된다
-export function splitRow(text, from) {
-  const pm = /^(\s{0,3}(?:>[ \t]?)*)/.exec(text);
-  const prefix = pm[0];
-  const bars = [];
-  let code = false, math = false;
-  for (let i = prefix.length; i < text.length; i++) {
-    const c = text[i];
-    if (c === '\\') { i++; continue; }
-    if (c === '`' && !math) code = !code;
-    else if (c === '$' && !code) {
-      if (!math && text[i + 1] && !/[\s$]/.test(text[i + 1]) && text.indexOf('$', i + 1) > 0) math = true;
-      else if (math && !/\s/.test(text[i - 1])) math = false;
-    } else if (c === '|' && !code && !math) bars.push(i);
-  }
-  const body = text.slice(prefix.length);
-  const lead = /^\s*\|/.test(body), trail = /\|\s*$/.test(body);
-  const cuts = [lead ? bars[0] : prefix.length - 1].concat(bars.slice(lead ? 1 : 0, trail ? bars.length - 1 : bars.length), [trail ? bars[bars.length - 1] : text.length]);
-  const cells = [];
-  for (let k = 0; k + 1 < cuts.length; k++) cells.push(text.slice(cuts[k] + 1, cuts[k + 1]).trim());
-  return { prefix, cells, cuts: cuts.map((c) => from + c) };
-}
 
 /** pos 가 표 안이면 표 모양을 돌려준다 (아니면 null) */
 export function tableAt(state, pos) {
@@ -72,7 +49,7 @@ function width(s) {
 export function formatTable(t) {
   const cols = t.cols;
   const fit = (r) => { const out = r.slice(0, cols); while (out.length < cols) out.push(''); return out; };
-  const header = fit(t.header), body = t.body.map(fit), align = fit(t.align);
+  const header = safeCells(fit(t.header)), body = t.body.map((r) => safeCells(fit(r))), align = fit(t.align);
   const w = [];
   for (let c = 0; c < cols; c++) w[c] = Math.max(3, width(header[c]), ...body.map((r) => width(r[c])));
   const pad = (s, c) => {

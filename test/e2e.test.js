@@ -2137,6 +2137,98 @@ const url = require('url');
     await p.keyboard.press('Escape'); await p.evaluate(() => fluorite.runCommand('view:edit'));
     ok('읽기 보기 찾기: 서식이 섞인 글 · 루비 · NFD · 줄 나눔, 접힌 제목과 콜아웃은 펼쳐서');
   }
+  // 글 쓰는 글쇠: 표 · 속성 · 코드 블록의 가장자리, 블록 넣기, 목록, 서식
+  {
+    await p.evaluate(async () => { await fluorite.createFile('글쇠 시험.md', ''); fluorite.open('글쇠 시험.md'); fluorite.runCommand('view:edit'); });
+    await p.waitForTimeout(200);
+    // 글▮ 로 커서를, «글» 로 고른 글을 적어 시작하고 차례로 누른 뒤의 글 (@글쇠 · !명령 · … 은 잠깐 기다리기). 표 칸을 고치는 중이면 끝에 [행,열]
+    const keys = async (start, ...steps) => {
+      const pick = /^([^]*?)«([^]*?)»/.exec(start), at = pick ? pick[1].length : start.indexOf('▮'), text = start.replace(/[▮«»]/g, '');
+      await p.evaluate(([t, a, h]) => { document.activeElement.blur(); const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: a, head: h } }); v.focus(); }, [text, at < 0 ? text.length : at, pick ? at + pick[2].length : at < 0 ? text.length : at]);
+      await p.waitForTimeout(30);
+      for (const x of steps) {
+        if (x === '…') await p.waitForTimeout(450);
+        else if (x === '!제목') { await p.click('#title'); await p.keyboard.press('Enter'); }
+        else if (x[0] === '!') { await p.evaluate((c) => fluorite.runCommand(c), x.slice(1)); await p.waitForTimeout(60); if (await p.isVisible('#modal')) await p.keyboard.press('Enter'); }
+        else if (x[0] === '@') await p.keyboard.press(x.slice(1));
+        else if (x[0] === '=') await p.evaluate((t) => { const d = new DataTransfer(); d.setData('text/plain', t); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, x.slice(1));
+        else await p.keyboard.type(x);
+        await p.waitForTimeout(25);
+      }
+      return p.evaluate(() => {
+        const s = fluorite.editor.view.state, m = s.selection.main, t = s.doc.toString(), c = document.activeElement.closest('.cm-fl-tcell');
+        return c ? t + ' [' + c.dataset.r + ',' + c.dataset.c + ']' : m.empty ? t.slice(0, m.head) + '▮' + t.slice(m.head) : t.slice(0, m.from) + '«' + t.slice(m.from, m.to) + '»' + t.slice(m.to);
+      });
+    };
+    const all = async (list) => { for (const [start, steps, want, why] of list) assert.strictEqual(await keys(start, ...steps), want, why || JSON.stringify([start, steps])); };
+    const T = '| a | b |\n|---|---|\n| 1 | 2 |', Y = '---\ntags: a\n---';
+    await all([
+      [T + '\n\n뒤▮', ['!제목', '글'], '| 글a | b |\n|---|---|\n| 1 | 2 |\n\n뒤 [0,0]', '표로 시작하는 노트: 제목에서 Enter → 첫 칸'],
+      [T + '\n\n뒤▮', ['@Control+Home', '글'], '| 글a | b |\n|---|---|\n| 1 | 2 |\n\n뒤 [0,0]', 'Ctrl+Home → 첫 칸'],
+      ['앞\n\n' + T, ['@Escape', '@Control+Home', '@Control+End', '글'], '앞\n\n| a | b |\n|---|---|\n| 1 | 2글 | [1,1]', 'Ctrl+End → 마지막 칸'],
+      [T + '\n▮', ['글'], T + '\n\n글▮', '표 바로 아래에 친 글은 행이 되지 않게 빈 줄을 두고'],
+      [T + '\n▮', ['=붙인 글'], T + '\n\n붙인 글▮', '붙여 넣은 글도'],
+      [T + '\n▮', ['| 3 | 4 |'], T + '\n| 3 | 4 |▮', '| 로 시작하면 행을 이어 치는 것'],
+      [T + '\n\n▮뒤', ['@Backspace', '@Backspace', '글'], '| a | b |\n|---|---|\n| 1 | 2글 |\n\n뒤 [1,1]', '아래 글 앞에서 Backspace → 빈 줄 → 마지막 칸 (글이 표에 끌려 들지 않음)'],
+      [T + '\n▮\n뒤', ['@Delete', '글'], T + '\n\n글▮뒤', '표 아래 빈 줄에서 Delete'],
+      ['앞\n▮\n' + T, ['@Delete', '글'], '앞\n\n| 글a | b |\n|---|---|\n| 1 | 2 | [0,0]', '표 위 빈 줄에서 Delete → 첫 칸'],
+      ['앞\n▮\n' + T, ['@ArrowRight', '글'], '앞\n\n| 글a | b |\n|---|---|\n| 1 | 2 | [0,0]', '→ 로 표 안으로'],
+      [Y + '\n본문▮', ['!제목', '글'], Y + '\n글▮본문', '속성이 있는 노트: 제목에서 Enter → 속성 아래'],
+      [Y + '▮', ['!제목', '글'], Y + '\n글▮', '속성뿐인 노트'],
+      [Y + '\n▮본문', ['@Backspace'], Y + '\n▮본문', '속성 바로 아래에서 Backspace'],
+      ['```py\nx = 1\n```\n▮아래', ['@Backspace'], '```py\nx = 1\n```▮\n아래', '닫는 ``` 에 아래 글이 들러붙지 않게'],
+      ['위▮\n$$\nx\n$$', ['@Delete'], '위\n▮$$\nx\n$$', '여는 $$ 를 윗글에 잇지 않게']
+    ]);
+    // 표가 글 맨 앞 · 맨 끝이면 ↑ · ↓ 로 줄을 만들어 나가고, 표 옆을 누르면 그 줄의 칸으로
+    await keys(T + '\n\n뒤▮');
+    await p.click('.cm-fl-tcell[data-r="0"][data-c="0"]'); await p.keyboard.press('ArrowUp'); await p.keyboard.type('위');
+    assert.strictEqual(await src(), '위\n' + T + '\n\n뒤', '첫 행에서 ↑');
+    await keys(T + '\n\n뒤▮');
+    const side = await p.evaluate(() => { const r = document.querySelectorAll('.cm-fl-tgrid tr')[1].getBoundingClientRect(), g = document.querySelector('.cm-fl-tgrid table').getBoundingClientRect(), c = document.querySelector('.cm-content').getBoundingClientRect(); return [Math.min(g.right + 60, c.right - 8), r.top + r.height / 2]; });
+    await p.mouse.click(side[0], side[1]); await p.waitForTimeout(80); await p.keyboard.type('글');
+    assert.strictEqual(await src(), '| a | b |\n|---|---|\n| 1 | 2글 |\n\n뒤', '표 오른쪽 빈 곳을 누르고 치기');
+    await p.evaluate(async (t) => { await fluorite.createFile('속성 커서.md', t); fluorite.open('속성 커서.md'); }, Y + '\n본문'); await p.waitForTimeout(150);
+    assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.selection.main.head), Y.length + 1, '처음 연 노트의 커서는 속성 아래');
+    await p.evaluate(() => fluorite.open('글쇠 시험.md')); await p.waitForTimeout(150);
+    ok('표 · 속성 · 코드 블록의 가장자리: 첫 칸 · 마지막 칸으로 들어가고, 표 아래 글은 빈 줄을 두고, 지워도 블록이 깨지지 않음');
+
+    await all([
+      ['', ['```js', '@Escape', '@Enter', 'a', '@Enter', '```', '@Escape', '@Enter', '끝'], '```js\na\n```\n끝▮', '여는 줄에서 Enter → 닫는 줄도, 닫는 줄을 또 치면 넘어감'],
+      ['> [!note]\n> ```py▮', ['@Enter', 'def f():', '@Enter', 'x'], '> [!note]\n> ```py\n> def f():\n>     x▮\n> ```', '콜아웃 안의 코드: > 와 Python 공백 4칸'],
+      ['- $$▮', ['@Enter', 'x', '@Enter', 'y'], '- $$\n  x\n  y▮\n  $$', '목록 안의 수식 블록'],
+      ['> [!note] 제목\n> ▮', ['!fmt:codeblock'], '> [!note] 제목\n> ```▮\n> ```\n> ', '콜아웃 안에 코드 블록 넣기'],
+      ['- 하나\n- ▮\n- 셋', ['!fmt:mathblock'], '- 하나\n- $$\n  ▮\n  $$\n- 셋', '목록 안에 수식 블록 넣기'],
+      ['> [!note] 제목\n> 글▮뒤\n> 다음', ['!fmt:callout'], '> [!note] 제목\n> 글\n> > [!note]\n> > ▮\n>\n> 뒤\n> 다음', '콜아웃 안의 콜아웃'],
+      ['> [!note] 제목\n> «한 줄\n> 두 줄»\n> 끝', ['!fmt:codeblock'], '> [!note] 제목\n> ```▮\n> 한 줄\n> 두 줄\n> ```\n> 끝', '고른 줄을 블록 안으로'],
+      ['«- 하나\n- 둘\n»끝', ['!fmt:hr'], '- 하나\n- 둘\n\n---\n▮\n끝', '가로줄은 고른 글을 지우지 않고 뒤에'],
+      ['앞 글▮', ['!fmt:hr'], '앞 글\n\n---\n▮', '글 바로 아래의 --- 가 윗글을 제목으로 만들지 않게'],
+      ['▮', ['/할 일', '…', '@Enter', '글'], '- [ ] 글▮', '/ 메뉴: 띄어 쓴 이름']
+    ]);
+    ok('블록: ``` · $$ 는 닫는 줄까지, 콜아웃 · 목록 안에서도 이어지고 그 안에 들어감, / 메뉴의 띄어 쓴 이름');
+
+    await all([
+      ['- 하나\n  - 안\n- 둘▮\n  - 딸린', ['@Tab'], '- 하나\n  - 안\n  - 둘▮\n    - 딸린', 'Tab: 딸린 항목도 함께'],
+      ['- 하나\n\t- 둘▮', ['@Tab'], '- 하나\n\t- 둘▮', 'Tab: 더 들어갈 수 없으면 그대로'],
+      ['1. 가\n2. 나▮\n3. 다', ['@Tab'], '1. 가\n\t1. 나▮\n2. 다', 'Tab: 번호를 다시'],
+      ['1. 가▮\n   - 딸린\n2. 나\n3. 다', ['@Alt+ArrowDown'], '1. 나\n2. 가▮\n   - 딸린\n3. 다', 'Alt+↓: 딸린 항목째, 번호는 차례대로'],
+      ['1. 가\n2. 나▮\n3. 다', ['@Control+Shift+k'], '1. 가\n2. 다▮', '줄 지우기: 번호를 당김'],
+      ['- 하나▮', ['@Shift+Enter', '이어서'], '- 하나\n  이어서▮', 'Shift+Enter: 항목 안에서 줄만'],
+      ['- 하나▮\n- 둘', ['@Delete'], '- 하나▮둘', 'Delete: 아랫줄의 표시는 떼고'],
+      ['- ▮하나', ['@Enter'], '- \n- ▮하나', '항목 맨 앞에서 Enter']
+    ]);
+    ok('목록: Tab · Alt+↑↓ 는 딸린 항목째, 번호는 차례대로, Shift+Enter · Delete 로 잇기');
+
+    await all([
+      ['앞 ▮', ['@Control+b', '굵게', '@Control+b', ' 뒤'], '앞 **굵게** 뒤▮', 'Ctrl+B 로 켜고 끄며 치기'],
+      ['수▮학을 좋아', ['@Control+b'], '**수▮학을** 좋아', '낱말 안에서'],
+      ['**수▮학을** 좋아', ['@Control+b'], '수▮학을 좋아', '다시 누르면 벗김'],
+      ['«- 하나\n- 둘»', ['@Control+b'], '- **«하나**\n- **둘»**', '여러 줄: 목록 표시 뒤부터'],
+      ['**▮**', ['@Backspace'], '▮', '빈 짝은 한 번에'],
+      ['«하나\n둘»', ['!fmt:bullet', '@Backspace'], '- ▮', '줄 명령 뒤에 고른 글이 그대로라 바로 지워짐'],
+      ['하▮나', ['!fmt:h2', '글'], '## 하글▮나', '줄 명령 뒤에 커서는 글자를 따라감']
+    ]);
+    ok('서식: 켜고 끄며 치기 · 낱말 · 여러 줄, 줄 명령 뒤의 커서와 고른 글');
+  }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();
   if (errs.length) process.exit(1);

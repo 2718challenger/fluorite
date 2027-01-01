@@ -6,7 +6,8 @@
 //  입력은 글자마다 마크다운 원문의 그 칸만 바꾼다 (되돌리기 Ctrl+Z 는 편집기 기록을 쓴다)
 import { WidgetType, EditorView } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
-import { splitRow, editTable } from './table-edit.js';
+import { editTable } from './table-edit.js';
+import { splitRow, setCell, escapeCell, cellText } from './table-row.js';
 import { toggleInline } from './inline-mark.js';
 import * as P from './planner.js';
 
@@ -31,23 +32,6 @@ export function parseTable(src) {
   const fit = (r) => { const o = r.slice(0, cols); while (o.length < cols) o.push(''); return o; };
   const align = fit((rows[1] || []).map((c) => (/^\s*:-+:\s*$/.test(c) ? 'center' : /^\s*-+:\s*$/.test(c) ? 'right' : /^\s*:-+\s*$/.test(c) ? 'left' : '')));
   return { header: fit(rows[0] || []), align, body: rows.slice(2).map(fit), cols };
-}
-
-/** 칸에 쓴 글 → 마크다운 칸 원문: 줄바꿈은 <br>, 칸을 나누는 | 는 \| (코드·수식 안은 그대로) */
-export function escapeCell(raw) {
-  const s = raw.replace(/\r/g, '').replace(/\n/g, '<br>');
-  let out = '', code = false, math = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '\\') { out += c + (s[i + 1] || ''); i++; continue; }
-    if (c === '`' && !math) code = !code;
-    else if (c === '$' && !code) {
-      if (!math && s[i + 1] && !/[\s$]/.test(s[i + 1]) && s.indexOf('$', i + 1) > 0) math = true;
-      else if (math && !/\s/.test(s[i - 1])) math = false;
-    } else if (c === '|' && !code && !math) { out += '\\|'; continue; }
-    out += c;
-  }
-  return out.trim();
 }
 
 // 칸 글자 비교 (숫자는 크기대로, 빈 칸은 끝으로)
@@ -125,7 +109,7 @@ class GridState {
     const tc = this.opts.planner === false ? -1 : P.timeColumn(this.model);
     this.planner = tc >= 0;
     this.dom.classList.toggle('is-planner', this.planner);
-    const html = (s) => (s ? this.opts.renderInline(s) : '');
+    const html = (s) => (s ? this.opts.renderInline(cellText(s)) : '');
     const cell = (tag, r, c, s) => '<' + tag + (align[c] ? ' style="text-align:' + align[c] + '"' : '') + (c === tc ? ' class="fl-planner-time"' : '') + '><div class="cm-fl-tcell" data-r="' + r + '" data-c="' + c + '">' + html(s) + '</div></' + tag + '>';
     let h = (this.planner && !this.readOnly && this.opts.plannerItems ? '<button type="button" class="cm-fl-planner-chip" title="계획표 도구: 시간 밀기 · 다음 행 · 끝낸 일 · 요약">' + CLOCK + '<span>계획표</span></button>' : '') + '<div class="cm-fl-tscroll"><table' + (this.planner ? ' class="fl-planner"' : '') + '><thead><tr>';
     for (let c = 0; c < cols; c++) h += cell('th', 0, c, header[c]);
@@ -170,7 +154,7 @@ class GridState {
   }
   renderCell(el) {
     const s = this.raw(+el.dataset.r, +el.dataset.c);
-    el.innerHTML = s ? this.opts.renderInline(s) : '';
+    el.innerHTML = s ? this.opts.renderInline(cellText(s)) : '';
   }
 
   /* ---------- 칸 편집 ---------- */
@@ -233,22 +217,14 @@ class GridState {
     if (from == null) return;
     const doc = this.view.state.doc;
     const line = doc.line(doc.lineAt(from).number + (r === 0 ? 0 : r + 1));
-    const row = splitRow(line.text, line.from);
-    let change;
-    if (c + 1 < row.cuts.length) change = { from: row.cuts[c] + 1, to: row.cuts[c + 1], insert: ' ' + text + ' ' };
-    else {
-      // 칸이 모자란 행: 끝에 칸을 이어 붙인다
-      const trail = /\|\s*$/.test(line.text.slice(row.prefix.length));
-      let add = trail ? '' : ' |';
-      for (let k = row.cells.length; k < c; k++) add += '  |';
-      change = { from: line.to, to: line.to, insert: add + ' ' + text + ' |' };
-    }
-    const a = change.from - from, b = change.to - from;
-    const next = this.src.slice(0, a) + change.insert + this.src.slice(b);
-    (r === 0 ? this.model.header : this.model.body[r - 1])[c] = text;
+    const put = setCell(line.text, c, text);
+    if (put.text === line.text) return;
+    const at = line.from - from, next = this.src.slice(0, at) + put.text + this.src.slice(at + line.length);
+    const cells = r === 0 ? this.model.header : this.model.body[r - 1];
+    put.cells.forEach((x, k) => { cells[k] = x; });
     this.expect = next;
     this.src = next;
-    this.view.dispatch({ changes: change, userEvent: 'input.type' });
+    this.view.dispatch({ changes: put.changes.map((x) => ({ from: line.from + x.from, to: line.from + x.to, insert: x.insert })), userEvent: 'input.type' });
     if (this.expect === next) { this.expect = null; }   // 위젯을 다시 만들지 않았으면 (편집기가 감춘 경우 등) 기대값을 지운다
   }
 

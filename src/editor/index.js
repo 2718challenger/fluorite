@@ -17,9 +17,11 @@ import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, s
 import { fluoriteCompletions } from './complete.js';
 import { latexSuite, expandAtCursor, insertSymbol } from './latex-suite.js';
 export { parseCustomSnippets, parseSnippetText, formatSnippetText, normalizeSnippets, snippetProblems, fillVars, MATH_SNIPPETS, TEXT_SNIPPETS, SYMBOLS, symbolPreview } from './latex-suite.js';
-import { Strikethrough, TaskList, Table } from '@lezer/markdown';
+import { Strikethrough, TaskList } from '@lezer/markdown';
+import { FluoriteTable } from './table-block.js';
 import { TableToolbar, tableOp, tableAt, editTable } from './table-edit.js';
 import { TableGridWidget, enterGrid, gridNear, gridAt } from './table-grid.js';
+import { splitRow, cutsOf } from './table-row.js';
 import { toggleInline, inlineMarked } from './inline-mark.js';
 import {
   unitSlot, blockEnter, itemEnter, emptyItemEnter, styledEnter, softEnter, fenceOver, indentLines, moveItems, copyItems, deleteItems,
@@ -863,8 +865,6 @@ function livePreview(opts) {
  * ------------------------------------------------------------------ */
 const TABLE_ROW = /^(\s{0,3}(?:>[ \t]?)*)(\|.*\|)[ \t]*$/;
 const TABLE_DELIM = /^\s{0,3}(?:>[ \t]?)*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const tableCells = (row) => row.slice(1, -1).split(/(?<!\\)\|/);
-// 표 안의 줄이면 [접두(인용 기호), 칸 경계 위치들] – 아니면 null
 /** \( x \) → $x$, \[ … \] → 제 줄의 $$ … $$ (코드 블록·인라인 코드 안은 그대로) */
 export function convertLatexDelims(text) {
   if (!/\\[([]/.test(text)) return text;
@@ -884,24 +884,14 @@ export function convertLatexDelims(text) {
   }).join('');
 }
 
+// 표 안의 줄이면 { prefix: 인용 기호, pipes: 칸 경계 | 의 자리들 } – 아니면 null
 function tableRowAt(state, line) {
   const m = TABLE_ROW.exec(line.text);
   if (!m) return null;
   let node = syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
   while (node && node.name !== 'Table') node = node.parent;
   if (!node) return null;
-  const pipes = [];
-  const t = line.text;
-  let code = false, math = false;
-  for (let i = m[1].length; i < t.length; i++) {
-    if (t[i] === '\\') { i++; continue; }
-    if (t[i] === '`' && !math) code = !code;
-    else if (t[i] === '$' && !code) {
-      // 수식 안의 | ($|x|$) 는 칸 나눔이 아니다. 여는 $ 뒤가 공백이거나 닫는 $ 앞이 공백이면 수식이 아니다
-      if (!math && t[i + 1] && !/[\s$]/.test(t[i + 1]) && t.indexOf('$', i + 1) > 0) math = true;
-      else if (math && !/\s/.test(t[i - 1])) math = false;
-    } else if (t[i] === '|' && !code && !math) pipes.push(line.from + i);
-  }
+  const pipes = cutsOf(line.text).filter((i) => i >= m[1].length).map((i) => line.from + i);
   return pipes.length >= 2 ? { prefix: m[1], pipes } : null;
 }
 // 칸 안의 글 범위 (앞뒤 공백 제외)
@@ -996,7 +986,7 @@ function tableEnter(view) {
   const m = TABLE_ROW.exec(line.text);
   let node = m && syntaxTree(state).resolveInner(line.from + m[1].length + 1, 1);
   while (node && node.name !== 'Table') node = node.parent;
-  const cells = m ? tableCells(m[2]) : [];
+  const cells = m ? splitRow(line.text).cells : [];
   // 내용 없는 행에서 Enter → 그 행을 지우고 표를 끝낸다 (커서가 칸 안에 있어도 – Enter 로 새 행을 만들면 커서는 칸 안에 놓인다)
   if (node && !TABLE_DELIM.test(line.text) && cells.every((c) => !c.trim())) {
     // 표 바로 아래 줄은 표의 행으로 읽히므로(GFM) 빈 줄을 하나 두고 그다음 줄로 (아래가 이미 빈 줄이면 그대로)
@@ -1281,7 +1271,7 @@ export function create(opts) {
   const langCompartment = new Compartment();
   const markdownLang = () => markdown({
     base: commonmarkLanguage,
-    extensions: [Strikethrough, TaskList, FluoriteMarkdown].concat(o.tables === false ? [] : [Table]),
+    extensions: [Strikethrough, TaskList, FluoriteMarkdown].concat(o.tables === false ? [] : [FluoriteTable]),
     codeLanguages: (info) => findLanguage(info)
   });
   // 설정 창에서 바꾸는 편집기 옵션
