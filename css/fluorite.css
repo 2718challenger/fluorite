@@ -822,7 +822,8 @@ textarea.inline-title { resize: none; overflow: hidden; }
 }
 .status-bar button { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; font-size: inherit; }
 .status-bar button:hover { color: var(--text-normal); }
-.status-bar button.status-sync.is-error { color: var(--text-error, #e5484d); }
+.status-bar button.is-error { color: var(--text-error, #e5484d); }
+.status-bar button.is-error:not(.status-sync) { font-weight: 600; }
 .status-bar .is-dirty { color: var(--text-faint); }
 
 /* ---------- 모달 (명령 팔레트 · 빠른 전환기 · 입력) ---------- */
@@ -848,7 +849,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
   display: flex;
   flex-direction: column;
 }
-.prompt-input-wrap { padding: 12px; border-bottom: 1px solid var(--border); }
+.prompt-input-wrap { position: relative; padding: 12px; border-bottom: 1px solid var(--border); }
 .prompt-input {
   width: 100%;
   border: 0;
@@ -861,7 +862,11 @@ textarea.inline-title { resize: none; overflow: hidden; }
   height: 30px;
 }
 .prompt-input::placeholder { color: var(--text-faint); }
-.prompt-input.is-question { font-weight: var(--bold-weight); cursor: default; caret-color: transparent; }
+/* 화면의 안내 글은 낱말 가운데서 줄을 바꾸지 않는다 (“맞춥|니다”) */
+.notice, .settings-note, .setting-name, .setting-desc, .prompt-empty { word-break: keep-all; overflow-wrap: anywhere; }
+/* 묻는 창: 글은 여러 줄로 보여 주고(입력칸은 한 줄이라 긴 물음이 잘렸다), 입력칸은 키보드로 고르기 위해 보이지 않게 둔다 */
+.prompt-input.is-question { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.prompt-question { padding: 4px 4px 2px; font-size: 15px; font-weight: var(--bold-weight); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; white-space: pre-line; }
 .prompt-results { max-height: min(400px, calc(var(--app-h) * .5)); overflow-y: auto; padding: 6px; }
 .prompt-results:empty { display: none; }
 .suggestion {
@@ -881,6 +886,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .suggestion .s-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .suggestion .s-title .s-group { color: var(--text-muted); }
 .suggestion .s-note { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modal-backdrop.is-wrapping .s-title, .modal-backdrop.is-wrapping .s-note { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.45; }
 .suggestion .s-line { color: var(--text-faint); font-variant-numeric: tabular-nums; margin-right: 2px; }
 .suggestion .s-hit { color: var(--text-accent); font-weight: var(--bold-weight); }
 .suggestion .s-aux { display: flex; gap: 2px; flex: none; align-items: center; }
@@ -1001,6 +1007,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   .settings-nav { flex-basis: 140px; }
   .settings-body { padding: 20px; }
   .setting-item { flex-direction: column; align-items: stretch; gap: 8px; }
+  .setting-item.is-toggle { flex-direction: row; align-items: center; gap: 16px; }      /* 켜고 끄기는 오른쪽에 (아래에 두면 목록이 배로 길어진다) */
   .dropdown, .text-input { min-width: 0; width: 100%; }
 }
 
@@ -1061,6 +1068,11 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   color: var(--text-accent); font: inherit; font-weight: var(--bold-weight);
 }
 .notice-action:hover { text-decoration: underline; }
+@media (pointer: coarse) { .notice-action { padding: 10px 8px; margin: -8px -8px -8px 0; } }
+@media (max-width: 700px) {
+  .notices { left: 12px; right: 12px; align-items: flex-end; }
+  .notice { max-width: 100%; }
+}
 
 /* ---------- 노트 기록 ---------- */
 .history-backdrop { align-items: flex-start; padding: calc(24px + var(--safe-t)) calc(24px + var(--safe-r)) calc(24px + var(--safe-b)) calc(24px + var(--safe-l)); }
@@ -1132,7 +1144,7 @@ button.settings-hit-head:hover { color: var(--text-accent); }
   .app:not(.no-left)::after { content: ''; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 30; }
   .mobile-only { display: grid; }
   .view-actions [data-mode="split"], .view-actions [data-cmd="app:toggle-right-sidebar"], .nav-btns { display: none; }
-  .status-bar { display: none; }
+  .status-bar:not(.is-unsaved), .status-bar > :not(.is-error) { display: none; }      /* “저장 안 됨” 은 휴대폰에서도 보인다 */
   .pane .sizer { padding: 20px 16px 40vh; }
   .tab-bar .tab { max-width: 44vw; }
   /* 손가락으로 누르기 쉽게 */
@@ -1416,7 +1428,7 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after { animation-durati
   body.no-ribbon .ribbon { display: none; }
 }
 body.no-tabbar .tab-bar { display: none; }
-body.no-status .status-bar { display: none; }
+body.no-status .status-bar:not(.is-unsaved), body.no-status .status-bar > :not(.is-error) { display: none; }
 
 /* ```matrix – 편집 영역 뒤의 초록 글자 비 */
 .matrix-rain { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; opacity: .28; }

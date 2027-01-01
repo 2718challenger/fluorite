@@ -25,12 +25,17 @@ function fakeCapacitor(opts) {
   // foreign: 예전 설치(다른 서명)가 문서/Fluorite 에 남긴 파일 – 목록에 안 보이고 읽기·덮어쓰기는 EACCES, 새 파일 쓰기는 된다
   if (opts.seed && !localStorage.getItem(KEY)) save(opts.seed);
   const hidden = (e) => e && e.foreign && !window.__allowDocs;
+  // 휴대폰의 저장소처럼 대소문자를 가리지 않는다 – 있는 파일이면 그 이름으로
+  const real = (fs, k) => { if (fs[k]) return k; const low = k.toLowerCase(); return Object.keys(fs).find((x) => x.toLowerCase() === low) || k; };
+  const gone = (o, what) => fail("'" + what + "' failed because file at '" + o.path + "' does not exist.");
+  // window.__fsFail(일, 경로) → 오류 글이면 그 일을 실패시킨다. 'half' 면 반만 쓰고 앱이 꺼진 것처럼
+  const trip = (op, path) => window.__fsFail && window.__fsFail(op, path);
   const Filesystem = {
     async checkPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async requestPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async readdir(o) {
       if (deny(o)) return fail('Permission denied');
-      const fs = load(), k = key(o);
+      const fs = load(), k = real(fs, key(o));
       if (!fs[k] || fs[k].type !== 'directory') return fail('Directory does not exist');
       const out = [];
       for (const [p, e] of Object.entries(fs)) {
@@ -41,42 +46,54 @@ function fakeCapacitor(opts) {
       }
       return { files: out };
     },
+    async stat(o) { const fs = load(), e = fs[real(fs, key(o))]; return !e || hidden(e) ? gone(o, 'stat') : { name: o.path.split('/').pop(), type: e.type, size: (e.data || '').length, mtime: e.mtime }; },
     async mkdir(o) {
       if (deny(o) || denyW(o)) return EACCES(o);
-      const fs = load(), k = key(o);
+      const fs = load(), k = real(fs, key(o));
       if (fs[k]) return fail('Directory exists');
       const parts = k.split('/');
-      for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!fs[d]) fs[d] = { type: 'directory', mtime: Date.now() }; }
+      for (let i = 1; i <= parts.length; i++) { const d = real(fs, parts.slice(0, i).join('/')); parts.splice(0, i, ...d.split('/')); if (!fs[d]) fs[d] = { type: 'directory', mtime: Date.now() }; }
       save(fs);
     },
     async readFile(o) {
-      const fs = load(), e = fs[key(o)];
+      const fs = load(), e = fs[real(fs, key(o))];
       if (hidden(e)) return EACCES(o);
-      if (!e || e.type !== 'file') return fail('File does not exist');
+      if (!e || e.type !== 'file') return gone(o, 'readFile');
       return { data: e.data };
     },
     async writeFile(o) {
       if (deny(o) || denyW(o)) return EACCES(o);
-      const fs = load(), k = key(o);
-      if (hidden(fs[k])) return EACCES(o);
-      const parts = k.split('/');
+      const why = trip('write', o.path);
+      if (why && why !== 'half') return fail(why);
+      const fs = load(), parts = key(o).split('/');
       for (let i = 1; i < parts.length; i++) {
-        const d = parts.slice(0, i).join('/');
+        const d = real(fs, parts.slice(0, i).join('/'));
+        parts.splice(0, i, ...d.split('/'));
         if (!fs[d]) { if (!o.recursive) return fail('Parent missing'); fs[d] = { type: 'directory', mtime: Date.now() }; }
       }
-      fs[k] = { type: 'file', data: o.data, binary: !o.encoding, mtime: Date.now() };
+      const k = real(fs, parts.join('/'));
+      if (hidden(fs[k])) return EACCES(o);
+      fs[k] = { type: 'file', data: why ? o.data.slice(0, o.data.length >> 1) : o.data, binary: !o.encoding, mtime: Date.now() };
       save(fs);
-      window.__fsLog.push('write ' + o.path);
+      if (why) return new Promise(() => {});
+      window.__fsLog.push('write ' + o.path.replace(/\.fluorite-tmp$/, ''));
       return { uri: 'file:///storage/' + k.replace(':', '/') };
     },
-    async deleteFile(o) { const fs = load(); if (!fs[key(o)]) return fail('missing'); delete fs[key(o)]; save(fs); },
-    async rmdir(o) { const fs = load(), k = key(o); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
+    async deleteFile(o) { const fs = load(), k = real(fs, key(o)); if (!fs[k]) return gone(o, 'deleteFile'); if (hidden(fs[k])) return EACCES(o); delete fs[k]; save(fs); },
+    async rmdir(o) { const fs = load(), k = real(fs, key(o)); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
+    // 실제 플러그인(IONFILELocalFilesHelper)처럼: 폴더는 받는 쪽이 있으면 거절하고, 파일은 받는 쪽을 먼저 지우고 옮긴다
     async rename(o) {
-      const fs = load(), from = o.directory + ':' + o.from, to = o.toDirectory + ':' + o.to;
-      if (!fs[from]) return fail('missing');
+      if (trip('rename', o.from)) return fail(trip('rename', o.from));
+      const fs = load(), from = real(fs, o.directory + ':' + o.from), at = (o.toDirectory + ':' + o.to).split('/'), name = at.pop(), to = (at.length ? real(fs, at.join('/')) + '/' : '') + name, there = real(fs, to);
+      if (!fs[from]) return gone({ path: o.from }, 'rename');
+      if (at.length && !fs[real(fs, at.join('/'))]) return fail("Unable to copy/rename because the destination's parent directory does not exist");
+      if (fs[from].type === 'directory' && fs[there]) return fail("'rename' failed because '" + o.to + "' already exists, cannot be overwritten.");
+      if (hidden(fs[there])) return EACCES({ path: o.to });
+      if (fs[there]) { delete fs[there]; save(fs); }
+      if (!fs[from]) return fail("'rename' failed: unable to rename");
       for (const p of Object.keys(fs)) if (p === from || p.startsWith(from + '/')) { fs[to + p.slice(from.length)] = fs[p]; delete fs[p]; }
       save(fs);
-      window.__fsLog.push('rename ' + o.from + ' → ' + o.to);
+      if (!/\.fluorite-tmp$/.test(o.from)) window.__fsLog.push('rename ' + o.from + ' → ' + o.to);
     }
   };
   window.FluoriteMobile = {

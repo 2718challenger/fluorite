@@ -1,6 +1,6 @@
 // Fluorite 편집기 – CodeMirror 6 + Obsidian 식 라이브 프리뷰
 // 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
-import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec } from '@codemirror/state';
+import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec, Transaction } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
   lineNumbers, highlightActiveLineGutter, highlightActiveLine, tooltips
@@ -1243,6 +1243,8 @@ export function create(opts) {
   const states = new Map();   // 경로 → EditorState (노트마다 되돌리기 기록을 따로 가진다)
   let currentPath = null;
   let silent = false;
+  // 옛 글 → 새 글의 바뀐 곳만 (js/text.js). 없으면 통째로
+  const textChanges = (from, to) => (o.textChanges ? o.textChanges(from, to) : { from: 0, to: from.length, insert: to });
 
   if (!o.findLanguage) o.findLanguage = findLanguage;
   const completionSources = fluoriteCompletions(o);
@@ -1451,7 +1453,8 @@ export function create(opts) {
       silent = true;
       if (st) {
         view.setState(st);
-        if (st.doc.toString() !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+        const old = st.doc.toString();
+        if (old !== text) view.dispatch({ changes: textChanges(old, text), annotations: Transaction.addToHistory.of(false) });
       } else {
         view.setState(EditorState.create({ doc: text, extensions: extensions() }));
       }
@@ -1459,18 +1462,30 @@ export function create(opts) {
       if (view.state.field(focusField, false) !== view.hasFocus) view.dispatch({ effects: setFocus.of(view.hasFocus) });
       silent = false;
     },
-    // 바깥에서 내용이 바뀌었을 때 (다른 프로그램, 링크 이름 바꾸기 등)
-    replaceText(path, text) {
+    // 편집기 밖에서 내용이 바뀌었을 때 (링크 이름 바꾸기 · 체크 상자 · 다른 프로그램 · 동기화). 바뀐 곳만 바꿔 커서 · 고른 글 · 접은 제목이 그대로 있다
+    //   external: 앱 밖에서 온 글 – Ctrl+Z 로 되돌리면 다른 기기에서 쓴 글이 지워지므로 되돌리기 기록에 넣지 않는다
+    replaceText(path, text, external) {
+      const spec = (st) => {
+        const old = st.doc.toString();
+        return old === text ? null : Object.assign({ changes: textChanges(old, text) }, external ? { annotations: Transaction.addToHistory.of(false) } : {});
+      };
       if (path === currentPath) {
-        if (view.state.doc.toString() === text) return;
+        const t = spec(view.state);
+        if (!t) return;
         silent = true;
-        const sel = view.state.selection.main;
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: Math.min(sel.anchor, text.length) } });
+        view.dispatch(t);
         silent = false;
       } else if (states.has(path)) {
-        const st = states.get(path);
-        states.set(path, st.update({ changes: { from: 0, to: st.doc.length, insert: text } }).state);
+        const st = states.get(path), t = spec(st);
+        if (t) states.set(path, st.update(t).state);
       }
+    },
+    // 보관함을 바꿀 때: 열었던 노트의 상태(되돌리기 기록 · 커서)를 모두 버린다
+    reset() {
+      states.clear(); currentPath = null;
+      silent = true;
+      view.setState(EditorState.create({ doc: '', extensions: extensions() }));
+      silent = false;
     },
     rename(from, to) {
       if (states.has(from)) { states.set(to, states.get(from)); states.delete(from); }

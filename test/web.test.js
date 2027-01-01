@@ -282,10 +282,10 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     assert.ok(gh.files()['Fluorite/수업/물리.md'] === '# 물리\n$F=ma$', 'A 가 저장소에 올림: ' + Object.keys(gh.files()).join());
     await syncB();
     assert.strictEqual(await B.evaluate(() => fluorite.files().get('수업/물리.md')?.content), '# 물리\n$F=ma$', 'B 가 받음');
-    // 양쪽에서 고치면 충돌 사본
-    await A.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\nA 에서' } }); });
+    // 양쪽에서 같은 줄을 고치면 충돌 사본 (다른 줄이면 합친다 – test/sync-web.test.js)
+    await A.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: ' A 에서' } }); });
     await syncA();
-    await B.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\nB 에서' } }); });
+    await B.evaluate(async () => { fluorite.open('수업/물리.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: ' B 에서' } }); });
     await syncB();
     const bKeys = await B.evaluate(() => [...fluorite.files().keys()].filter((k) => k.startsWith('수업/')));
     assert.ok(bKeys.length === 2 && bKeys.some((k) => /충돌/.test(k)), 'B 에 충돌 사본: ' + bKeys.join());
@@ -308,8 +308,8 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     // 토큰이 틀리면 알림
     await B.evaluate(() => localStorage.setItem('fluorite.syncToken', JSON.stringify('wrong')));
     await syncB();
-    assert.ok(await B.evaluate(() => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('토큰이 맞지 않습니다'))), '틀린 토큰 알림');
-    ok('기기 간 동기화(가짜 GitHub): 올리기 · 받기 · 양쪽 수정은 충돌 사본 · 지운 노트는 휴지통 · 틀린 토큰 알림');
+    assert.ok(await B.evaluate(() => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes('토큰이 맞지 않거나'))), '틀린 토큰 알림');
+    ok('기기 간 동기화(가짜 GitHub): 올리기 · 받기 · 같은 줄을 고치면 충돌 사본 · 지운 노트는 휴지통 · 틀린 토큰 알림');
   }
 
   // 아이패드 홈 화면 앱(상태 표시줄 밑까지 깔림): 위쪽 24px 를 비우고, 창들이 그 아래 화면 안에 / 두 손가락 = 글자 크기
