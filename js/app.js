@@ -5822,8 +5822,8 @@
   }
   /* 보관함 백업 – 노트와 그림을 폴더 구조 그대로 ZIP 하나로. 어느 기기의 Fluorite 에서든 “백업 · 노트 가져오기” 로 되돌린다 */
   let backingUp = false;
-  async function backupVault() {
-    if (backingUp) return;
+  async function backupVault() {                 // → 앱을 지워도 남는 곳에 만들었으면 true
+    if (backingUp) return false;
     backingUp = true;
     let busy = null;
     const slow = setTimeout(() => { busy = notice('백업 파일을 만드는 중입니다…', 600000); }, 700), done = () => { backingUp = false; clearTimeout(slow); if (busy) busy.remove(); };
@@ -5845,8 +5845,11 @@
           if (!v.isDocuments) warn = '. 앱을 지우면 이 파일도 지워지니 파일 관리자로 다른 곳에 복사해 두세요.';
         }
         tell(where, warn);
-      } else saveBinary(name, bytes, 'application/zip', (where) => tell(where));
-    } catch (e) { notice('백업하지 못했습니다: ' + errText(e), 7000); }
+        return !warn;
+      }
+      saveBinary(name, bytes, 'application/zip', (where) => tell(where));
+      return true;
+    } catch (e) { notice('백업하지 못했습니다: ' + errText(e), 7000); return false; }
     finally { done(); }
   }
   // Android 의 문서 폴더에 저장. 통째로 넘기면 큰 보관함에서 메모리가 모자라므로 나누어 이어 붙인다
@@ -7656,7 +7659,7 @@
       if (r.signerKnown && !r.sameSigner) {
         // 다른 키로 서명한 APK 는 Android 가 “앱이 설치되지 않음”으로 거절한다 (예전에 다른 곳에서 받은 APK 를 깔았을 때)
         setMUpdate({ state: 'error', message: '지금 앱과 서명이 달라 덮어 설치할 수 없습니다. 보관함을 백업한 뒤 앱을 지우고 새 APK 를 설치하세요.' });
-        notice(mUpdate.message, 12000, { label: '백업하기', run: async () => { await backupVault(); openExternal('https://github.com/2718challenger/fluorite/releases/latest'); } });
+        notice(mUpdate.message, 12000, { label: '백업하기', run: async () => { if (await backupVault()) openExternal('https://github.com/2718challenger/fluorite/releases/latest'); } });
         return;
       }
       if (!r.newer) { setMUpdate({ state: 'latest' }); return; }

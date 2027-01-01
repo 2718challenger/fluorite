@@ -562,6 +562,17 @@ function fakeCapacitor(opts) {
   await u3.p.evaluate(() => fluorite.runCommand('app:update-check')); await u3.p.waitForTimeout(500);
   assert.ok((await u3.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent))).some((t) => t.includes('서명이 달라')), '서명이 다르면 알림');
   assert.strictEqual(await u3.p.evaluate(() => (window.__inst || []).length), 0, '서명이 다르면 설치 화면을 열지 않음');
+  // 앱을 지우라는 안내이므로 백업부터 – 백업하지 못했으면 내려받는 곳을 열지 않는다
+  const tryBackup = (fail) => u3.p.evaluate(async (bad) => {
+    window.__opened = []; window.open = (x) => { window.__opened.push(x); }; window.__fsFail = bad ? (op, at) => /\.zip/.test(at) && 'ENOSPC (No space left on device)' : null;
+    document.querySelectorAll('.notice').forEach((n) => n.remove()); fluorite.runCommand('app:update-check');
+    const until = async (f) => { for (let i = 0; i < 80 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); return f(); };
+    const say = (re) => [...document.querySelectorAll('.notice')].find((n) => re.test(n.textContent));
+    (await until(() => { const n = say(/서명이 달라/); return n && n.querySelector('.notice-action'); })).click();
+    const done = (await until(() => say(/백업했습니다|백업하지 못했습니다/))).textContent; await new Promise((r) => setTimeout(r, 50));
+    return [/백업했습니다: 문서\/Fluorite 백업/.test(done), window.__opened.length, Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).filter((k) => /^DOCUMENTS:Fluorite 백업.*\.zip$/.test(k)).length];
+  }, fail);
+  assert.deepStrictEqual([await tryBackup(true), await tryBackup(false)], [[false, 0, 0], [true, 1, 1]], '서명이 다를 때의 백업하기 [됨, 릴리스를 엶, 백업 파일]');
   assert.deepStrictEqual([...u.errs, ...u2.errs, ...u3.errs], []);
   await u3.ctx.close();
   await u.ctx.close();
