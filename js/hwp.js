@@ -51,6 +51,8 @@
   };
   var FENCED = { rcases: ['LEFT . ', ' RIGHT rbrace'], Bmatrix: ['LEFT lbrace ', ' RIGHT rbrace'], Vmatrix: ['VERT ', ' VERT'] };
   var BB = { R: '\u211D', N: '\u2115', Z: '\u2124', Q: '\u211A', C: '\u2102', P: '\u2119', H: '\u210D', reals: '\u211D', Reals: '\u211D', natnums: '\u2115', cnums: '\u2102', Complex: '\u2102' };
+  var SCRIPT = { B: '\u212C', E: '\u2130', F: '\u2131', H: '\u210B', I: '\u2110', L: '\u2112', M: '\u2133', R: '\u211B' };      // 한글 수식에 필기체가 없어, 글자로 있는 것만
+  var NOT = { '=': 'neq', IN: 'notin', equiv: '\u2262', subset: '\u2284', supset: '\u2285', subseteq: '\u2288', supseteq: '\u2289', parallel: '\u2226', '|': '\u2224', sim: '\u2241', approx: '\u2249', cong: '\u2247', leq: '\u2270', geq: '\u2271', owns: '\u220C', exist: '\u2204', '<': '\u226E', '>': '\u226F' };
   var X_ARROWS = { xrightarrow: '->', xleftarrow: '<-', xleftrightarrow: '<->', xRightarrow: 'RARROW', xLeftarrow: 'LARROW', xLeftrightarrow: 'LRARROW', xmapsto: 'mapsto', xrightleftharpoons: 'EXARROW', xlongequal: '=' };
   var PAIRED = { langle: ['<', 'rangle', '>'], lfloor: ['lfloor', 'rfloor', 'rfloor'], lceil: ['lceil', 'rceil', 'rceil'] };
 
@@ -169,7 +171,8 @@
           if (/^(over|atop|choose)$/.test(sw[1])) return '{{' + out + '} ' + sw[1] + ' {' + tail + '}}';
           return out + (sw[1] === 'bf' ? upright('{bold {' + tail + '}}') : /^(it|cal)$/.test(sw[1]) ? tail : upright(tail));
         }
-        out += atom();
+        tail = atom();
+        out += (/^ [_^]\{/.test(tail) && /(^|[+=(,{[]|[^<]-)\s*$/.test(out) ? ' {}' : '') + tail;      // 바탕이 없는 첨자 ^{14}_{6}C 는 빈 묶음에
       }
       leave(); if (stop) throw new Error('닫히지 않음: ' + stop); return out;
     }
@@ -260,7 +263,7 @@
       if (/[A-Za-z]/.test(c)) return ' ' + c + ' ';   // 낱글자: 이어 붙으면 한글이 명령(in, pi …)으로 읽는다
       if (/\s/.test(c)) return ' ';
       // + - = < > 는 띄어 쓴다: 붙이면 +- (±) · -> (→) 처럼 다른 기호로 읽힌다
-      if ('+-=<>'.indexOf(c) >= 0) return ' ' + c + ' ';
+      if ('+-=<>|'.indexOf(c) >= 0) return ' ' + c + ' ';
       if (c !== '\\') return c;
       m = /^[A-Za-z]+/.exec(s.substring(i));
       if (!m) {
@@ -300,7 +303,7 @@
       if (n === 'mathit' || n === 'mathnormal') return ' {it ' + arg() + '} ';
       if (n === 'mathbf') return upright('{bold {' + arg() + '}}');      // bold 만 쓰면 기울어진 채로 굵어진다
       if (n === 'boldsymbol' || n === 'bm') return ' {bold {' + arg() + '}} ';
-      if (n === 'mathcal' || n === 'mathscr' || n === 'mathfrak') return ' {' + arg() + '} ';
+      if (n === 'mathcal' || n === 'mathscr' || n === 'mathfrak') { a = arg(); return own(SCRIPT, a.trim()) && n !== 'mathfrak' ? ' ' + SCRIPT[a.trim()] + ' ' : ' {' + a + '} '; }
       if (n === 'mathbb') { a = arg().replace(/\s+/g, ''); if (own(BB, a)) return ' ' + BB[a] + ' '; return upright('{bold {' + a + '}}'); }
       if (own(BB, n) && !/^[PH]$/.test(n)) return ' ' + BB[n] + ' ';
       if (n === 'mid') return ' ~ | ~ ';
@@ -318,10 +321,11 @@
       if (n === 'bmod') return ' mod ';
       if (n === 'degree') return ' ^{circ} ';
       if (n === 'not') {
-        ws(); m = /^(?:=|\\(in|equiv|subset|supset|subseteq|supseteq|parallel|mid|sim|approx|cong|le|leq|ge|geq|ni|exists)(?![A-Za-z])|[<>])/.exec(s.slice(i));
-        if (!m) throw new Error('\\not 뒤의 기호');
+        ws(); m = /^(?:[=<>|]|\\([a-z]+)(?![A-Za-z]))/.exec(s.slice(i));
+        a = m && (m[1] === 'mid' ? '|' : m[1] ? (own(ALIASES, m[1]) ? ALIASES[m[1]] : m[1]) : m[0]);
+        if (!m || !own(NOT, a)) throw new Error('\\not 뒤의 기호');
         i += m[0].length;
-        return ' ' + { '=': 'neq', 'in': 'notin', equiv: '≢', subset: '⊄', supset: '⊅', subseteq: '⊈', supseteq: '⊉', parallel: '∦', mid: '∤', sim: '≁', approx: '≉', cong: '≇', le: '≰', leq: '≰', ge: '≱', geq: '≱', ni: '∌', exists: '∄', '<': '≮', '>': '≯' }[m[1] || m[0]] + ' ';
+        return ' ' + NOT[a] + ' ';
       }
       // 한글 수식에 꼭 맞는 명령이 없는 것들은 뜻이 남도록 가까운 꼴로 바꾼다
       if (n === 'overbrace' || n === 'underbrace' || n === 'cancel' || n === 'bcancel' || n === 'xcancel') return ' {' + arg() + '} ';   // 뒤의 ^ · _ 는 묶음의 첨자가 된다
@@ -393,15 +397,19 @@
         case 'annotation': case 'annotation-xml': return '';
         case 'semantics': return k.length ? conv(k[0]) : '';
         case 'mi': case 'mn': case 'mo': case 'ms':
+          if (k.length) return row(k);      // \stackrel · \overset · \mathop 은 글자 요소 안에 다시 식을 넣는다
           t = text(el); v = el.getAttribute('mathvariant') || '';
           if (!t) return '';
           if (t === '∥' && tag(el) === 'mi') return ' VERT ';
           if (t === '∣' && tag(el) === 'mo') return ' ~ | ~ ';
-          if (tag(el) === 'mi' && t.length > 1 && /^[A-Za-z\s\u00a0]+$/.test(t)) return FUNCTIONS[t] || LIMIT_WORDS[t] ? ' ' + t + ' ' : word(t);
+          if (t.length > 1 && /^[A-Za-z\s\u00a0]+$/.test(t)) return FUNCTIONS[t] || LIMIT_WORDS[t] ? ' ' + t + ' ' : word(t);
           if (/^[\uD800-\uDBFF]/.test(t)) return t;
           t = put(t);
-          return v === 'bold' ? upright('{bold {' + t + '}}') : v === 'bold-italic' ? ' {bold {' + t + '}} ' : v === 'double-struck' ? ' ' + (BB[t.trim()] || t) + ' ' : /^(normal|sans-serif|monospace)$/.test(v) && /[A-Za-z]/.test(text(el)) ? upright(t) : t;
-        case 'mtext': t = text(el); return /\S/.test(t.replace(/\u00a0/g, ' ')) ? word(t) : t ? ' ~ ' : '';
+          return v === 'bold' ? upright('{bold {' + t + '}}') : v === 'bold-italic' ? ' {bold {' + t + '}} ' : v === 'double-struck' ? (own(BB, t.trim()) ? ' ' + BB[t.trim()] + ' ' : upright('{bold {' + t + '}}')) : v === 'script' && own(SCRIPT, t.trim()) ? ' ' + SCRIPT[t.trim()] + ' ' : /^(normal|sans-serif|monospace)$/.test(v) && /[A-Za-z]/.test(text(el)) ? upright(t) : t;
+        case 'mtext':
+          t = el.textContent;
+          if (/^[\u200a\u2005\u2009\u205f\u2063]+$/.test(t)) return /\u2063/.test(t) || t === '\u200a' ? ' ' : t.length > 1 ? ' ~ ' : ' ` ';      // \, \: \; (U+2063 이 붙은 것은 당기는 빈칸)
+          t = text(el); return t === '\u0338' ? t : /[^\s\u00a0]/.test(t) ? word(t) : t ? ' ~ ' : '';
         case 'mspace': v = parseFloat(el.getAttribute('width') || '0'); return v >= 0.25 ? new Array(Math.max(1, Math.round(v * 2)) + 1).join(' ~') + ' ' : v > 0.1 ? ' ` ' : ' ';
         case 'mphantom': return el.parentNode && tag(el.parentNode) === 'mpadded' ? '' : blank(row(k));
         case 'mfrac': return '{{' + conv(k[0]) + '} ' + (/^0/.test(el.getAttribute('linethickness') || '') ? 'atop' : 'over') + ' {' + conv(k[1]) + '}}';
@@ -420,7 +428,7 @@
         default: return k.length ? row(k) : put(text(el));
       }
     }
-    return tidy(conv(math).replace(/\u00a0/g, ' ~ '));
+    return tidy(conv(math).replace(/\u00a0/g, ' ~ ').replace(/(\S+)\s*\u0338/g, function (all, w) { return own(NOT, w) ? NOT[w] : all; }));      // \not 은 뒤따르는 빗금 글자
   }
   /** LaTeX → 한글 수식. el: KaTeX 이 그린 요소 – 규칙에 없는 명령이 있으면 그 MathML 을 읽는다 (그것도 없으면 예외) */
   function equationScript(tex, el, labels) {
@@ -795,6 +803,16 @@
         '<hh:border borderFillIDRef="' + q.border + '" offsetLeft="' + q.bl + '" offsetRight="0" offsetTop="0" offsetBottom="0" connect="' + q.connect + '" ignoreMargin="0"/></hh:paraPr>';
     });
   };
+  // 수식 상자는 줄을 나눌 수 없다 – 자리(room)보다 넓으면 글자를 줄여 맞춘다 (60 % 까지)
+  function fitted(script, unit, room) {
+    for (var u = unit; u > unit * 0.6; u -= 25) if (measure(script, u).width + 112 <= room) return u;
+    return Math.round(unit * 0.6);
+  }
+  // 수식 하나의 너비 (em) – 표의 열 너비를 정할 때. size: 글자 크기 (HWPUNIT)
+  function formulaEm(el, size) {
+    var k = D.has(el, 'katex') ? el : el.querySelector('.katex') || el, ann = el.querySelector('annotation[encoding="application/x-tex"]');
+    return (measure(equationScript((ann || el).textContent, k, null), size).width + 130) / size;
+  }
   Doc.prototype.equation = function (script, unit, color) {
     var sz = measure(script, unit);
     return { w: sz.width + 112, h: sz.height, xml: '<hp:equation id="' + (this.oid++) + '" zOrder="' + (this.z++) + '" numberingType="EQUATION" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None"' +
@@ -944,7 +962,8 @@
           case 'check': put(f, it.on ? '☑' : '☐'); break;
           case 'pic': o = doc.pictureXml(it.pic, room); tall = Math.max(tall, o.h); wide += o.w; object(f, o.xml + '<hp:t/>'); break;
           case 'eq':
-            o = doc.equation(it.script + (it.label ? ' ~~~~ {rm "' + it.label.replace(/"/g, '') + '" it}' : ''), look(mix(f, { code: 0 }), base).size, f.color ? '#' + f.color : base.color);
+            o = it.script + (it.label ? ' ~~~~ {rm "' + it.label.replace(/"/g, '') + '" it}' : '');
+            o = doc.equation(o, fitted(o, look(mix(f, { code: 0 }), base).size, room), f.color ? '#' + f.color : base.color);
             tall = Math.max(tall, o.h); wide += o.w; object(f, o.xml); break;
           case 'note': object(f, '<hp:ctrl>' + doc.notes[it.id - 1] + '</hp:ctrl>'); wide += 900; break;
           case 'again': put(mix(f, { va: 'superscript' }), it.id + ')'); break;      // 이미 나온 각주는 번호만
@@ -1102,5 +1121,5 @@
     return { bytes: bytes, equations: doc.stats.equations, pictures: doc.stats.pictures, missing: doc.stats.missing, failed: doc.stats.failed, notes: doc.notes.length };
   }
 
-  root.FluoriteHwp = { puToLatex: puToLatex, pictureInfo: pictureInfo, latexToHwp: latexToHwp, equationScript: equationScript, fromMathML: fromMathML, expandChem: expandChem, measure: measure, build: build, zip: zip, NS: NS };
+  root.FluoriteHwp = { puToLatex: puToLatex, pictureInfo: pictureInfo, latexToHwp: latexToHwp, equationScript: equationScript, fromMathML: fromMathML, expandChem: expandChem, measure: measure, formulaEm: formulaEm, build: build, zip: zip, NS: NS };
 })(typeof window !== 'undefined' ? window : this);

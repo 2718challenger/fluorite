@@ -415,6 +415,29 @@
     });
   }
 
+  // 안쪽 글(루비 · 링크 별칭 · 콜아웃 제목 · 그림 설명)의 \* · &amp; · U+코드도 글자로.
+  // markdown-it(text_join)과 위의 규칙은 문단 바로 아래의 것만 바꾸므로, 그대로 두면 \* 가 "< />" 로 그려진다
+  function nestedText(md, uni) {
+    var join = function (list) {
+      var out = [];
+      list.forEach(function (t) {
+        var p = out[out.length - 1];
+        if (t.type === 'text_special') t.type = 'text';
+        if (t.type === 'text' && p && p.type === 'text') p.content += t.content; else out.push(t);
+      });
+      out.forEach(function (t) { if (uni && t.type === 'text') t.content = replaceUnicode(t.content); else deep(t); });
+      return out;
+    };
+    var deep = function (t) {
+      if (t.type === 'inline') { (t.children || []).forEach(deep); return; }
+      if (t.children && t.children.length) t.children = join(t.children);
+      if (!t.meta) return;
+      if (t.type === 'fl_callout_open') t.meta.title = join(t.meta.title);
+      else if (t.type === 'fl_ruby') { t.meta.over = t.meta.over.map(join); t.meta.below = t.meta.below.map(join); }
+    };
+    md.core.ruler.push('fl_nested_text', function (state) { state.tokens.forEach(deep); });
+  }
+
   /* ------------------------------------------------------------------
    * 5. 할 일 목록  - [ ] / - [x]
    * ------------------------------------------------------------------ */
@@ -1476,6 +1499,7 @@
     if (o.codeLabels) codeLabels(md, o.codeLabel);
     if (o.diagrams) diagrams(md);
     if (o.sourceMap) sourceMap(md);
+    nestedText(md, o.unicode);
     // 표 보호용으로 바꿔 둔 글자가 (루비·링크가 아니게 되어) 남았으면 | 로 되돌린다
     md.core.ruler.push('fl_restore_bar', function (state) {
       if (state.src.indexOf(BAR) < 0 && state.src.indexOf('\uE000') < 0) return;

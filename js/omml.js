@@ -212,6 +212,7 @@
   function conv(el) {
     if (!el) return '';
     var t = tag(el), k = kids(el), v;
+    if (k.length && /^(mi|mo|mn|mtext)$/.test(t)) return seq(k);      // \stackrel · \overset · \mathop 은 글자 요소 안에 다시 식을 넣는다
     switch (t) {
       case 'math': case 'mrow': case 'mpadded': case 'merror':
         return row(el);

@@ -72,10 +72,10 @@
     }
     return w;
   }
-  // 칸 안에서 가장 긴 줄과, 나눌 수 없는 가장 긴 낱말 (em). em: 칸 글자 크기(twip)
+  // 칸 안에서 가장 긴 줄(max) · 가장 긴 낱말(min) · 가장 넓은 수식(fix) (em). em: 칸 글자 크기(twip)
   function extent(td, em) {
-    var max = 0, min = 0, line = 0, word = 0;
-    var add = function (w) { line += w; word += w; if (line > max) max = line; if (word > min) min = word; };
+    var max = 0, min = 0, fix = 0, line = 0, word = 0;
+    var add = function (w, least) { line += w; word += w; if (line > max) max = line; if ((least || word) > min) min = least || word; };
     var brk = function () { line = word = 0; };
     (function walk(n, pad) {
       if (n.nodeType === 3) {
@@ -84,8 +84,8 @@
       }
       if (n.nodeType !== 1 || SKIP[n.tagName.toUpperCase()] || n.tagName === 'RT') return;
       var cls = n.classList, px;
-      if (cls.contains('katex')) { var k = n.querySelector('.katex-html'); word = 0; add(Math.max(1, textEm((k || n).textContent.replace(/[\u200b\s]/g, '')) * 1.1)); return; }
-      if (n.tagName === 'IMG') { px = parseFloat(n.getAttribute('width')) || 0; word = 0; add(Math.max(1, (px || +n.getAttribute('data-w') || 100) * PX / em)); return; }
+      if (cls.contains('katex')) { var w = formulaEm(n, em); fix = Math.max(fix, w); word = 0; add(w, 1); word = 0; return; }
+      if (n.tagName === 'IMG') { px = parseFloat(n.getAttribute('width')) || 0; word = 0; add(px = Math.max(1, (px || +n.getAttribute('data-w') || 100) * PX / em), Math.min(px, 8)); word = 0; return; }      // 그림은 칸에 맞춰 줄일 수 있다
       if (n.tagName === 'BR') { brk(); return; }
       var b = BLOCK[n.tagName] || n.tagName === 'SMALL' && n.closest('.fl-timetable');
       if (b) brk();
@@ -93,25 +93,30 @@
       each(n.childNodes, function (c) { walk(c, pad); });
       if (b) brk();
     })(td, 0);
-    return { max: max, min: min };
+    return { max: max, min: min, fix: fix };
   }
-  // 열 너비: 글이 짧으면 글만큼만, 종이보다 넓으면 짧은 열은 그대로 두고 긴 열끼리 나눈다
+  // 수식 하나의 너비 (em). 수식은 줄을 나눌 수 없어 칸이 이보다 좁으면 옆 칸으로 넘친다 – 한글 수식 상자의 너비로 잰다
+  function formulaEm(el, em) {
+    var w = 0, k;
+    try { w = root.FluoriteHwp ? root.FluoriteHwp.formulaEm(el, em * 5) : 0; } catch (e) { }
+    k = w ? null : el.querySelector('.katex-html') || el;
+    return Math.max(1, w || textEm(k.textContent.replace(/[\u200b\s]/g, '')) * 1.1);
+  }
+  // 열 너비: 글이 짧으면 글만큼만. 종이보다 넓으면 나눌 수 없는 것(긴 낱말 · 수식)의 너비를 먼저 주고,
+  // 남은 너비는 짧은 열부터 채운 뒤 긴 열끼리 나눈다
   function colWidths(want, least, avail) {
-    var n = want.length, out = want.slice(), sum = want.reduce(function (t, v) { return t + v; }, 0);
-    if (sum <= avail) return out.map(Math.round);
-    var open = want.map(function (v, i) { return i; }), rest = avail;
+    var add = function (l) { return l.reduce(function (t, v) { return t + v; }, 0); };
+    if (add(want) <= avail) return want.map(Math.round);
+    var low = want.map(function (v, i) { return Math.min(v, least[i]); });
+    if (add(low) > avail) { want = low; low = want.map(function () { return 0; }); }      // 그것조차 넘치면 넓은 열끼리 줄인다
+    var more = want.map(function (v, i) { return v - low[i]; }), rest = avail - add(low), open = more.map(function (v, i) { return i; }), out = want.slice();
     for (var again = true; again && open.length;) {
       again = false;
       var fair = rest / open.length;
-      open = open.filter(function (i) { if (want[i] > fair) return true; rest -= want[i]; again = true; return false; });
+      open = open.filter(function (i) { if (more[i] > fair) return true; rest -= more[i]; again = true; return false; });
     }
-    var root2 = open.map(function (i) { return Math.sqrt(want[i]); }), t2 = root2.reduce(function (t, v) { return t + v; }, 0);
-    open.forEach(function (i, k) { out[i] = rest * root2[k] / t2; });
-    // 긴 낱말이 칸보다 넓으면 여유 있는 열에서 조금씩 가져온다
-    for (var i = 0; i < n; i++) {
-      var need = Math.min(least[i], avail / 2) - out[i];
-      for (var j = 0; need > 1 && j < n; j++) { var spare = Math.min(need, Math.max(0, (out[j] - Math.max(least[j], 600)) / 2)); if (j !== i && spare > 0) { out[j] -= spare; out[i] += spare; need -= spare; } }
-    }
+    var root2 = open.map(function (i) { return Math.sqrt(more[i]); }), t2 = add(root2);
+    open.forEach(function (i, k) { out[i] = low[i] + rest * root2[k] / t2; });
     return out.map(Math.floor);
   }
 
@@ -428,7 +433,7 @@
       if (!cols) return;
       var want = [], least = [], i;
       for (i = 0; i < cols; i++) { want[i] = 460; least[i] = 460; }
-      list.forEach(function (it) { it.ex = extent(it.tds[0], em); var a = it.ex.max * em * 1.0865 + pad + 40, b = it.ex.min * em * 1.025 + pad; if (it.cs === 1) { want[it.c] = Math.max(want[it.c], a); least[it.c] = Math.max(least[it.c], b); } });
+      list.forEach(function (it) { it.ex = extent(it.tds[0], em); var a = it.ex.max * em * 1.0865 + pad + 40, b = Math.max(Math.min(it.ex.min * em * 1.025 + pad, avail / 2), it.ex.fix * em + pad); if (it.cs === 1) { want[it.c] = Math.max(want[it.c], a); least[it.c] = Math.max(least[it.c], b); } });
       list.forEach(function (it) { if (it.cs < 2) return; var sum = 0, k; for (k = 0; k < it.cs; k++) sum += want[it.c + k]; var more = (it.ex.max * em * 1.025 + pad - sum) / it.cs; if (more > 0) for (k = 0; k < it.cs; k++) want[it.c + k] += more; });
       var ws;
       if (tt) { var w0 = Math.min(avail * 0.25, want[0]); ws = want.map(function (v, k) { return Math.floor(k ? (avail - w0) / (cols - 1 || 1) : w0); }); } else ws = colWidths(want, least, avail);

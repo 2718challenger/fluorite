@@ -5927,14 +5927,14 @@
     const dir = attachDirFor(path), stem = baseName(path);
     const canImg = !!vault.writeBinary;
     const res = FluoriteHwpxImport.toMarkdown(ents, {
-      title: f.name.replace(/\.hwpx$/i, ''),
+      title: f.name.replace(/\.hwpx$/i, ''), pictureInfo: FluoriteHwp.pictureInfo,
       imageName: (i, ext) => freeAsset((n) => (dir ? dir + '/' : '') + stem + ' 그림 ' + i + (n > 1 ? '-' + n : '') + '.' + ext)
     });
     let md = res.markdown;
     if (canImg) {
       for (const im of res.images) { if (!ATTACH_EXT.test(im.name)) continue; await vault.writeBinary(im.name, im.data); }
     } else if (res.images.length) {
-      md = md.replace(/!\[\[([^\]]+)\]\]/g, '[그림: $1]');
+      md = md.replace(/!\[\[([^\]|\\]+)[^\]]*\]\]/g, '[그림: $1]');
     }
     await createFile(path, md, { batch: quiet });
     const s = res.stats, bits = [];
