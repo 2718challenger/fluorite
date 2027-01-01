@@ -770,6 +770,22 @@
     return { size: size, caption: caption };
   }
   function embeds(md) {
+    // 그림만 있는 줄은 윗글 · 아랫글 옆에 붙지 않고 제 줄에 (편집 화면에서처럼). ![]() 로 쓴 그림은 imageLines 일 때만 – CommonMark 는 앞뒤 글과 한 줄로 잇는다
+    md.core.ruler.after('inline', 'fl_image_line', function (state) {
+      var pic = function (c) { return c.type === 'fl_embed' ? IMAGE_EXT.test(c.meta.target) : c.type === 'image' && !!state.md.options.imageLines; };
+      state.tokens.forEach(function (t) {
+        var kids = t.type === 'inline' && t.children || [], from = 0;
+        for (var i = 0; i <= kids.length; i++) {
+          if (i < kids.length && kids[i].type !== 'softbreak' && kids[i].type !== 'hardbreak') continue;
+          var line = kids.slice(from, i);
+          if (line.some(pic) && line.every(function (c) { return pic(c) || /^link_(open|close)$/.test(c.type) || (c.type === 'text' && !c.content.trim()); })) {
+            if (from) kids[from - 1].type = 'hardbreak';
+            if (i < kids.length) kids[i].type = 'hardbreak';
+          }
+          from = i + 1;
+        }
+      });
+    });
     md.inline.ruler.before('image', 'fl_embed', function (state, silent) {
       var src = state.src, pos = state.pos;
       if (src.charCodeAt(pos) !== 0x21 || src.charCodeAt(pos + 1) !== 0x5B || src.charCodeAt(pos + 2) !== 0x5B) return false;

@@ -45,9 +45,9 @@
     const tables = settings.tables !== false;
     md = FluoriteSyntax.createParser({ sourceMap: true, codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
     if (window.FluoriteHwp && FluoriteSyntax.expandTexMacros) window.FluoriteHwp.expand = (t) => FluoriteSyntax.expandTexMacros(t);   // 한글 수식으로 바꾸기 전에 매크로를 펼친다
-    md.set({ highlight: codeHighlight, breaks: !!settings.breaks });
+    md.set({ highlight: codeHighlight, breaks: !!settings.breaks, imageLines: true });
     mdExport = FluoriteSyntax.createParser({ codeLabels: true, codeLabel: (l) => codeLabel(l), tables });
-    mdExport.set({ highlight: codeHighlight, breaks: !!settings.breaks });
+    mdExport.set({ highlight: codeHighlight, breaks: !!settings.breaks, imageLines: true });
   }
 
   /* ------------------------------------------------------------------
@@ -927,14 +927,13 @@
       : settings.attachmentLocation === 'noteSub' ? [folderOf(notePath), sub || '첨부'].filter(Boolean).join('/')
       : sub;
   }
-  async function attachFiles(list, pos, pasted, E = ed()) {
-    const path = E === editor ? current : E.path;          // 붙여 넣은 창의 노트
+  const canAttach = () => { if (!vault.writeBinary) notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return !!vault.writeBinary; };
+  // own: 글 사이가 아니라 제 줄에 넣는다, cell: 고치던 표 칸에, shrink: 큰 그림을 줄인다, path · before: 부른 때의 노트와 그 글 (파일을 고르는 동안 바뀔 수 있다)
+  async function attachFiles(list, pos, pasted, E = ed(), { own, cell = pos == null ? activeCell() : null, shrink = pasted, path = E === editor ? current : E.path, before } = {}) {
     if (!path) { notice('먼저 노트를 여세요.'); return; }
-    if (!vault.writeBinary) {
-      notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000);
-      return;
-    }
-    const note = files.get(path), before = noteText(path), noteName = baseName(path);
+    if (!canAttach()) return;
+    if (before == null) before = noteText(path);
+    const note = files.get(path), noteName = baseName(path);
     const where = attachDirFor(path), start = pos == null ? E.view.state.selection.main.head : pos;
     const inserts = [];
     let shrunk = 0;
@@ -951,7 +950,7 @@
       const stem = cleanName(name.slice(0, dot)) || '첨부', suffix = name.slice(dot);
       const rel = freeAsset((n) => (where ? where + '/' : '') + stem + (n > 1 ? ' ' + (n - 1) : '') + suffix);
       try {
-        const small = pasted ? await shrinkImage(f) : null;
+        const small = shrink ? await shrinkImage(f) : null;
         if (small) shrunk++;
         await vault.writeBinary(rel, small ? small.data : new Uint8Array(await f.arrayBuffer()));
       } catch (e) { notice('첨부 파일을 저장하지 못했습니다: ' + errText(e), 6000); continue; }
@@ -961,6 +960,8 @@
       inserts.push('![[' + (dup ? rel : base) + ']]');
     }
     if (!inserts.length) return;
+    const told = () => notice((inserts.length === 1 ? '첨부했습니다: ' + inserts[0] : '파일 ' + inserts.length + '개를 첨부했습니다.') + (shrunk ? ' (큰 그림은 긴 변 ' + (settings.pasteMaxSize == null ? 1920 : settings.pasteMaxSize) + 'px 로 줄임)' : ''));
+    if (cell && cellPut(cell, inserts.join(' '))) { memoMap.clear(); told(); return; }
     const target = files.get(path) === note ? path : (Array.from(files).find(([, f]) => f === note) || [])[0];
     if (!target) { notice('첨부 파일은 보관함에 넣었지만, 넣을 노트가 없어졌습니다: ' + inserts.join(' '), 7000); return; }
     const text = inserts.join('\n'), now = noteText(target);
@@ -970,11 +971,12 @@
     at = Math.max(0, Math.min(at, now.length));
     const into = [E, editor, sideEditor].find((x) => x && x.path === target);
     if (into) {
-      into.view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+      if (own) { into.view.dispatch({ selection: { anchor: at } }); into.run('insertOwn', text); }
+      else into.view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
       if (!touchScreen() && !topLayer()) into.focus();          // 손가락 화면: 손글씨를 넣은 뒤 자판이 튀어 오르지 않게
     } else setNoteText(target, now.slice(0, at) + text + now.slice(at));
     memoMap.clear();
-    notice((inserts.length === 1 ? '첨부했습니다: ' + inserts[0] : '파일 ' + inserts.length + '개를 첨부했습니다.') + (shrunk ? ' (큰 그림은 긴 변 ' + (settings.pasteMaxSize == null ? 1920 : settings.pasteMaxSize) + 'px 로 줄임)' : ''));
+    told();
   }
 
   /* 그림 등 첨부 파일 – 이름만으로도 찾는다 (Obsidian 과 같다) */
@@ -2620,7 +2622,7 @@
     noteHeadings: (name) => headingsOf(name ? resolve(name) : current),
     noteBlocks: (name) => blocksOf(name ? resolve(name) : current),
     tags: () => allTags(),
-    fuzzy: (q, t) => fuzzy(q, t),
+    fuzzy: (q, t) => fuzzy(q, t), byWords: (q, t) => byWords(q, t),
     textChanges: FluoriteText.changes,
     autoPair: settings.autoPair !== false,
     lineNumbers: !!settings.lineNumbers,
@@ -4472,6 +4474,20 @@
     }
     return { score: score - t.length * 0.03, idx };
   }
+  /**
+   * 명령에 달아 둔 찾는 말(동의어)에 맞는가 → 점수 또는 null. 영어는 이름처럼 느슨하게, 우리말은 낱말의 처음부터 –
+   * 글자가 흩어져 있어도 맞는 것으로 치면 “표” 에 “글머리표” 가, “기준” 에 엉뚱한 명령이 줄줄이 나온다
+   */
+  function byWords(query, words) {
+    const q = query.toLowerCase().normalize('NFC').trim().split(/\s+/), all = q.join(''); if (!all || !words) return null;
+    if (/^[\x21-\x7e]+$/.test(all)) { const k = fuzzy(query, words); return k && k.score - 30; }
+    const list = words.toLowerCase().normalize('NFC').split(/\s+/), cho = [...all].every((c) => CHO.includes(c));
+    const starts = (t, x) => t.startsWith(x) || (cho && [...t].map((c) => choOf(c) || c).join('').startsWith(x));
+    // 이어 쓴 것(“할일”)과 띄어 쓴 것(“할 일” · “자동 완성”)을 같게, 여러 낱말이면 모두 들어 있을 때
+    const whole = list.findIndex((w, i) => starts(list.slice(i, i + 3).join(''), all));
+    if (whole >= 0) return 70 + (list[whole] === all ? 15 : 0) - whole * 0.1;
+    return q.length > 1 && q.every((x) => list.some((w) => starts(w, x))) ? 60 : null;
+  }
   function markHits(text, idx) {
     const set = new Set(idx);
     return Array.from(text).map((c, i) => (set.has(i) ? '<span class="s-hit">' + esc(c) + '</span>' : esc(c))).join('');
@@ -4621,10 +4637,10 @@
 
   const commands = [
     C('palette:open', '명령 팔레트', '열기', openPalette, { hotkey: 'Mod+KeyP', icon: 'command', keywords: 'command palette' }),
-    C('switcher:open', '빠른 전환기', '노트 열기', openSwitcher, { hotkey: 'Mod+KeyO', icon: 'search', keywords: 'quick switcher open file' }),
-    C('note:new', '노트', '새 노트 만들기', () => newNote(), { hotkey: native ? 'Mod+KeyN' : 'Alt+KeyN', icon: 'file-plus', keywords: 'new note create' }),
-    C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today' }),
-    C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename' }),
+    C('switcher:open', '빠른 전환기', '노트 열기', openSwitcher, { hotkey: 'Mod+KeyO', icon: 'search', keywords: 'quick switcher open file 노트 찾기 이동 파일' }),
+    C('note:new', '노트', '새 노트 만들기', () => newNote(), { hotkey: native ? 'Mod+KeyN' : 'Alt+KeyN', icon: 'file-plus', keywords: 'new note create 노트 추가 만들기 생성 쓰기' }),
+    C('note:daily', '노트', '오늘의 노트 열기', dailyNote, { icon: 'calendar', keywords: 'daily note today 일기 하루 오늘' }),
+    C('note:rename', '노트', '이름 바꾸기', () => focusTitle(), { hotkey: 'F2', icon: 'rename', when: () => !!current, keywords: 'rename 이름 변경 수정 제목 고치기' }),
     C('note:add-property', '노트', '속성 추가 (YAML 머리말)', addProperty, { when: () => !!current, icon: 'list', keywords: 'property properties frontmatter yaml metadata 속성 머리말 태그 별칭' }),
     C('note:move', '노트', '현재 노트를 다른 폴더로 옮기기…', () => pickMoveTarget({ path: current }), { icon: 'folder-open', when: () => !!current, keywords: 'move file folder 이동 옮기기 폴더' }),
     C('note:delete', '노트', '현재 노트 삭제', () => askDelete(current), { icon: 'trash', hotkey: IS_MAC ? 'Mod+Alt+Backspace' : 'Alt+Delete', when: () => !!current, keywords: 'delete remove 지우기 삭제' }),
@@ -4632,36 +4648,36 @@
     C('study:open', '보관함', '공부 기록 보기 (잔디)', () => openStudyLog(), { icon: 'activity', keywords: 'study log streak heatmap 잔디 공부 기록 연속 통계 시간' }),
     C('note:history', '노트', '노트 기록 보기 (이전 판으로 되돌리기)', () => openHistory(), { icon: 'history', when: () => !!current, keywords: 'history version revision snapshot 버전 되돌리기 이전 판 기록' }),
     C('file:trash', '노트', '휴지통 (지운 노트 되살리기)', openTrash, { icon: 'restore', keywords: 'trash restore deleted undelete 휴지통 되살리기 복구 삭제' }),
-    C('note:save', '노트', '지금 저장', () => saveNow(), { hotkey: 'Mod+KeyS', when: () => !!current, keywords: 'save' }),
-    C('folder:new', '노트', '새 폴더 만들기', () => newFolder(), { icon: 'folder-plus', keywords: 'new folder' }),
+    C('note:save', '노트', '지금 저장', () => saveNow(), { hotkey: 'Mod+KeyS', when: () => !!current, keywords: 'save 저장' }),
+    C('folder:new', '노트', '새 폴더 만들기', () => newFolder(), { icon: 'folder-plus', keywords: 'new folder 폴더 추가 만들기 생성' }),
 
-    C('view:toggle-mode', '보기', '편집 ↔ 읽기 전환', toggleMode, { hotkey: 'Mod+KeyE', icon: 'book', when: () => !!current, keywords: 'toggle reading view preview' }),
-    C('view:edit', '보기', '편집 보기', () => (sideTurns() ? setSideMode('edit') : setMode('edit')), { icon: 'pencil', when: () => !!current, keywords: 'source edit' }),
-    C('view:split', '보기', '분할 보기 (편집 + 미리보기)', () => setMode('split'), { icon: 'columns', when: () => !!current, keywords: 'split side by side' }),
-    C('view:read', '보기', '읽기 보기', () => (sideTurns() ? setSideMode('read') : setMode('read')), { icon: 'book', when: () => !!current, keywords: 'reading preview' }),
-    C('view:outline', '보기', '개요 보기', () => showRight('outline'), { icon: 'list', keywords: 'outline toc' }),
-    C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks unlinked mentions 링크되지 않은 언급' }),
+    C('view:toggle-mode', '보기', '편집 ↔ 읽기 전환', toggleMode, { hotkey: 'Mod+KeyE', icon: 'book', when: () => !!current, keywords: 'toggle reading view preview 미리보기 바꾸기' }),
+    C('view:edit', '보기', '편집 보기', () => (sideTurns() ? setSideMode('edit') : setMode('edit')), { icon: 'pencil', when: () => !!current, keywords: 'source edit 쓰기 고치기 소스 원문' }),
+    C('view:split', '보기', '분할 보기 (편집 + 미리보기)', () => setMode('split'), { icon: 'columns', when: () => !!current, keywords: 'split side by side 나란히 미리보기 나누기' }),
+    C('view:read', '보기', '읽기 보기', () => (sideTurns() ? setSideMode('read') : setMode('read')), { icon: 'book', when: () => !!current, keywords: 'reading preview 미리보기 보기 전용' }),
+    C('view:outline', '보기', '개요 보기', () => showRight('outline'), { icon: 'list', keywords: 'outline toc 목차 차례 제목' }),
+    C('view:backlinks', '보기', '백링크 보기', () => showRight('backlinks'), { icon: 'link', keywords: 'backlinks unlinked mentions 링크되지 않은 언급 역링크 나를 가리키는' }),
     C('view:outgoing', '보기', '나가는 링크 보기', () => showRight('outgoing'), { icon: 'link-out', keywords: 'outgoing links' }),
     C('view:bookmarks', '보기', '북마크 보기', () => showRight('bookmarks'), { icon: 'bookmark', keywords: 'bookmarks starred' }),
-    C('bookmark:toggle', '북마크', '현재 노트 북마크 넣기/지우기', () => toggleBookmark(current), { when: () => !!current, icon: 'bookmark', keywords: 'bookmark star 즐겨찾기' }),
+    C('bookmark:toggle', '북마크', '현재 노트 북마크 넣기/지우기', () => toggleBookmark(current), { when: () => !!current, icon: 'bookmark', keywords: 'bookmark star 즐겨찾기 별표 고정' }),
     C('bookmark:heading', '북마크', '커서가 있는 제목 북마크', () => { const hd = headingAtCursor(); if (!hd) { notice('커서 위에 제목(#)이 없습니다.', 2000); return; } toggleBookmark(edPath(), hd.text); }, { when: () => !!current, icon: 'hash', keywords: 'bookmark heading' }),
     C('bookmark:list', '북마크', '북마크 목록', openBookmarkList, { icon: 'bookmark', keywords: 'bookmarks list 즐겨찾기' }),
     C('template:insert', '노트', '템플릿 넣기', openTemplates, { when: () => !!current, icon: 'template', keywords: 'template insert 템플릿 양식' }),
     C('app:toggle-left-sidebar', '보기', '왼쪽 사이드바 열기/닫기', () => { settings.left = !settings.left; saveSettings(); renderView(); }, { icon: 'panel-left', keywords: 'left sidebar' }),
     C('app:toggle-right-sidebar', '보기', '오른쪽 사이드바 열기/닫기', () => { settings.right = !settings.right; saveSettings(); renderView(); }, { icon: 'panel-right', keywords: 'right sidebar' }),
-    C('app:settings', '설정', '설정 열기', () => (settingsOpen() ? closeSettings() : openSettings()), { hotkey: 'Mod+Comma', icon: 'settings', keywords: 'settings preferences options' }),
-    C('app:hotkeys', '설정', '단축키 바꾸기', () => openSettings('hotkeys'), { icon: 'command', keywords: 'hotkeys shortcuts keyboard' }),
-    C('app:toggle-theme', '모양', '다크 ↔ 라이트 테마 전환', toggleTheme, { icon: 'theme', keywords: 'theme dark light' }),
-    C('app:readable', '모양', '읽기 폭 제한 켜기/끄기', () => { settings.readable = !settings.readable; saveSettings(); renderView(); }, { keywords: 'readable line length width' }),
-    C('app:font-up', '모양', '글자 크게 (확대)', () => setFont(1), { hotkey: 'Mod+Equal', keywords: 'font zoom in bigger 확대 글자' }),
-    C('app:font-down', '모양', '글자 작게 (축소)', () => setFont(-1), { hotkey: 'Mod+Minus', keywords: 'font zoom out smaller 축소 글자' }),
-    C('app:font-reset', '모양', '글자 크기 기본값', () => setFont(0), { hotkey: 'Mod+Digit0', keywords: 'font reset' }),
+    C('app:settings', '설정', '설정 열기', () => (settingsOpen() ? closeSettings() : openSettings()), { hotkey: 'Mod+Comma', icon: 'settings', keywords: 'settings preferences options 환경설정 옵션 환경 설정' }),
+    C('app:hotkeys', '설정', '단축키 바꾸기', () => openSettings('hotkeys'), { icon: 'command', keywords: 'hotkeys shortcuts keyboard 키보드 글쇠 핫키' }),
+    C('app:toggle-theme', '모양', '다크 ↔ 라이트 테마 전환', toggleTheme, { icon: 'theme', keywords: 'theme dark light 어두운 밝은 다크 라이트 모드 야간 검은 흰 배경 색' }),
+    C('app:readable', '모양', '읽기 폭 제한 켜기/끄기', () => { settings.readable = !settings.readable; saveSettings(); renderView(); }, { keywords: 'readable line length width 너비 넓게 좁게 가운데' }),
+    C('app:font-up', '모양', '글자 크게 (확대)', () => setFont(1), { hotkey: 'Mod+Equal', keywords: 'font zoom in bigger 확대 글자 폰트 글씨 크기' }),
+    C('app:font-down', '모양', '글자 작게 (축소)', () => setFont(-1), { hotkey: 'Mod+Minus', keywords: 'font zoom out smaller 축소 글자 폰트 글씨 크기' }),
+    C('app:font-reset', '모양', '글자 크기 기본값', () => setFont(0), { hotkey: 'Mod+Digit0', keywords: 'font reset 폰트 글씨 크기 처음' }),
     C('app:zoom-in', '모양', '화면 확대', () => setUiZoom(1), { hotkey: 'Mod+Shift+Equal', when: () => !!(native && native.zoom), keywords: 'zoom in 확대 크게 화면' }),
     C('app:zoom-out', '모양', '화면 축소', () => setUiZoom(-1), { hotkey: 'Mod+Shift+Minus', when: () => !!(native && native.zoom), keywords: 'zoom out 축소 작게 화면' }),
     C('app:zoom-reset', '모양', '화면 크기 원래대로', () => setUiZoom(0), { hotkey: 'Mod+Shift+Digit0', when: () => !!(native && native.zoom), keywords: 'zoom reset 화면 크기' }),
 
     C('tab:new', '탭', '새 탭', () => newTab(), { hotkey: native ? 'Mod+KeyT' : 'Alt+KeyT', icon: 'plus', keywords: 'new tab' }),
-    C('tab:close', '탭', '현재 탭 닫기', () => closeTab(), { hotkey: native ? 'Mod+KeyW' : 'Alt+KeyW', icon: 'x', keywords: 'close tab' }),
+    C('tab:close', '탭', '현재 탭 닫기', () => closeTab(), { hotkey: native ? 'Mod+KeyW' : 'Alt+KeyW', icon: 'x', keywords: 'close tab 창 닫기' }),
     C('tab:next', '탭', '다음 탭', () => cycleTab(1), { hotkey: native ? 'Mod+Tab' : 'Mod+PageDown', keywords: 'next tab' }),
     C('tab:prev', '탭', '이전 탭', () => cycleTab(-1), { hotkey: native ? 'Mod+Shift+Tab' : 'Mod+PageUp', keywords: 'previous tab' }),
     C('tab:close-others', '탭', '다른 탭 모두 닫기', () => { tabs = [tab()]; activateTab(0); }, { when: () => tabs.length > 1, keywords: 'close other tabs' }),
@@ -4671,44 +4687,44 @@
     C('nav:random', '탐색', '무작위 노트 열기', () => { const a = Array.from(files.keys()); if (a.length) open(a[Math.floor(Math.random() * a.length)]); }, { keywords: 'random' }),
     C('explorer:collapse', '탐색', '파일 탐색기 모두 접기', collapseAll, { icon: 'collapse', keywords: 'collapse folders' }),
     C('explorer:reveal', '탐색', '파일 탐색기에서 현재 노트 보기', reveal, { when: () => !!current, keywords: 'reveal' }),
-    C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list' }),
-    C('graph:open', '탐색', '그래프 보기', () => (graph ? closeGraph() : openGraph()), { hotkey: 'Mod+Shift+KeyG', icon: 'graph', keywords: 'graph view network links' }),
-    C('search:vault', '검색', '보관함 전체 검색', () => { const st = ed().view.state, sel = st.selection.main; openSearch(ed().hasFocus() ? st.sliceDoc(sel.from, Math.min(sel.to, sel.from + 80)) : ''); }, { hotkey: 'Mod+Shift+KeyF', icon: 'search', keywords: 'search find in files full text' }),
+    C('nav:tags', '탐색', '태그 목록', openTags, { icon: 'hash', keywords: 'tags list 해시태그 꼬리표' }),
+    C('graph:open', '탐색', '그래프 보기', () => (graph ? closeGraph() : openGraph()), { hotkey: 'Mod+Shift+KeyG', icon: 'graph', keywords: 'graph view network links 관계도 연결 지도 네트워크' }),
+    C('search:vault', '검색', '보관함 전체 검색', () => { const st = ed().view.state, sel = st.selection.main; openSearch(ed().hasFocus() ? st.sliceDoc(sel.from, Math.min(sel.to, sel.from + 80)) : ''); }, { hotkey: 'Mod+Shift+KeyF', icon: 'search', keywords: 'search find in files full text 찾기 모든 노트 내용 검색' }),
     C('editor:toggle-pair', '편집기', '괄호·기호 자동 짝 맞추기 켜기/끄기', () => {
       settings.autoPair = settings.autoPair === false;
       saveSettings();
       editor.setAutoPair(settings.autoPair);
       notice('자동 짝 맞추기 ' + (settings.autoPair ? '켬' : '끔'), 1200);
     }, { keywords: 'auto pair brackets close' }),
-    C('editor:undo', '편집기', '실행 취소', () => run('undo'), { hotkey: 'Mod+KeyZ', when: hasEditor, icon: 'undo', keywords: 'undo' }),
-    C('editor:redo', '편집기', '다시 실행', () => run('redo'), { hotkey: 'Mod+Shift+KeyZ', when: hasEditor, icon: 'redo', keywords: 'redo' }),
+    C('editor:undo', '편집기', '실행 취소', () => run('undo'), { hotkey: 'Mod+KeyZ', when: hasEditor, icon: 'undo', keywords: 'undo 되돌리기 취소' }),
+    C('editor:redo', '편집기', '다시 실행', () => run('redo'), { hotkey: 'Mod+Shift+KeyZ', when: hasEditor, icon: 'redo', keywords: 'redo 되돌리기 취소 다시' }),
     C('editor:indent', '편집기', '들여쓰기', () => run('indent'), { when: hasEditor, icon: 'indent', keywords: 'indent tab' }),
     C('editor:outdent', '편집기', '내어쓰기', () => run('outdent'), { when: hasEditor, icon: 'outdent', keywords: 'outdent' }),
     C('editor:hide-keyboard', '편집기', '키보드 닫기', () => { const a = document.activeElement; if (editsText(a)) a.blur(); }, { when: () => !!mobile, icon: 'keyboard', keywords: 'keyboard hide' }),
-    C('latex:symbols', '편집기', '수식 기호 넣기 (기호 팔레트)', () => openSymbols(), { hotkey: 'Mod+Alt+KeyM', when: hasEditor, icon: 'sigma', keywords: 'latex math symbol palette greek 기호 그리스 수식 적분 화살표' }),
+    C('latex:symbols', '편집기', '수식 기호 넣기 (기호 팔레트)', () => openSymbols(), { hotkey: 'Mod+Alt+KeyM', when: hasEditor, icon: 'sigma', keywords: 'latex math symbol palette greek 기호 그리스 수식 적분 화살표 특수 문자 레이텍 라텍스' }),
     C('latex:expand', '편집기', '수식 스니펫 펼치기', () => { ed().focus(); if (!run('latexExpand', latexOptions())) notice('커서 앞에 펼칠 스니펫(예: sum, @a, mk)이 없습니다.', 2200); },
       { when: hasEditor, icon: 'wand', keywords: 'latex suite snippet expand 스니펫 수식' }),
-    C('editor:complete', '편집기', '자동완성 열기', () => { ed().focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest' }),
-    C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle' }),
-    C('editor:toggle-focus', '편집기', '집중 모드 켜기/끄기', () => { changed('focusMode', !settings.focusMode); notice('집중 모드 ' + (settings.focusMode ? '켬' : '끔'), 1500); }, { icon: 'book', keywords: 'focus mode dim zen' }),
+    C('editor:complete', '편집기', '자동완성 열기', () => { ed().focus(); run('complete'); }, { hotkey: 'Mod+Space', when: hasEditor, keywords: 'autocomplete suggest 자동 완성 추천' }),
+    C('editor:toggle-live', '편집기', '라이브 프리뷰 ↔ 소스 모드 전환', toggleLive, { icon: 'pencil', keywords: 'live preview source mode toggle 원문 보기 마크다운' }),
+    C('editor:toggle-focus', '편집기', '집중 모드 켜기/끄기', () => { changed('focusMode', !settings.focusMode); notice('집중 모드 ' + (settings.focusMode ? '켬' : '끔'), 1500); }, { icon: 'book', keywords: 'focus mode dim zen 몰입' }),
     C('editor:toggle-typewriter', '편집기', '타자기 스크롤 켜기/끄기', () => { changed('typewriter', !settings.typewriter); notice('타자기 스크롤 ' + (settings.typewriter ? '켬' : '끔'), 1500); }, { icon: 'keyboard', keywords: 'typewriter scroll center' }),
     C('editor:find', '편집기', '이 노트에서 찾기 / 바꾸기', () => { if (!canEdit() && previewVisible()) openPreviewFind(); else { ed().focus(); run('find'); } }, { hotkey: 'Mod+KeyF', when: () => canEdit() || previewVisible(), icon: 'search', keywords: 'find replace search 찾기 바꾸기 읽기' }),
 
-    C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { cell: ['**'], hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong' }),
-    C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { cell: ['*'], hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis' }),
-    C('fmt:highlight', '서식', '형광펜', () => highlight(settings.highlightColor || ''), { cell: () => hlMarks(settings.highlightColor || ''), hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark' }),
+    C('fmt:bold', '서식', '굵게', () => run('wrap', '**'), { cell: ['**'], hotkey: 'Mod+KeyB', when: hasEditor, keywords: 'bold strong 볼드 진하게 두껍게' }),
+    C('fmt:italic', '서식', '기울임', () => run('wrap', '*'), { cell: ['*'], hotkey: 'Mod+KeyI', when: hasEditor, keywords: 'italic emphasis 이탤릭 비스듬히' }),
+    C('fmt:highlight', '서식', '형광펜', () => highlight(settings.highlightColor || ''), { cell: () => hlMarks(settings.highlightColor || ''), hotkey: 'Mod+Shift+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight mark 하이라이트 강조 마커' }),
     C('fmt:highlight-color', '서식', '형광펜 색 고르기…', pickHighlight, { cell: 'pick', hotkey: 'Mod+Alt+KeyH', icon: 'highlighter', when: hasEditor, keywords: 'highlight color mark' }),
-    C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { cell: ['++'], hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline' }),
-    C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { cell: ['~~'], hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough' }),
-    C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { cell: ['`'], hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code' }),
+    C('fmt:underline', '서식', '밑줄  ++ ++', () => run('wrap', '++'), { cell: ['++'], hotkey: 'Mod+KeyU', when: hasEditor, keywords: 'underline 언더라인' }),
+    C('fmt:strike', '서식', '취소선', () => run('wrap', '~~'), { cell: ['~~'], hotkey: 'Mod+Shift+KeyX', when: hasEditor, keywords: 'strikethrough 가운데줄 줄 긋기 삭제선' }),
+    C('fmt:code', '서식', '인라인 코드', () => run('wrap', '`'), { cell: ['`'], hotkey: 'Mod+Backquote', when: hasEditor, keywords: 'inline code 코드 글꼴' }),
     C('fmt:ruby', '서식', '읽기 표기 넣기 (위)  {漢字|한자}', () => run('insertRuby'), { hotkey: 'Alt+KeyR', when: hasEditor, keywords: 'ruby furigana hanja reading 루비 위' }),
     C('fmt:ruby-under', '서식', '읽기 표기 넣기 (아래)  {漢字||한자}', () => run('insertRubyUnder'), { hotkey: 'Alt+Shift+KeyR', when: hasEditor, keywords: 'ruby under below reading 루비 아래 밑' }),
-    C('fmt:link', '서식', '링크 넣기', () => run('insertLink'), { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url' }),
-    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { cell: ['[[', ']]'], when: hasEditor, keywords: 'wikilink internal link' }),
-    C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox' }),
-    C('fmt:quote', '서식', '인용문', () => run('toggleQuote'), { when: hasEditor, keywords: 'quote blockquote' }),
-    C('fmt:bullet', '서식', '글머리 목록', () => run('toggleList', 'bullet'), { when: hasEditor, icon: 'list', keywords: 'bullet list unordered 목록' }),
-    C('fmt:numbered', '서식', '번호 목록', () => run('toggleList', 'number'), { when: hasEditor, keywords: 'numbered ordered list 번호' }),
+    C('fmt:link', '서식', '링크 넣기', () => run('insertLink'), { hotkey: 'Mod+KeyK', icon: 'link', when: hasEditor, keywords: 'link url 하이퍼링크 주소 웹' }),
+    C('fmt:wikilink', '서식', '내부 링크 넣기  [[ ]]', () => run('wrap', '[[', ']]'), { cell: ['[[', ']]'], when: hasEditor, keywords: 'wikilink internal link 노트 연결 위키링크' }),
+    C('fmt:task', '서식', '할 일 체크 전환', () => run('toggleTask'), { hotkey: 'Mod+Enter', icon: 'check', when: hasEditor, keywords: 'task todo checkbox 체크박스 체크리스트 할일 투두' }),
+    C('fmt:quote', '서식', '인용문', () => run('toggleQuote'), { when: hasEditor, keywords: 'quote blockquote 인용구' }),
+    C('fmt:bullet', '서식', '글머리 목록', () => run('toggleList', 'bullet'), { when: hasEditor, icon: 'list', keywords: 'bullet list unordered 목록 불릿 점 글머리표 리스트' }),
+    C('fmt:numbered', '서식', '번호 목록', () => run('toggleList', 'number'), { when: hasEditor, keywords: 'numbered ordered list 번호 숫자 순서 리스트' }),
     C('fmt:table', '서식', '표 넣기', () => run('insertTable', 2, 1), { when: hasEditor, keywords: 'table insert 표' }),
     C('planner:insert', '계획표', '계획표 넣기 (틀)…', () => insertPlanner(), { when: hasEditor, icon: 'clock', keywords: 'planner schedule daily plan timetable 계획표 일정 하루 시간표 틀 템플릿' }),
     C('planner:shift', '계획표', '모든 시간 밀기 · 당기기…', () => plannerCommand('shift'), { when: hasEditor, icon: 'clock', keywords: 'planner shift time delay 계획표 시간 밀기 당기기 미루기 분' }),
@@ -4736,20 +4752,20 @@
     C('editor:unfold-all', '편집기', '모두 펼치기', () => { if (canEdit()) run('unfoldAll'); if (ed() === editor && previewVisible()) foldAllHeadings(false); }, { when: () => !!current, keywords: 'unfold all expand 펼치기' }),
     C('note:extract', '노트', '고른 글을 새 노트로 옮기기', extractSelection, { when: hasEditor, icon: 'file-plus', keywords: 'extract selection note composer split 추출 나누기' }),
     C('note:merge', '노트', '현재 노트를 다른 노트에 합치기', mergeInto, { when: () => !!current, keywords: 'merge note composer 합치기' }),
-    C('fmt:codeblock', '서식', '코드 블록 넣기', () => run('insertCodeBlock'), { when: hasEditor, keywords: 'code block fence' }),
-    C('fmt:h1', '서식', '제목 1', () => run('setHeading', 1), { when: hasEditor, keywords: 'heading 1' }),
-    C('fmt:h2', '서식', '제목 2', () => run('setHeading', 2), { when: hasEditor, keywords: 'heading 2' }),
-    C('fmt:h3', '서식', '제목 3', () => run('setHeading', 3), { when: hasEditor, keywords: 'heading 3' }),
+    C('fmt:codeblock', '서식', '코드 블록 넣기', () => run('insertCodeBlock'), { when: hasEditor, keywords: 'code block fence 프로그램 소스 코드' }),
+    C('fmt:h1', '서식', '제목 1', () => run('setHeading', 1), { when: hasEditor, keywords: 'heading 1 큰 제목 헤딩' }),
+    C('fmt:h2', '서식', '제목 2', () => run('setHeading', 2), { when: hasEditor, keywords: 'heading 2 중간 제목 헤딩' }),
+    C('fmt:h3', '서식', '제목 3', () => run('setHeading', 3), { when: hasEditor, keywords: 'heading 3 작은 제목 헤딩' }),
     C('fmt:h0', '서식', '본문으로 (제목 없애기)', () => run('setHeading', 0), { when: hasEditor, keywords: 'paragraph normal text' }),
-    C('fmt:sup', '서식', '위첨자  ^ ^', () => run('wrap', '^'), { cell: ['^'], when: hasEditor, keywords: 'superscript' }),
+    C('fmt:sup', '서식', '위첨자  ^ ^', () => run('wrap', '^'), { cell: ['^'], when: hasEditor, keywords: 'superscript 제곱 지수' }),
     C('fmt:sub', '서식', '아래첨자  ~ ~', () => run('wrap', '~'), { cell: ['~'], when: hasEditor, keywords: 'subscript' }),
-    C('fmt:kbd', '서식', '키 표시  {{Ctrl+C}}', () => run('wrap', '{{', '}}'), { cell: ['{{', '}}'], when: hasEditor, keywords: 'keyboard key kbd' }),
-    C('fmt:comment', '서식', '주석  %% %%', () => run('wrap', '%%'), { cell: ['%%'], hotkey: 'Mod+Slash', when: hasEditor, keywords: 'comment hide' }),
-    C('fmt:math', '서식', '수식  $ $', () => run('wrap', '$'), { cell: ['$'], hotkey: 'Mod+KeyM', when: hasEditor, keywords: 'math latex katex inline' }),
-    C('fmt:mathblock', '서식', '수식 블록  $$', () => run('insertMathBlock'), { when: hasEditor, keywords: 'math block latex display' }),
-    C('fmt:callout', '서식', '콜아웃 넣기  > [!note]', () => insertCallout(), { when: hasEditor, icon: 'info', keywords: 'callout admonition note' }),
+    C('fmt:kbd', '서식', '키 표시  {{Ctrl+C}}', () => run('wrap', '{{', '}}'), { cell: ['{{', '}}'], when: hasEditor, keywords: 'keyboard key kbd 단축키 글쇠' }),
+    C('fmt:comment', '서식', '주석  %% %%', () => run('wrap', '%%'), { cell: ['%%'], hotkey: 'Mod+Slash', when: hasEditor, keywords: 'comment hide 메모 숨기기' }),
+    C('fmt:math', '서식', '수식  $ $', () => run('wrap', '$'), { cell: ['$'], hotkey: 'Mod+KeyM', when: hasEditor, keywords: 'math latex katex inline 레이텍 라텍 라텍스' }),
+    C('fmt:mathblock', '서식', '수식 블록  $$', () => run('insertMathBlock'), { when: hasEditor, keywords: 'math block latex display 레이텍 라텍 라텍스 수식' }),
+    C('fmt:callout', '서식', '콜아웃 넣기  > [!note]', () => insertCallout(), { when: hasEditor, icon: 'info', keywords: 'callout admonition note 상자 박스 알림 강조' }),
 
-    C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage' }),
+    C('vault:menu', '보관함', '보관함 관리…', () => vaultMenu(), { icon: 'vault', keywords: 'vault switch manage 보관함 바꾸기 전환' }),
     C('vault:open-folder', '보관함', '다른 폴더를 보관함으로 열기', openFolder, { icon: 'folder-open', when: () => !mobile, keywords: 'open folder directory disk vault' }),
     C('vault:backup', '보관함', '보관함 백업하기 (.zip 파일로)', backupVault, { icon: 'download', when: () => vault.kind !== 'none', keywords: 'backup export zip 백업 내보내기 아이폰 안드로이드' }),
     C('note:style', '노트', '이 노트의 색 · 아이콘 바꾸기', () => { const r = el.tree.querySelector('.tree-item.is-active'); const b = r ? r.getBoundingClientRect() : { right: 300, top: 120 }; pickTreeStyle(current, false, b.right + 4, b.top); }, { icon: 'palette', when: () => !!current, keywords: 'color icon folder style 색 아이콘 색깔 꾸미기 iconize' }),
@@ -4758,11 +4774,11 @@
     C('vault:local', '보관함', '브라우저 보관함으로 돌아가기', useLocalVault, { icon: 'database', when: () => !native && !mobile && vault.kind !== 'local', keywords: 'browser local' }),
     C('vault:reveal', '보관함', '탐색기에서 현재 노트 위치 열기', () => native.reveal(vault.root, current || ''), { icon: 'external', when: () => !!native && vault.kind === 'native', keywords: 'show in explorer folder system' }),
 
-    C('export:html', '내보내기', 'HTML 파일로 내보내기', exportHTML, { icon: 'download', when: () => !!current, keywords: 'export html' }),
-    C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md' }),
+    C('export:html', '내보내기', 'HTML 파일로 내보내기', exportHTML, { icon: 'download', when: () => !!current, keywords: 'export html 웹 페이지 저장' }),
+    C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md 저장 내보내기' }),
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
-    C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save' }),
-    C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx' }),
+    C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save 피디에프 내보내기' }),
+    C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx 워드 내보내기 마이크로소프트' }),
     C('note:quick', '노트', '빠른 메모 (오늘의 노트에 덧붙이기)', () => quickMemo(), { hotkey: 'Mod+Alt+KeyN', icon: 'pencil', keywords: 'quick note capture memo 빠른 메모 적기 오늘' }),
     C('pane:side-open', '보기', '옆에 열기 (화면 나누기)', () => pickSide(), { hotkey: 'Mod+Backslash', icon: 'columns', keywords: 'split side by side 화면 나누기 나란히 옆 창 두 노트' }),
     C('pane:side-current', '보기', '지금 노트를 옆 창에서 읽기', () => openSide(current, 'read'), { icon: 'columns', when: () => !!current, keywords: 'split side 화면 나누기 옆 창' }),
@@ -4774,20 +4790,21 @@
     C('note:relock', '노트', '잠금 노트 모두 다시 잠그기', () => relockAll(), { icon: 'lock', when: () => unlocked.size > 0, keywords: 'lock again relock 다시 잠그기' }),
     C('sync:now', '동기화', '지금 동기화 (GitHub)', () => syncNow(), { icon: 'refresh', keywords: 'sync github 동기화 맞추기 백업 다른 기기' }),
     C('sync:settings', '동기화', '동기화 설정 열기', () => openSettings('sync'), { icon: 'settings', keywords: 'sync settings github 동기화 설정' }),
+    C('file:attach', '서식', '그림 · 파일 넣기…', pickAttach, { icon: 'image', when: () => !!current, keywords: 'image picture photo file attach insert 사진 이미지 그림 갤러리 카메라 첨부 파일 삽입 올리기 동영상 영상 소리 pdf' }),
     C('ink:new', '편집기', '손글씨 넣기 (펜 · 마우스로 그리기)', () => newInk(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk, keywords: 'ink draw pen handwriting sketch 필기 그리기 그림판 펜' }),
     C('ink:edit', '편집기', '커서 위의 손글씨 고치기', () => editInkAtCursor(), { icon: 'pencil', when: () => !!current && !!window.FluoriteInk && hasEditor(), keywords: 'ink edit 필기 고치기' }),
-    C('export:tex', '내보내기', 'LaTeX 파일(.tex)로 저장 (Overleaf · XeLaTeX)', exportTEX, { icon: 'download', when: () => !!current && !!window.FluoriteTex, keywords: 'export latex tex overleaf xelatex 레이텍 라텍 오버리프' }),
+    C('export:tex', '내보내기', 'LaTeX 파일(.tex)로 저장 (Overleaf · XeLaTeX)', exportTEX, { icon: 'download', when: () => !!current && !!window.FluoriteTex, keywords: 'export latex tex overleaf xelatex 레이텍 라텍 오버리프 라텍스' }),
     C('export:hwpx', '내보내기', '한글 문서(.hwpx)로 저장', exportHWPX, { icon: 'download', when: () => !!current && !!window.FluoriteHwp, keywords: 'export hwp hwpx hangul hancom 한글 한컴 아래아' }),
     C('edit:copy-hwp-eq', '편집', '수식을 한글 수식으로 복사', copyHwpEquation, { when: () => !!current && !!window.FluoriteHwp && hasEditor(), keywords: 'hwp hancom equation latex 한글 수식 복사' }),
-    C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print' }),
-    C('app:update-check', '앱', '업데이트 확인', () => { if (native && native.update) { openSettings('general'); native.update.check(); } else checkMobileUpdate({ manual: true }); }, { when: () => !!(native && native.update) || !!(mobile && mobile.AppUpdate), keywords: 'update 업데이트 새 버전 apk' }),
+    C('export:print', '내보내기', '인쇄', printNote, { when: () => !!current && !mobile, keywords: 'print 프린트 출력 종이' }),
+    C('app:update-check', '앱', '업데이트 확인', () => { if (native && native.update) { openSettings('general'); native.update.check(); } else checkMobileUpdate({ manual: true }); }, { when: () => !!(native && native.update) || !!(mobile && mobile.AppUpdate), keywords: 'update 업데이트 새 버전 apk 최신' }),
     C('app:update-install-mobile', '앱', '받아 둔 새 버전 설치', () => installMobileUpdate(), { when: () => !!(mobile && mobile.AppUpdate) && mUpdate.state === 'ready', keywords: 'update install apk 업데이트 설치' }),
     C('app:update-install', '앱', '업데이트 설치하고 다시 시작', () => installUpdate(), { when: () => !!(native && native.update) && updateStatus.state === 'ready', keywords: 'update install' }),
 
-    C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide' }),
-    C('help:manual', '도움말', '사용 설명서 열기 (처음 쓰는 분께)', openManual, { icon: 'help', keywords: 'help manual guide tutorial beginner 사용법 설명서 처음 초보' }),
+    C('help:syntax', '도움말', 'Fluorite 문법 안내 열기', () => navigate('Fluorite 문법 안내'), { icon: 'help', keywords: 'help syntax guide 마크다운 문법 도움말' }),
+    C('help:manual', '도움말', '사용 설명서 열기 (처음 쓰는 분께)', openManual, { icon: 'help', keywords: 'help manual guide tutorial beginner 사용법 설명서 처음 초보 도움말' }),
     C('help:restore', '도움말', '안내 노트 최신판으로 바꾸기', restoreWelcome, { keywords: 'welcome restore update guide' }),
-    C('help:about', '도움말', 'Fluorite 버전 보기', showAbout, { icon: 'info', keywords: 'about version' })
+    C('help:about', '도움말', 'Fluorite 버전 보기', showAbout, { icon: 'info', keywords: 'about version 정보' })
   ];
   // 아이콘을 따로 적지 않은 명령 – 명령 팔레트 · / 명령 목록에 ⌘ 대신 하는 일에 맞는 선 아이콘
   const CMD_ICONS = {
@@ -4905,8 +4922,8 @@
           for (const c of avail) {
             const label = c.group + ': ' + c.name;
             let m = fuzzy(q, label);
-            if (!m && c.keywords) { const k = fuzzy(q, c.keywords); if (k) m = { score: k.score - 30, idx: [] }; }
-            if (m) list.push({ c, idx: m.idx, score: m.score });
+            if ((!m || m.score < 60) && c.keywords) { const k = byWords(q, c.keywords); if (k != null && (!m || k > m.score)) m = { score: k, idx: m ? m.idx : [] }; }
+            if (m) list.push({ c, idx: m.idx, score: m.score + (c.name.toLowerCase().startsWith(q.trim().toLowerCase()) ? 40 : 0) });
           }
           list.sort((a, b) => b.score - a.score);
         }
@@ -5550,17 +5567,22 @@
     const grid = cell && cell.closest('.cm-fl-tgrid');
     return grid && grid._flGrid ? { el: cell, grid: grid._flGrid, r: +cell.dataset.r, c: +cell.dataset.c, range: grid._flGrid.caret(cell) } : null;
   }
+  // 색 고르기 창 등에 다녀오면 칸 편집이 끝나 칸에는 그려진 글이 들어 있다 → 원문으로 다시 연다
+  function cellBack(cell) {
+    if (!cell || !cell.grid.dom.isConnected) return null;
+    if (cell.el.isConnected && cell.el.classList.contains('is-editing')) { cell.el.focus({ preventScroll: true }); return cell.el; }
+    return cell.grid.startEdit(cell.r, cell.c, 'end') ? cell.grid.cellEl(cell.r, cell.c) : null;
+  }
   function cellWrap(cell, marks) {
-    if (!cell || !cell.grid.dom.isConnected) return false;
-    let el = cell.el;
-    // 색 고르기 창 등에 다녀오면 칸 편집이 끝나 칸에는 그려진 글이 들어 있다 → 원문으로 다시 열고 감싼다
-    if (!el.isConnected || !el.classList.contains('is-editing')) {
-      const r = cell.r, c = cell.c;
-      if (!cell.grid.startEdit(r, c, 'end')) return false;
-      el = cell.grid.cellEl(r, c);
-      if (!el) return false;
-    } else el.focus({ preventScroll: true });
+    const el = cellBack(cell); if (!el) return false;
     cell.grid.wrap(el, marks[0], marks[1] == null ? marks[0] : marks[1], cell.range);
+    return true;
+  }
+  // 칸의 커서 자리에 글을 넣는다
+  function cellPut(cell, text) {
+    const el = cellBack(cell); if (!el) return false;
+    const s = el.textContent, a = cell.range ? Math.min(cell.range.start, s.length) : s.length, z = cell.range ? Math.min(cell.range.end, s.length) : a;
+    el.textContent = s.slice(0, a) + text + s.slice(z); cell.grid.setCaret(el, a + text.length, a + text.length); cell.grid.commit(el);
     return true;
   }
   /* ------------------------------------------------------------------
@@ -7081,9 +7103,21 @@
     enterLayer(box);
   }
   /* 손글씨 블록 – 그린 것을 PNG(획 정보 포함)로 첨부하고 ![[손글씨 ….png]] 를 넣는다 */
+  const toEdit = () => { if (!canEdit()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split'); };
+  /* 그림 · 파일 넣기 – 휴대폰에서는 갤러리 · 카메라에서 고른다. 부를 때의 노트와 커서 자리(표 칸이면 그 칸)에 넣는다 */
+  function pickAttach() {
+    if (!canAttach()) return;
+    const cell = activeCell(); if (!cell) toEdit();
+    const E = ed(), path = E === editor ? current : E.path, pos = E.view.state.selection.main.head, before = noteText(path), input = document.createElement('input');
+    Object.assign(input, { type: 'file', multiple: true, accept: 'image/*,application/pdf,audio/*,video/*', hidden: true });
+    document.body.append(input);                                // 문서에 붙어 있지 않으면 고른 것을 알려 주지 않는 iPhone 이 있다
+    input.addEventListener('cancel', () => input.remove());
+    input.addEventListener('change', () => { const list = Array.from(input.files || []); input.remove(); if (list.length) attachFiles(list, pos, false, E, { own: true, cell, path, before, shrink: touchScreen() }); });
+    input.click();
+  }
   function newInk() {
-    if (!vault.writeBinary) { notice('브라우저 보관함에는 그림을 넣을 수 없습니다. “다른 폴더를 보관함으로 열기”로 폴더 보관함을 여세요.', 6000); return; }
-    if (!canEdit()) setMode(settings.lastEditMode && settings.lastEditMode !== 'read' ? settings.lastEditMode : 'split');
+    if (!canAttach()) return;
+    toEdit();
     const E = ed(), pos = E.view.state.selection.main.head;
     openInk({
       title: '손글씨 넣기',
@@ -7091,10 +7125,7 @@
       onSave: async (bytes) => {
         const d = new Date(), z = (n) => String(n).padStart(2, '0');
         const name = '손글씨 ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '.png';
-        // 줄 가운데면 제 줄에 넣는다
-        const doc = E.view.state.doc, at = Math.min(pos, doc.length), line = doc.lineAt(at), png = [new File([bytes], name, { type: 'image/png' })];
-        if (line.text.trim() && at !== line.from) { E.view.dispatch({ changes: { from: line.to, insert: '\n' }, selection: { anchor: line.to + 1 } }); await attachFiles(png, line.to + 1, false, E); }
-        else await attachFiles(png, at, false, E);
+        await attachFiles([new File([bytes], name, { type: 'image/png' })], Math.min(pos, E.view.state.doc.length), false, E, { own: true });
       }
     });
   }
@@ -8149,7 +8180,7 @@
     const draw = () => {
       list.innerHTML = '';
       const q = search.value.trim();
-      commands.filter((c) => !q || fuzzy(q, c.group + ': ' + c.name)).forEach((c) => {
+      commands.filter((c) => !q || fuzzy(q, c.group + ': ' + c.name) || byWords(q, c.keywords) != null).forEach((c) => {
         const hk = hotkeyOf(c);
         const custom = settings.hotkeys && Object.prototype.hasOwnProperty.call(settings.hotkeys, c.id);
         const chip = recording === c.id

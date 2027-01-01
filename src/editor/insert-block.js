@@ -13,7 +13,7 @@ function strip(row, depth, width) {
 
 /**
  * 커서(고른 글)에 블록을 넣을 자리
- *  above · below: 바로 위 · 아래의 글과 빈 줄로 떼어야 하는가, trail: 글 끝이면 아래에 이어 쓸 줄을 만드는가, leave: 목록 밖에 두는가
+ *  above · below: 바로 위 · 아래의 글과 빈 줄로 떼어야 하는가 (above 가 'text' 면 콜아웃 제목 바로 아래에는 그대로), trail: 글 끝이면 아래에 이어 쓸 줄을 만드는가, leave: 목록 밖에 두는가
  *  after: 고른 글을 담을 수 없는 블록 – 그 글을 지우지 않고 뒤에 넣는다
  *  → { picked: 고른 글의 줄들(없으면 null), nested: 콜아웃 · 목록 안인가, top: 노트의 첫 줄인가, put(줄들, [줄, 칸], [줄, 칸]) }
  */
@@ -32,7 +32,7 @@ export function blockPlace(view, { above, below, trail, leave, after } = {}) {
   const head = plain ? 0 : p.quote.length + (listed ? p.ws.length + sign.length : 0), lone = leave && it && /^(?:\[[ xX]\])?\s*$/.test(line.text.slice(it.at + sign.length));
   const fresh = lone || !doc.sliceString(Math.min(from, line.from + head), from).trim(), start = fresh ? line.from + head : from;
   let end = lone ? line.to : Math.max(to, start); const rest = doc.sliceString(end, last.to); if (!rest.trim()) end = last.to;
-  const near = (x) => x && !!x.body && x.depth >= depth, item = listed && low && itemOf(get(last.number + 1));
+  const near = (x) => x && !!x.body && x.depth >= depth && !(x === up && above === 'text' && depth && x.depth === depth && /^\[![^\]\n]+\]/.test(x.body)), item = listed && low && itemOf(get(last.number + 1));
   const open = !fresh ? (above ? gap : '') + '\n' + lead : above && !(sign && listed) && near(up) ? '\n' + lead : (depth && !/\s$/.test(p.quote)) || (sign && listed && !/\s$/.test(sign)) ? ' ' : '';
   const tail = rest.trim() ? (below ? gap : '') + '\n' + lead : !low ? (trail ? '\n' + lead : '') : near(low) && (below ? !item : !depth && !listed) ? gap : '';
   const a = Math.max(from, start), picked = to > a && !lone ? doc.sliceString(a, to).split('\n').map((row, i) => (i ? strip(row, depth, cols(pad)) : row)) : null;

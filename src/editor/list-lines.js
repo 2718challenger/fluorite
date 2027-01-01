@@ -13,6 +13,22 @@ export function partsOf(text) {
   const quote = QUOTE.exec(text)[0], rest = text.slice(quote.length), ws = /^[ \t]*/.exec(rest)[0];
   return { depth: quote.replace(/[^>]/g, '').length, quote, ws, ind: width(quote, ws), body: rest.slice(ws.length) };
 }
+/**
+ * 인용 · 목록 안의 블록(코드 · 수식 …)에서 줄 머리가 끝나는 자리 – 그 뒤부터가 글이다.
+ * head: 블록 첫 줄에서 블록 앞에 있는 글(“> - ”), text: 그 블록의 다른 줄. 목록 표시의 너비만큼은 들여쓰기가 목록 몫이다
+ */
+export function leadOf(head, text) {
+  const segs = head.split('>'); let k = 0;
+  for (let i = 0; i < segs.length; i++) {
+    if (i && text[k] === ' ') k++;
+    const share = cols(segs[i].slice(i && segs[i][0] === ' ' ? 1 : 0)); let n = 0;
+    while (/[ \t]/.test(text[k] || '') && n < share) { n += text[k] === '\t' ? 4 - (n % 4) : 1; k++; }
+    if (i === segs.length - 1) break;
+    const mark = /^ {0,3}>/.exec(text.slice(k)); if (!mark) break;
+    k += mark[0].length;
+  }
+  return k;
+}
 /** 목록 항목이면 { depth, ind: 들여쓰기 칸, content: 글이 시작하는 칸, num: 번호(글머리면 null), delim, at: 표시가 시작하는 자리, len: 번호 길이 } */
 export function itemOf(text) {
   if (text == null) return null;

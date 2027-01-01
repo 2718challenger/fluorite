@@ -232,10 +232,13 @@ export function fluoriteCompletions(o) {
       return opts.length ? { from: at + 1, options: opts, filter: false } : null;
     }
     // 이름이 친 글자로 시작하면 맨 앞, 낱말로 들어 있으면 그다음 (filter: false 이면 편집기가 준 순서 그대로 보이므로 직접 정렬)
-    const opts = rank(fuzzy, query, list, (x) => x.label + ' ' + x.kw).map((x, i) => {
+    // 이름에 없으면 찾는 말(체크박스 · 구분선 …)로
+    const words = o.byWords || ((a, t) => (t.includes(a) ? 0 : null));
+    const fit = (x) => { const m = fuzzy(query, x.label), k = m && m.score > 60 ? null : words(query, x.kw); return m || k != null ? Math.max(m ? m.score : -99, k == null ? -99 : k) : null; };
+    const opts = (q ? list.map((x) => Object.assign(x, { fit: fit(x) })).filter((x) => x.fit != null) : list).map((x, i) => {
       const l = x.label.toLowerCase();
       const bonus = !q ? 0 : l.startsWith(q) ? 1000 : (' ' + l).includes(' ' + q) ? 500 : 0;
-      return Object.assign(x, { score: bonus + (x.boost || 0) - i / 1000 });
+      return Object.assign(x, { score: bonus + (x.fit || 0) - i / 1000 });
     }).sort((a, z) => z.score - a.score);
     return opts.length ? { from: at + 1, options: opts, filter: false } : null;
   }

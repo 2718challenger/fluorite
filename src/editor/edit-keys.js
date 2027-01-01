@@ -4,8 +4,8 @@ import { EditorSelection, Compartment } from '@codemirror/state';
 import { syntaxTree, indentUnit } from '@codemirror/language';
 import { insertNewlineContinueMarkup, deleteMarkupBackward } from '@codemirror/lang-markdown';
 import { completionStatus } from '@codemirror/autocomplete';
-import { copyLineUp, copyLineDown, insertNewlineAndIndent, deleteCharBackward } from '@codemirror/commands';
-import { QUOTE, cols, partsOf, itemOf, reindent, shiftItems, moveRows, renumber, around } from './list-lines.js';
+import { copyLineUp, copyLineDown, insertNewlineAndIndent } from '@codemirror/commands';
+import { QUOTE, cols, partsOf, itemOf, leadOf, reindent, shiftItems, moveRows, renumber, around } from './list-lines.js';
 import { lazyUnder } from './block-edge.js';
 
 // pos 를 감싼 블록 (이름이 names 가운데 하나인 것)
@@ -304,7 +304,59 @@ export function pairBackspace(view) {
   view.dispatch({ changes: { from: sel.head - a, to: sel.head + z }, scrollIntoView: true, userEvent: 'delete.backward' });
   return true;
 }
-/** 번호 항목의 글 맨 앞에서 Backspace: 표시가 지워지면 뒤의 번호를 당긴다. 코드 안의 들여쓰기는 그 코드의 단위만큼 지운다 */
+// 줄 line 이 든 블록: { first · last · shut: 첫 줄 · 마지막 줄 · 닫는 울타리 줄의 번호, lead(줄): 그 줄에서 글이 시작하는 자리, quoted: 인용 안인가, name }
+const INNER = ['FencedCode', 'MathBlock', 'FlCommentBlock', 'HTMLBlock', 'Table'], FENCED = ['FencedCode', 'FlCommentBlock'];
+function innerOf(state, line) {
+  const { doc } = state, b = blockAt(state, line.to, INNER); if (!b) return null;
+  const first = doc.lineAt(b.from), last = doc.lineAt(b.to), head = first.text.slice(0, b.from - first.from);
+  if (line.number < first.number || line.number > last.number) return null;
+  const lead = (l) => l.from + (l.number === first.number ? head.length : leadOf(head, l.text));
+  const shut = FENCED.includes(b.name) && last.number > first.number && /^(?:`{3,}|~{3,}|%%)[ \t]*$/.test(doc.sliceString(lead(last), last.to)) ? last.number : 0;
+  return { name: b.name, first: first.number, last: last.number, shut, lead, quoted: head.includes('>') };
+}
+const cursorTo = (view, pos) => { view.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: 'select' }); return true; };
+/**
+ * 코드 · 수식 · HTML · 표 원문 안에서 줄을 이을 때: 인용의 > 와 목록 몫의 들여쓰기는 글이 아니므로 줄바꿈과 함께 지운다.
+ * 울타리(```) 줄과 글이 들러붙거나 표의 두 행이 한 줄이 될 자리에서는 잇지 않고 커서만 넘어간다
+ */
+export const innerBackspace = (live) => (view) => {
+  const { state } = view, { doc } = state, sel = state.selection.main; if (!sel.empty || !single(state)) return false;
+  const line = doc.lineAt(sel.head), b = innerOf(state, line); if (!b) return false;
+  const start = b.lead(line), cut = (from, to, anchor) => { view.dispatch({ changes: { from, to }, selection: { anchor }, scrollIntoView: true, userEvent: 'delete.backward' }); return true; };
+  if (sel.head > start) {                                       // 들여쓰기는 그 코드의 단위만큼 (목록 몫은 남긴다)
+    const before = doc.sliceString(start, sel.head), size = cols(unitAt(state)); if (b.name !== 'FencedCode' || line.number === b.first || /[^ \t]/.test(before)) return false;
+    const want = Math.floor((cols(before) - 1) / size) * size; let k = before.length; while (k > 0 && cols(before.slice(0, k)) > want) k--;
+    return cut(start + k, sel.head, start + k);
+  }
+  const up = line.number > 1 ? doc.line(line.number - 1) : null;
+  if (line.number === b.first) {
+    if (!b.quoted) return false;
+    if (up && partsOf(up.text).depth >= partsOf(line.text).depth) return partsOf(up.text).body ? live() && cursorTo(view, up.to) : cut(up.from, line.from, start - (line.from - up.from));
+    // 인용의 첫 줄이면 블록을 통째로 그 인용에서 꺼낸다 – 첫 줄만 나오면 블록이 깨진다
+    const changes = []; for (let n = b.first; n <= b.last; n++) { const l = doc.line(n), head = doc.sliceString(l.from, b.lead(l)), at = head.lastIndexOf('>'); if (at >= 0) changes.push({ from: l.from + at, to: l.from + at + (head[at + 1] === ' ' ? 2 : 1) }); }
+    const gap = b.name === 'Table' && up && up.text.trim() ? [{ from: line.from, insert: '\n' }] : [], set = state.changes(gap.concat(changes));
+    view.dispatch({ changes: set, selection: { anchor: set.mapPos(start, 1) }, scrollIntoView: true, userEvent: 'delete.backward' });
+    return true;
+  }
+  const top = b.lead(up), fence = FENCED.includes(b.name) && (up.number === b.first || line.number === b.shut);
+  if (up.number !== b.first && !doc.sliceString(top, up.to).trim()) return cut(up.from, line.from, start - (line.from - up.from));          // 빈 윗줄은 통째로
+  if (b.name === 'Table') return live() && cursorTo(view, up.to);
+  if (fence) { if (line.number !== b.shut && !doc.sliceString(start, line.to).trim()) return cut(up.to, line.to, up.to); if (live()) return cursorTo(view, up.to); }
+  return start > line.from && cut(up.to, start, up.to);
+};
+export const innerDelete = (live) => (view) => {
+  const { state } = view, { doc } = state, sel = state.selection.main, line = doc.lineAt(sel.head);
+  if (!sel.empty || !single(state) || sel.head !== line.to || line.number === doc.lines) return false;
+  const low = doc.line(line.number + 1), b = innerOf(state, low); if (!b) return false;
+  const start = b.lead(low), cut = (from, to, anchor) => { view.dispatch({ changes: { from, to }, selection: { anchor }, scrollIntoView: true, userEvent: 'delete.forward' }); return true; };
+  const away = line.number < b.first, empty = away ? !partsOf(line.text).body : line.number !== b.first && !doc.sliceString(b.lead(line), line.to).trim();
+  if (away && (!b.quoted || partsOf(line.text).depth < partsOf(low.text).depth)) return false;
+  if (empty) return cut(line.from, low.from, start - (low.from - line.from));
+  if (away || b.name === 'Table') return live() && cursorTo(view, start);
+  if (FENCED.includes(b.name) && (line.number === b.first || low.number === b.shut)) { if (low.number !== b.shut && !doc.sliceString(start, low.to).trim()) return cut(line.to, low.to, line.to); if (live()) return cursorTo(view, start); }
+  return start > low.from && cut(line.to, start, line.to);
+};
+/** 번호 항목의 글 맨 앞에서 Backspace: 표시가 지워지면 뒤의 번호를 당긴다 */
 export function markBackspace(view) {
   const { state } = view, sel = state.selection.main;
   if (!sel.empty || !single(state)) return false;
@@ -315,7 +367,5 @@ export function markBackspace(view) {
     dispatchNumbered(view, { changes: tr.changes, selection: tr.newSelection }, now && now.num != null ? [] : [{ at: line.number, ind: it.ind, num: it.num, gone: true }], 'delete.backward');
     return true;
   }
-  if (sel.head === line.from || /\S/.test(line.text.slice(0, sel.head - line.from)) || inUnit(state) === state || !blockAt(state, sel.head, ['FencedCode'])) return false;
-  const tr = borrow(state, deleteCharBackward);
-  return !!tr && pass(view, tr, 'delete.backward');
+  return false;
 }

@@ -136,6 +136,10 @@ class GridState {
     if (p) this.startEdit(p.r, p.c, p.caret);
     else if (this.hover) this.placeGrips(this.hover.r, this.hover.c);
     requestAnimationFrame(() => this.placeAdds());
+    // 칸 안의 그림이 늦게 열리거나 글꼴 · 창 크기가 바뀌면 손잡이와 + 도 따라간다
+    if (this.sizes) this.sizes.disconnect();
+    else if (window.ResizeObserver) this.sizes = new ResizeObserver(() => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => { if (this.hover && !this.drag) this.placeGrips(this.hover.r, this.hover.c); else this.placeAdds(); }); });
+    if (this.sizes && !this.readOnly) this.sizes.observe(this.dom.querySelector('table'));
   }
   // 표 오른쪽(열 더하기)·아래(행 더하기) 의 + 자리
   placeAdds() {
@@ -514,7 +518,8 @@ class GridState {
       const el = cellOf(e.target);
       if (!el || !el.classList.contains('is-editing')) return;
       e.preventDefault();
-      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '', files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+      if (!text && files.length && this.opts.onFiles) { this.opts.onFiles(files, null, true); return; }          // 화면 갈무리 → 첨부하고 이 칸에
       const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
       if (lines.length > 1 && lines.some((l) => l.includes('\t')) || (lines.length === 1 && lines[0].includes('\t'))) {
         this.pasteGrid(+el.dataset.r, +el.dataset.c, lines.map((l) => l.split('\t')));
@@ -669,7 +674,7 @@ class GridState {
     this.setCaret(el, r.sel[0], r.sel[1]);
     this.commit(el);
   }
-  destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); }
+  destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); if (this.sizes) this.sizes.disconnect(); }
 
   /* ---------- 칸 안 수식 미리보기 (편집기의 줄 안 수식 말풍선과 같게) ---------- */
   mathTip(el) {

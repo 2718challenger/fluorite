@@ -26,10 +26,11 @@ import { frames, numberSize, spaceWidth } from './frames.js';
 import { toggleInline, inlineMarked } from './inline-mark.js';
 import {
   unitSlot, blockEnter, itemEnter, emptyItemEnter, styledEnter, softEnter, fenceOver, indentLines, moveItems, copyItems, deleteItems,
-  joinNext, joinPrev, pairBackspace, markBackspace
+  joinNext, joinPrev, pairBackspace, markBackspace, innerBackspace, innerDelete
 } from './edit-keys.js';
 import { blockEdges, edgeBackspace, edgeDelete, startPos, toStart } from './block-edge.js';
 import { blockPlace, fenceFor } from './insert-block.js';
+import { partsOf } from './list-lines.js';
 import { tags as t, highlightCode as lezerHighlight } from '@lezer/highlight';
 
 // 자동완성 목록의 아이콘 – CodeMirror 기본 글자 아이콘 대신 앱의 선 아이콘(window.flIcon), 형광펜 색은 색 동그라미
@@ -1112,13 +1113,22 @@ const commands = {
   // 표 넣기: 머리 행의 첫 칸을 골라 둔다. 고른 글이 있으면 첫 칸에
   insertTable(view, cols = 2, rows = 1) {
     const r = view.state.selection.main, sel = view.state.sliceDoc(r.from, r.to).trim(), word = sel.includes('\n') ? '' : sel.replace(/\\?\|/g, '\\|');
-    const at = blockPlace(view, { above: true, below: true, trail: true, after: !word });
+    const at = blockPlace(view, { above: 'text', below: true, trail: true, after: !word });
     const names = Array.from({ length: cols }, (_, i) => (!i && word) || '열 ' + (i + 1));
     const text = ['| ' + names.join(' | ') + ' |', '|' + ' --- |'.repeat(cols)].concat(Array.from({ length: rows }, () => '|' + '  |'.repeat(cols)));
     if (at.nested) { at.put(text, [0, 2], [0, 2 + names[0].length]); return; }
     // 격자 편집이면 표 아래에 커서를 두고 첫 머리 칸을 연다 (Obsidian 처럼)
     const start = at.put(text), st = gridAt(view, start);
     if (st) st.startEdit(0, 0, 'all'); else view.dispatch({ selection: { anchor: start + 2, head: start + 2 + names[0].length } });
+  },
+  // 제 줄을 차지하는 글(그림 …): 인용 · 목록 안이면 그 안에, 글 가운데면 그 줄 아래에
+  insertOwn(view, text) {
+    const { state } = view, pos = state.selection.main.head, line = state.doc.lineAt(pos), mark = /^(?:[ ]{0,3}>[ ]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?/.exec(line.text)[0].length;
+    if (pos > line.from + mark && state.sliceDoc(pos, line.to).trim()) view.dispatch({ selection: { anchor: line.to } });
+    const tail = !state.sliceDoc(pos, line.to).trim() || view.state.selection.main.head === line.to, base = blockPlace(view, { trail: true, after: true }).put(text.split('\n'));
+    // 아랫줄에 글이 있으면 그 글 앞이 아니라 넣은 줄의 끝에서 이어 쓴다
+    const now = view.state.doc.lineAt(view.state.selection.main.head);
+    if (tail && now.number > view.state.doc.lineAt(base).number && partsOf(now.text).body) view.dispatch({ selection: { anchor: now.from - 1 } });
   },
   insertRule(view) {
     // 글 바로 아래의 --- 는 가로줄이 아니라 윗글을 제목으로 만든다 → 사이에 빈 줄을 둔다. 노트 맨 처음의 --- 는 속성(YAML)의 시작이라 한 줄 내린다
@@ -1290,7 +1300,7 @@ export function create(opts) {
     Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
     Prec.highest(keymap.of([{ key: 'ArrowDown', run: (v) => grid() && enterGrid(v, true) }, { key: 'ArrowUp', run: (v) => grid() && enterGrid(v, false) }, { key: 'Enter', run: tableEnter, shift: tableBreak }, { key: 'Tab', run: tableTab(1), shift: tableTab(-1) }])),
     Prec.highest(keymap.of([emptyItemEnter, blockEnter(() => o.autoPair), itemEnter, styledEnter].map((run) => ({ key: 'Enter', run })).concat(
-      { key: 'Shift-Enter', run: softEnter }, [pairBackspace, edgeBackspace(live, grid), joinPrev, markBackspace].map((run) => ({ key: 'Backspace', run })), [edgeDelete(live, grid), joinNext].map((run) => ({ key: 'Delete', run }))))),
+      { key: 'Shift-Enter', run: softEnter }, [pairBackspace, innerBackspace(live), edgeBackspace(live, grid), joinPrev, markBackspace].map((run) => ({ key: 'Backspace', run })), [innerDelete(live), edgeDelete(live, grid), joinNext].map((run) => ({ key: 'Delete', run }))))),
     Prec.high(fenceOver(() => o.autoPair)),
     keymap.of([
       { key: 'Tab', run: indentLines(1), shift: indentLines(-1) },
