@@ -2296,7 +2296,12 @@ const url = require('url');
     assert.deepStrictEqual(inside, [true, true, true], '콜아웃 안 표 · 수식 · details');
     await p.click('.cm-content table td'); await p.waitForTimeout(150);
     assert.ok(await p.evaluate(() => !document.querySelector('.cm-content table') && !!document.querySelector('.cm-fl-table-tools') && /^> \| /.test(fluorite.editor.view.state.doc.lineAt(fluorite.editor.view.state.selection.main.head).text)), '표를 누르면 원문과 도구 막대');
-    ok('콜아웃 안의 표 · 수식 · <details> 는 상자 안에 그려지고, 표를 누르면 원문');
+    // 목록 안의 콜아웃 · 인용에서도 제목 바로 아래의 표 · 수식 위에 빈 줄이 끼지 않는다
+    for (const block of ['| 가 | 나 |\n    > |---|---|\n    > | 1 | 2 |', '$$\n    > x^2\n    > $$']) {
+      await put('위\n\n- 항목\n    > [!note] 머리\n    > ' + block + '\n\n아래', 0);
+      assert.ok(await p.evaluate(() => /cm-fl-boxed/.test([...document.querySelectorAll('.cm-line')].find((e) => e.textContent.includes('머리')).nextElementSibling.className)), '목록 안 콜아웃: ' + block);
+    }
+    ok('콜아웃 안의 표 · 수식 · <details> 는 상자 안에 그려지고(목록 안 콜아웃도), 표를 누르면 원문');
 
     // 고른 글은 코드 · 수식 원문의 바탕에 가려지지 않는다
     await put('글\n\n```js\nlet a = 1;\n```\n\n끝', 0); await p.keyboard.press('Control+a'); await p.waitForTimeout(80);

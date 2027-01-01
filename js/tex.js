@@ -5,7 +5,7 @@
  *     tokens/env: FluoriteSyntax 파서의 md.parse(src, env) 결과
  *     opts: { title, find(주소) → 보관함의 경로, embed(name) → { tokens, env } | null, captions: false 면 그림 설명을 넣지 않음, breaks: 줄바꿈 그대로 보이기,
  *             answer(수식) → = 로 끝난 수식의 답, pu(글) → \pu{} 를 풀어 쓴 수식, macros: 보관함의 다른 노트에서 정의한 명령 { '\이름': 정의한 문장 },
- *             check(수식, 따로 놓는가) → 화면(KaTeX)에서 그려 본 결과 { error, unknown: ['\모르는 명령'] }, color(이름) → CSS 색 이름의 '#rrggbb' }
+ *             check(수식, 따로 놓는가) → 화면(KaTeX)에서 그려 본 결과 (readCheck) { error, unknown: ['\모르는 명령'] }, color(이름) → CSS 색 이름의 '#rrggbb' }
  *     결과: { tex, images: [글에서 부르는 그림 파일 이름], files: [{ name, src 보관함의 그림 | fence 그려서 넣을 다이어그램 · 그래프 }] }
  *
  *   XeLaTeX · kotex 기준 (Overleaf: Menu → Compiler → XeLaTeX).
@@ -144,8 +144,10 @@
     for (var d = 0, j = i; j < s.length; j++) { if (s[j] === '\\') { j++; continue; } if (s[j] === '{') d++; else if (s[j] === '}' && --d === 0) return j + 1; }
     return -1;
   }
-  // 한글 · 한자 · 가나 (낱말 사이의 빈칸까지)
-  var CJK = /[\u1100-\u11ff\u3040-\u30ff\u3131-\u318e\u3400-\u9fff\uac00-\ud7a3]+/g;
+  // 수식 글꼴에는 한글 · 한자 · 가나가 없어 그대로 두면 사라진다 → \text{} 로 (KaTeX 에서 \한글 은 \한 이라는 명령과 글이다)
+  function hangul(s) { return s.replace(/(\\[\u1100-\ud7a3])?([\u1100-\u11ff\u3040-\u30ff\u3131-\u318e\u3400-\u9fff\uac00-\ud7a3]*)/g, function (x, cmd, t) { return (cmd || '') + (t ? '\\text{' + t + '}' : ''); }); }
+  // 서문에서만 쓰거나 파일을 읽는 명령 – 수식에 잘못 적어 두면 컴파일이 멈춘다
+  var PREAMBLE = /^\\(?:usepackage|RequirePackage|documentclass|DeclareMathOperator|DeclarePairedDelimiter\w*|DeclareDocumentCommand|PassOptionsTo\w+|AtBeginDocument|input|include|includeonly|bibliography|maketitle|makeatletter|makeatother|title|author|date)$/;
   // 수식에서 \text{…} 안은 두고 나머지에만
   function outsideText(s, fn) {
     var out = '', at = 0, re = /\\(?:text[a-z]*|mbox|hbox|fbox|ce|pu|tag\*?|label|(?:eq)?ref|begin|end)\s*(?=\{)/g, m;
@@ -207,6 +209,7 @@
     // 수식의 색: LaTeX(xcolor)은 이름 몇 가지만 안다 – #ff0000 과 CSS 의 색 이름은 값으로
     function hexOf(v) { var t = /\[HTML\]\{(\w+)\}/.exec(tint(v)) || [0, { red: 'FF0000', green: '008000', blue: '0000FF', yellow: 'FFFF00', white: 'FFFFFF', orange: 'FFA500', gray: '808080', purple: '800080', pink: 'FFC0CB', cyan: '00FFFF', magenta: 'FF00FF' }[v] || '000000']; return t[1]; }
     function tint(v) {
+      if (/^#\d$/.test(v)) return '{' + v + '}';              // 정의 속의 인수
       if (/^(red|green|blue|cyan|magenta|yellow|black|gray|white|darkgray|lightgray|brown|lime|olive|orange|pink|purple|teal|violet)$/.test(v)) return '{' + v + '}';
       var hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})(?:[0-9a-f]|[0-9a-f]{2})?$/i.exec(v) || /^#([0-9a-f]{6}|[0-9a-f]{3})/i.exec((opts.color && opts.color(v)) || '');
       return hex ? '[HTML]{' + (hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1]).toUpperCase() + '}' : '{black}';
@@ -215,21 +218,15 @@
     function define(src) {
       var d = syntax && syntax.parseTexDef ? syntax.parseTexDef(src) : null;
       if (!d) return src;
+      d.body = repair(d.body);
       var line = '{' + d.name + '}' + (d.n ? '[' + d.n + ']' : '') + (d.opt != null ? '[' + d.opt + ']' : '') + '{' + d.body + '}';
       if (own[d.name] == null) { own[d.name] = line; ownOrder.push(d.name); return ''; }
       if (own[d.name] === line) return '';
       return '\\gdef' + d.name + '#1#2#3#4#5#6#7#8#9'.slice(0, d.n * 2) + '{' + d.body + '}';      // 뒤에서 다르게 다시 정의한 것은 그 자리부터
     }
-    // 수식 하나 → LaTeX. 화면(KaTeX)에서 되는 것이 LaTeX 에서도 되게 고치고, 필요한 패키지를 적어 둔다
-    function formula(src, display) {
-      src = String(src).replace(/\uE000/g, '|');            // 표 안의 수식에서 잠시 바꿔 둔 |
-      var seen = opts.check ? opts.check(src, display) : null;
-      if (seen && seen.error && !/\\begin\{(?:multline|flalign|eqnarray)\*?\}/.test(src)) {        // (이 환경들은 KaTeX 만 모른다)
-        used.xcolor = true; return '{\\color{red}' + tt(src.trim().replace(/\s+/g, ' ')) + '}'; }     // 잘못 쓴 수식은 화면에서처럼 원문을 붉게
-      ((seen && seen.unknown) || []).forEach(function (x) { unknown[x] = true; });
-      var val = opts.answer ? opts.answer(src) : null;       // $2^{10}=$ 처럼 = 로 끝난 수식은 화면에서처럼 답을 붙인다
-      var c = src.trim() + (val != null ? ' ' + val : '');
-      if (syntax && syntax.texDefs) syntax.texDefs(c).forEach(function (d) { c = c.replace(d.src, function () { return define(d.src); }); });
+    function packs(c) { MATH_PKGS.forEach(function (x) { if (x[0].test(c)) used[x[1]] = true; }); }
+    // 화면(KaTeX)에서 되는 것이 LaTeX 에서도 되게 고친다 (수식에도, 노트에서 정의한 명령의 속에도)
+    function repair(c) {
       // LaTeX 에서 % 는 줄 끝까지를 지우고 빈 줄은 수식을 끊는다 – 화면에서처럼 없는 것으로
       c = c.replace(/(^|[^\\])((?:\\\\)*)%[^\n]*(?:\n\s*|$)/g, '$1$2').replace(/\n[ \t]*(?=\n)/g, '').trim();
       if (!c) return '';
@@ -246,17 +243,16 @@
         })
         .replace(/\\(begin|end)\{darray\}/g, '\\$1{array}').replace(/\\\\(?=\*)/g, '\\\\{}')
         .replace(/\\(textcolor|color|colorbox)\s*\{\s*(#?\w+)\s*\}/g, function (m, cmd, v) { return '\\' + cmd + tint(v); })
-        .replace(/\\fcolorbox\s*\{\s*(#?\w+)\s*\}\s*\{\s*(#?\w+)\s*\}\s*(?=\{)/g, function (m, a, b) { return '\\fcolorbox[HTML]{' + hexOf(a) + '}{' + hexOf(b) + '}'; })
+        .replace(/\\fcolorbox\s*\{\s*(#?\w+)\s*\}\s*\{\s*(#?\w+)\s*\}\s*(?=\{)/g, function (m, a, b) { return /^#\d$/.test(a) || /^#\d$/.test(b) ? m : '\\fcolorbox[HTML]{' + hexOf(a) + '}{' + hexOf(b) + '}'; })
         .replace(/\\(eq)?ref\s*\{([^{}]*)\}/g, function (m, eq, x) { return labels2[x] ? m : '\\text{' + (eq ? '(' + esc(x) + ')' : esc(x)) + '}'; });
       c = outsideText(c, function (x) {
-        return x.replace(/[⁰¹²³⁴-⁹⁺⁻⁼⁽⁾ⁿⁱ]+/g, function (r) { return '^{' + r.split('').map(function (k) { return SUP[k]; }).join('') + '}'; })
-          .replace(/[₀-₎ₐₑₒₓₙₘₖᵢⱼ]+/g, function (r) { return '_{' + r.split('').map(function (k) { return SUB[k] || k; }).join('') + '}'; })
-          .replace(CJK, '\\text{$&}');                       // 수식 글꼴에는 한글 · 한자가 없어 그대로 두면 사라진다
+        return hangul(x.replace(/[⁰¹²³⁴-⁹⁺⁻⁼⁽⁾ⁿⁱ]+/g, function (r) { return '^{' + r.split('').map(function (k) { return SUP[k]; }).join('') + '}'; })
+          .replace(/[₀-₎ₐₑₒₓₙₘₖᵢⱼ]+/g, function (r) { return '_{' + r.split('').map(function (k) { return SUB[k] || k; }).join('') + '}'; }));
       });
       // \ce{A ->[가열] B}: LaTeX 의 mhchem 은 \text 밖의 한글에서 멈춘다
       for (var ch = /\\ce\s*(?=\{)/g, cm; (cm = ch.exec(c));) {
         var ce = groupEnd(c, ch.lastIndex); if (ce < 0) break;
-        var inner = outsideText(c.slice(ch.lastIndex, ce), function (x) { return x.replace(CJK, '\\text{$&}'); });
+        var inner = outsideText(c.slice(ch.lastIndex, ce), hangul);
         c = c.slice(0, ch.lastIndex) + inner + c.slice(ce); ch.lastIndex += inner.length;
       }
       for (var so = /\\sout\s*(?=\{)/g, sm; (sm = so.exec(c));) {      // ulem 의 \\sout 은 수식 안에서 밑줄이 된다
@@ -264,8 +260,23 @@
         if (se < 0) break;
         c = c.slice(0, sm.index) + '\\text{\\sout{$' + c.slice(so.lastIndex + 1, se - 1) + '$}}' + c.slice(se); so.lastIndex = sm.index + 13;
       }
+      return c;
+    }
+    // 수식 하나 → LaTeX. 필요한 패키지를 적어 둔다
+    function formula(src, display) {
+      src = String(src).replace(/\uE000/g, '|');            // 표 안의 수식에서 잠시 바꿔 둔 |
+      var seen = opts.check ? opts.check(src, display) : null;
+      if (seen && seen.error && !/\\begin\{(?:multline|flalign|eqnarray)\*?\}/.test(src)) {        // (이 환경들은 KaTeX 만 모른다)
+        used.xcolor = true; return '{\\color{red}' + tt(src.trim().replace(/\s+/g, ' ')) + '}'; }     // 잘못 쓴 수식은 화면에서처럼 원문을 붉게
+      var strange = (seen && seen.unknown) || [];
+      var val = opts.answer ? opts.answer(src) : null;       // $2^{10}=$ 처럼 = 로 끝난 수식은 화면에서처럼 답을 붙인다
+      var c = src.trim() + (val != null ? ' ' + val : '');
+      if (syntax && syntax.texDefs) syntax.texDefs(c).forEach(function (d) { c = c.replace(d.src, function () { return define(d.src); }); });
+      strange.forEach(function (x) { if (PREAMBLE.test(x)) c = c.replace(new RegExp('\\\\' + x.slice(1) + '(?![A-Za-z])', 'g'), '\\text{\\textbackslash{}' + x.slice(1) + '}'); else unknown[x] = true; });
+      c = repair(c);
+      if (!c) return '';
       mathSrc.push(c);
-      MATH_PKGS.forEach(function (x) { if (x[0].test(c)) used[x[1]] = true; });
+      packs(c);
       var label = (/\\label\s*\{([^{}]*)\}/.exec(c) || [])[1], keep = display && !tight && label != null && refs[label];
       if (!keep) c = c.replace(/\\label\s*\{[^{}]*\}/g, '').trim();
       if (display && !tight && ownDisplay(c)) return '\n' + c + '\n';
@@ -284,7 +295,7 @@
       // 표의 칸에 놓은 큰 수식은 줄에 닿지 않게 위아래를 띄운다
       return display && cellCols ? '\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{' + line + '}' : line;
     }
-    var images = [], files = [], cellCols = 0, lateNotes = [], boxes = 0, numbered = false;
+    var images = [], files = [], cellCols = 0, colSpec = [], broken = false, lateNotes = [], boxes = 0, numbered = false;
     var depth = 0, notes = [], inNote = 0, labels = 0;
 
     // 각주 내용은 문서 끝(footnote_open … footnote_close)에 있다 – 노트마다(임베드한 노트도 제 각주가 따로) 먼저 모아 둔다
@@ -315,6 +326,8 @@
       var lines = [], opened = [];
       function wrap(cmd) { out += lines.map(function () { return '}'; }).join('') + cmd + lines.join(''); }
       function line(cmd) { lines.push(cmd); out += cmd; }
+      // 표의 칸에서 \\ 는 행을 끝낸다
+      function brk() { if (cellCols) { broken = true; wrap('\\newline '); } else wrap('\\\\\n'); }
       var list = children || [];
       for (var i = 0; i < list.length; i++) {
         var t = list[i];
@@ -322,7 +335,7 @@
           // 줄 처음의 [ · * 는 앞의 \\ 나 \item 의 선택 인수로 읽힌다
           case 'text': out += (/^\s*[\[*]/.test(t.content) && /(^|\\\\\n)$/.test(out) ? '{}' : '') + esc(t.content); break;
           case 'softbreak': out += opts.breaks ? '\\\\\n' : '\n'; break;
-          case 'hardbreak': out += '\\\\\n'; break;
+          case 'hardbreak': brk(); break;
           case 'strong_open': wrap('\\textbf{'); break;
           case 'em_open': wrap('\\emph{'); break;
           case 'strong_close': case 'em_close': wrap('}'); break;
@@ -400,7 +413,7 @@
           }
           case 'html_inline': {
             var tag = (/^<(\/?[a-z][a-z0-9]*)/i.exec(t.content) || [])[1], hx = tag && HTML[tag.replace('/', '').toLowerCase()];
-            if (/^<br\s*\/?>$/i.test(t.content)) out += '\\\\\n';
+            if (/^<br\s*\/?>$/i.test(t.content)) brk();
             else if (/^<input[^>]*checkbox/i.test(t.content)) { used.amssymb = true; out += (/checked/.test(t.content) ? '$\\boxtimes$' : '$\\square$') + ' '; }
             else if (/^<img\b/i.test(t.content)) out += htmlImage(t.content);
             else if (/^<(span|font)\b/i.test(t.content)) { var co = htmlColor(t.content); opened.push('span'); wrap(co ? '{\\color' + co : '{'); if (co) used.xcolor = true; }
@@ -460,15 +473,33 @@
     // ![](주소) 는 퍼센트 인코딩되어 온다. 이름에 든 % 는 그대로 (50%.png 에서 내보내기가 멈췄다)
     function plainUri(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
 
+    // 표의 칸 하나. <br> 로 줄을 바꾼 칸은 – 너비를 정한 열(p)이면 그대로, 아니면 글 너비만 한 상자에 담는다
+    function cellOf(children, benv, k) {
+      tight++; broken = false;
+      var s = inline(children, benv).trim(), many = broken, spec = colSpec[k] || 'l';
+      tight--; broken = false;
+      if (!many) return s;
+      s = '\\strut ' + s + '\\strut{}';
+      if (spec[0] === '>') return s;
+      used.varwidth = true;
+      return '\\begin{varwidth}{\\linewidth}' + (spec === 'c' ? '\\centering' : spec === 'r' ? '\\raggedleft' : '\\raggedright') + s + '\\end{varwidth}';
+    }
+    // 칸의 너비: 줄을 바꾼 칸은 가장 긴 줄
+    function cellWidth(list) {
+      var most = 0, row = [];
+      (list || []).forEach(function (t) { if (t.type === 'hardbreak' || (t.type === 'html_inline' && /^<br/i.test(t.content))) { most = Math.max(most, widthOf(row)); row = []; } else if (t.type !== 'html_inline') row.push(t); });
+      return Math.max(most, widthOf(row));
+    }
+
     // ```시간표 (js/syntax.js 의 readTimetable 이 읽은 것)
     function timetable(tt, benv) {
-      var n = tt.days.length, row = function (a) { return a.join(' & ') + ' \\\\ \\hline\n'; }, cell = function (c) { tight++; var r = inline(c, benv).trim(); tight--; return r; };
+      var n = tt.days.length, row = function (a) { return a.join(' & ') + ' \\\\ \\hline\n'; };
       var len = function (s) { return widthOf([{ content: s }]); };
-      var wide = [0].concat(tt.days.map(function (d, i) { return tt.rows.reduce(function (w, r) { return Math.max(w, r.cells ? widthOf(r.kids[i]) : 0); }, len(d)); }));
+      var wide = [0].concat(tt.days.map(function (d, i) { return tt.rows.reduce(function (w, r) { return Math.max(w, r.cells ? cellWidth(r.kids[i]) : 0); }, len(d)); }));
       wide[0] = tt.rows.reduce(function (w, r) { return Math.max(w, r.cells ? len(r.label) : 0); }, 1);
-      used.table = true; cellCols = n + 1;
-      var out = '\n\\begin{center}\n\\begin{tabular}{|' + columns(wide.map(function () { return 'c'; }), wide).join('|') + '|}\n\\hline\n' + row([''].concat(tt.days.map(esc)));
-      tt.rows.forEach(function (r) { out += r.cells ? row([esc(r.label)].concat(r.kids.map(cell))) : row(['', '\\multicolumn{' + n + '}{c|}{' + cell(r.kids) + '}']); });
+      used.table = true; cellCols = n + 1; colSpec = columns(wide.map(function () { return 'c'; }), wide);
+      var out = '\n\\begin{center}\n\\begin{tabular}{|' + colSpec.join('|') + '|}\n\\hline\n' + row([''].concat(tt.days.map(esc)));
+      tt.rows.forEach(function (r) { out += r.cells ? row([esc(r.label)].concat(r.kids.map(function (c, k) { return cellOf(c, benv, k + 1); }))) : row(['', '\\multicolumn{' + n + '}{c|}{' + cellOf(r.kids, benv, -1) + '}']); });
       cellCols = 0;
       return out + '\\end{tabular}\n\\end{center}\n' + notesBelow();
     }
@@ -566,18 +597,19 @@
               if (tokens[j].type === 'tr_open') { rows++; c0 = 0; }
               else if (tokens[j].type === 'th_open' || tokens[j].type === 'td_open') {
                 if (rows === 1) { var al = /text-align:(\w+)/.exec(tokens[j].attrGet('style') || ''); cols.push(al ? al[1][0] : 'l'); wide.push(1); }
-                if (tokens[j + 1].type === 'inline' && c0 < wide.length) wide[c0] = Math.max(wide[c0], widthOf(tokens[j + 1].children));
+                if (tokens[j + 1].type === 'inline' && c0 < wide.length) wide[c0] = Math.max(wide[c0], cellWidth(tokens[j + 1].children));
                 c0++;
               }
             }
             // 쪽보다 긴 표는 다음 쪽으로 이어지게 (콜아웃 상자 안에서는 longtable 을 쓸 수 없다)
             longTable = rows > 30 && !boxes && !inNote; cellCols = cols.length;
-            var spec = '|' + columns(cols, wide).join('|') + '|';
+            colSpec = columns(cols, wide);
+            var spec = '|' + colSpec.join('|') + '|';
             out += longTable ? '\n\\begin{longtable}{' + spec + '}\n\\hline\n' : '\n\\begin{center}\n\\begin{tabular}{' + spec + '}\n\\hline\n';
             used.table = true; if (longTable) used.longtable = true;
             break;
           }
-          case 'tr_open': { var cells = []; i++; tight++; while (tokens[i].type !== 'tr_close') { if (tokens[i].type === 'inline') cells.push(inline(tokens[i].children, benv)); i++; } tight--; out += cells.join(' & ') + ' \\\\ \\hline\n'; break; }
+          case 'tr_open': { var cells = []; i++; while (tokens[i].type !== 'tr_close') { if (tokens[i].type === 'inline') cells.push(cellOf(tokens[i].children, benv, cells.length)); i++; } out += cells.join(' & ') + ' \\\\ \\hline\n'; break; }
           case 'thead_close': if (longTable) out += '\\endhead\n'; break;
           case 'table_close': out += longTable ? '\\end{longtable}\n' : '\\end{tabular}\n\\end{center}\n'; 
             cellCols = 0; longTable = false; out += notesBelow(); break;
@@ -626,6 +658,22 @@
       return out.concat(defs);
     }
     var body = blocks(tokens, env).replace(/\n{3,}/g, '\n\n').trim();
+    // 노트에서 정의한 명령 → 다른 노트에서 정의한 것 → 화면에는 있고 LaTeX 에는 없는 것: 쓴 것만 서문에
+    var vault = opts.macros || {}, asked = {}, extra = [], custom = [];
+    function call(text) {
+      (text.match(/\\(?:[A-Za-z]+|[\u1100-\ud7a3])/g) || []).forEach(function (name) {
+        if (asked[name]) return;
+        asked[name] = true;
+        if (own[name] != null) { packs(own[name]); call(own[name]); return; }
+        if (Object.prototype.hasOwnProperty.call(vault, name)) { var line = own[name] == null && define(vault[name]); if (line) custom.push(line); packs(own[name] || ''); call(own[name] || ''); return; }
+        var key = name.slice(1), def = defOf(key), n = def && (/#2/.test(def) ? 2 : /#1/.test(def) ? 1 : 0);
+        if (def && /^x/.test(key)) { def = '\\mathrel{\\overset{#2}{\\underset{#1}{' + def + '}}}'; n = 2; }
+        if (def) { extra.push('\\providecommand{' + name + '}' + (n ? '[' + n + ']' : '') + (/^x/.test(key) ? '[]' : '') + '{' + def + '}'); if (/textcolor/.test(def)) used.xcolor = true; call(def); }
+        else if (unknown[name]) extra.push('\\providecommand{' + name + '}{\\text{\\textbackslash ' + key + '}}');      // 화면에서도 모르는 명령은 이름 그대로
+      });
+    }
+    call(mathSrc.join('\n'));
+    ownOrder.filter(function (name) { return asked[name]; }).forEach(function (name) { custom.push('\\DeclareRobustCommand' + own[name]); });
     var pre = [
       '% Fluorite 에서 내보냄 – XeLaTeX 로 컴파일하세요 (Overleaf: Menu → Compiler → XeLaTeX)',
       '\\documentclass[11pt,a4paper]{article}',
@@ -639,6 +687,7 @@
     if (numbered) pre.push('\\setcounter{secnumdepth}{0}   % 제목에 번호를 적어 두어 LaTeX 번호는 끈다');
     if (used.table) pre.push('\\renewcommand{\\arraystretch}{1.25}');
     if (used.array) pre.push('\\usepackage{array}');
+    if (used.varwidth) pre.push('\\usepackage{varwidth}');
     if (used.longtable) pre.push('\\usepackage{longtable}');
     if (used.verbatim) pre.push('\\usepackage{fvextra}', '\\fvset{breaklines, breakanywhere, fontsize=\\small, frame=leftline, framesep=3mm}');
     if (used.color || used.tcolorbox || used.xcolor) pre.push('\\usepackage{xcolor}');
@@ -650,37 +699,29 @@
     if (used.mhchem) pre.push('\\usepackage[version=4]{mhchem}');
     ['mathtools', 'cancel', 'gensymb', 'bm', 'amscd', 'braket', 'mathrsfs', 'arydshln'].forEach(function (k) { if (used[k]) pre.push('\\usepackage{' + k + '}'); });
     if (used.stmaryrd) pre.push('\\usepackage[only,llbracket,rrbracket,mapsfrom,minuso]{stmaryrd}');
-    // 노트에서 정의한 명령 → 다른 노트에서 정의한 것 → 화면에는 있고 LaTeX 에는 없는 것: 쓴 것만 서문에
-    var vault = opts.macros || {}, asked = {}, extra = [], custom = [];
-    function call(text) {
-      (text.match(/\\[A-Za-z]+/g) || []).forEach(function (name) {
-        if (asked[name]) return;
-        asked[name] = true;
-        if (own[name] != null) { call(own[name]); return; }
-        if (Object.prototype.hasOwnProperty.call(vault, name)) { var line = own[name] == null && define(vault[name]); if (line) custom.push(line); call(own[name] || ''); return; }
-        var key = name.slice(1), def = defOf(key), n = def && (/#2/.test(def) ? 2 : /#1/.test(def) ? 1 : 0);
-        if (def && /^x/.test(key)) { def = '\\mathrel{\\overset{#2}{\\underset{#1}{' + def + '}}}'; n = 2; }
-        if (def) { extra.push('\\providecommand{' + name + '}' + (n ? '[' + n + ']' : '') + (/^x/.test(key) ? '[]' : '') + '{' + def + '}'); if (/textcolor/.test(def)) used.xcolor = true; call(def); }
-        else if (unknown[name]) extra.push('\\providecommand{' + name + '}{\\text{\\textbackslash ' + key + '}}');      // 화면에서도 모르는 명령은 이름 그대로
-      });
-    }
-    call(mathSrc.join('\n'));
-    ownOrder.filter(function (name) { return asked[name]; }).forEach(function (name) { custom.push('\\DeclareRobustCommand' + own[name]); });
     if (used.xcolor && pre.indexOf('\\usepackage{xcolor}') < 0) pre.push('\\usepackage{xcolor}');
-    if (custom.length) pre.push('% 노트에서 정의한 수식 명령', custom.join('\n'));
-    if (extra.length) pre.push('% Fluorite 의 수식에만 있는 명령', extra.join('\n'));
     pre.push('\\usepackage[colorlinks=true, urlcolor=blue, linkcolor=black]{hyperref}');
     if (used.ulem) pre.push('\\pdfstringdefDisableCommands{\\def\\uline#1{#1}\\def\\sout#1{#1}' + (used.color ? '\\def\\hlmark#1#2{#2}' : '') + '}');
     // 형광펜: 상자(colorbox)와 달리 줄이 바뀐다
     if (used.color) pre.push('\\DeclareRobustCommand{\\hlmark}[2]{\\bgroup\\markoverwith{\\textcolor{#1}{\\rule[-.45ex]{2pt}{2.3ex}}}\\ULon{#2}}');
     // 그림 파일이 빠져도 컴파일되게 – 그 자리에 파일 이름을 적는다
     if (used.graphicx) pre.push('\\DeclareRobustCommand{\\flimage}[2][]{\\IfFileExists{#2}{\\includegraphics[#1]{#2}}{\\fbox{\\small 그림 파일 없음: \\texttt{\\detokenize{#2}}}}}');
-    pre = pre.concat(glyphs(body + esc(opts.title || '')));
+    pre = pre.concat(glyphs(body + custom.join('') + esc(opts.title || '')));
+    // hyperref(\k · \d 같은 이름을 다시 정의한다)와 글자 정의(정의하기 전에 읽은 글자에는 듣지 않는다)보다 뒤에
+    if (custom.length) pre.push('% 노트에서 정의한 수식 명령', custom.join('\n'));
+    if (extra.length) pre.push('% Fluorite 의 수식에만 있는 명령', extra.join('\n'));
     var title = opts.title ? '\\title{' + esc(opts.title) + '}\n\\date{}\n' : '';
     var head = pre.join('\n') + '\n' + title + '\n\\begin{document}\n' + (opts.title ? '\\maketitle\n' : '') + '\n';
     var note = images.length ? '% 그림 파일 ' + images.length + '개가 이 .tex 와 같은 폴더에 있어야 합니다: ' + images.join(', ') + '\n' : '';
     return { tex: note + head + body + '\n\n\\end{document}\n', images: images, files: files };
   }
 
-  return { toLatex: toLatex, escape: esc };
+  // 화면(KaTeX)에서 그려 본 결과 → { error 틀린 수식인가, unknown 모르는 명령(붉은 글자)들 }
+  function readCheck(html) {
+    var unknown = [];
+    String(html).replace(/mathcolor="#cc0000"[^>]*>\s*<mtext>(\\(?:[A-Za-z]+|[\u1100-\ud7a3]))<\/mtext>/g, function (m, name) { unknown.push(name); });
+    return { error: /class="katex-error"/.test(html), unknown: unknown };
+  }
+
+  return { toLatex: toLatex, escape: esc, readCheck: readCheck };
 });

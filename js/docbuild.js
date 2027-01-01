@@ -30,6 +30,8 @@
   }
   function mix(o, extra) { var r = {}, k; for (k in o) r[k] = o[k]; for (k in extra) r[k] = extra[k]; return r; }
   function each(list, fn) { Array.prototype.forEach.call(list, fn); }
+  // 명령을 정의하기만 하는 수식($\newcommand…$)은 화면에 아무것도 그리지 않는다 – 문서에도 빈 수식 상자를 두지 않는다
+  function unseen(el) { var row = el.querySelector('.katex-mathml semantics > *'); return !!row && !row.firstElementChild && !row.textContent.trim(); }
   function has(el, c) { return el.classList.contains(c); }
   function hex2(v) { return ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2).toUpperCase(); }
   function rgbHex(r, g, b, light) { var k = light == null ? 1 : light; return hex2(r * k + 255 * (1 - k)) + hex2(g * k + 255 * (1 - k)) + hex2(b * k + 255 * (1 - k)); }
@@ -163,7 +165,7 @@
       if (node.nodeType !== 1) return;
       var el = node, tag = el.tagName.toUpperCase(), cls = el.classList;
       if (SKIP[tag] || tag === 'RT' || cls.contains('fl-code-copy') || cls.contains('block-id') || cls.contains('callout-icon') || cls.contains('pdf-embed-open') || cls.contains('footnote-backref')) return;
-      if (cls.contains('math') || cls.contains('katex') || cls.contains('katex-display')) { this.math(el, cls.contains('math-display') || cls.contains('math-block') || cls.contains('katex-display'), f); return; }
+      if (cls.contains('math') || cls.contains('katex') || cls.contains('katex-display')) { if (!unseen(el)) this.math(el, cls.contains('math-display') || cls.contains('math-block') || cls.contains('katex-display'), f); return; }
       if (cls.contains('footnote-ref')) { this.note(el, ctx, f); return; }
       if (tag === 'BR') { this.buf.push({ t: 'br', f: f }); return; }
       if (tag === 'AUDIO' || tag === 'VIDEO') { t = (el.getAttribute('title') || el.getAttribute('src') || '').split('/').pop(); this.buf.push({ t: 'text', s: '[' + (tag === 'AUDIO' ? '소리' : '영상') + (t ? ': ' + t : '') + ']', f: mix(f, { color: '6B7280' }) }); return; }

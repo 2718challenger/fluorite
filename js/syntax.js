@@ -1252,10 +1252,19 @@
   var TT_COLORS = ['#e3f2fd', '#fce4ec', '#e8f5e9', '#fff3e0', '#ede7f6', '#e0f7fa', '#f9fbe7', '#fbe9e7', '#e8eaf6', '#f1f8e9'];
   var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
   var WEEK_EN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  var DAY = /^(?:[월화수목금토일](?:요일)?|(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?:day|nesday|urday)?)$/i;
   function parseTimetable(src) {
     var days = null, rows = [];
     String(src).split('\n').forEach(function (line) {
       if (!line.trim()) return;
+      if (/^\s*\|.*\|\s*$/.test(line)) {                       // | 표처럼 | 적은 줄
+        if (/^[\s|:-]+$/.test(line) && line.indexOf('-') >= 0) return;
+        line = line.replace(/^\s*\|/, '').replace(/\|\s*$/, '');
+      }
+      if (!days && !rows.length) {                             // 첫 줄이 '월, 화, 수' 나 '교시 | 월 | 화' 면 '요일:' 이 없어도 요일
+        var names = line.split(/[\s,，|:：]+/).filter(Boolean), known = names.filter(function (x) { return DAY.test(x); });
+        if (known.length > 1 && (known.length === names.length || (known.length === names.length - 1 && !DAY.test(names[0])))) { days = known; return; }
+      }
       // 나누는 기호( : , | )는 [[노트|별칭]] · $f(x, y)$ · `a, b` 안에서는 보통 글자다
       var spans = tableSpans(line), cut = [], re = /[:：](?=\s|$)|[,，|]/g, m;
       while ((m = re.exec(line))) if (!spans.some(function (p) { return m.index >= p[3] && m.index < p[4]; }) && (cut.length ? !/[:：]/.test(m[0]) : !/[,，]/.test(m[0]))) cut.push(m.index);

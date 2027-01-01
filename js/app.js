@@ -7164,7 +7164,7 @@
       const r = FluoriteTex.toLatex(tokens, env, { title: name, find: findAsset, web: (u) => web.has(u), embed, captions: settings.imageCaption !== false, breaks: !!settings.breaks, macros: FluoriteSyntax.vaultMacroDefs ? FluoriteSyntax.vaultMacroDefs() : null,
         answer: settings.mathCalc === false ? null : (tex) => FluoriteSyntax.calcSuffix(tex, scope), pu: FluoriteHwp.puToLatex,
         // 화면에서 그려 보아 잘못 쓴 수식과 KaTeX 가 모르는 명령을 가려낸다 (그대로 옮기면 컴파일이 멈춘다)
-        check: (tex, display) => { const h = FluoriteSyntax.renderTex(tex, display); return { error: /class="katex-error"/.test(h), unknown: Array.from(h.matchAll(/color:\s*#cc0000[^>]*>(\\[A-Za-z]+)</g), (m) => m[1]) }; },
+        check: (tex, display) => FluoriteTex.readCheck(FluoriteSyntax.renderTex(tex, display)),
         color: (css) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle; } });
       // 글에서 부르는 그림: 보관함의 파일은 LaTeX 가 여는 형식으로, 다이어그램 · 함수 그래프는 그려서
       const found = [], missing = [];

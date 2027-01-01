@@ -234,7 +234,7 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
 // LaTeX: 화면에서는 되지만 LaTeX 에서는 컴파일이 멈추거나 글자가 사라지던 것들
 {
   const S = require('../js/syntax.js'), K = require('katex'), T = require('../js/tex.js'), mdx = S.createParser({});
-  const check = (tex, d) => { const h = S.renderTex(tex, d, K); return { error: /class="katex-error"/.test(h), unknown: [...h.matchAll(/color:\s*#cc0000[^>]*>(\\[A-Za-z]+)</g)].map((m) => m[1]) }; };
+  const check = (tex, d) => T.readCheck(S.renderTex(tex, d, K));
   const tex = (src, o) => { const env = {}, r = T.toLatex(mdx.parse(src, env), env, { title: 't', check, color: () => '#9932cc', ...o }).tex.split('\\begin{document}'); return { pre: r[0], body: r[1].replace('\\maketitle', '').replace('\\end{document}', '').trim() }; };
   const is = (src, want, why) => { assert.strictEqual(tex(src).body, want, why); n++; };
   const has = (src, pre, why) => { const r = tex(src); assert.ok(r.pre.includes(pre), (why || '') + ' ' + pre + '\n' + r.pre); n++; return r; };
@@ -261,6 +261,16 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
   has('⅓ 💡', '\\newunicodechar{⅓}{\\flchar{2153}}'); has('⅓ 💡', '\\usepackage{twemojis}');
   has('$ΔG$', '\\newunicodechar{Δ}');
   has('- 1\n    - 2\n        - 3\n            - 4\n                - 5', '\\setlistdepth{');
+  // 표의 칸에서 <br> 은 행을 끝내지 않는다, 노트에서 정의한 명령의 속도 고치고 그 꾸러미를 부르며, 글자 정의와 hyperref 보다 뒤에 둔다
+  { const r = tex('| 가<br>나 | 다 |\n|---|--:|\n| 1 | **둘<br>셋** |').body; n++;
+    assert.ok(r.includes('\\strut 가\\newline 나\\strut{}\\end{varwidth} & 다 \\\\ \\hline') && r.includes('\\raggedleft\\strut \\textbf{둘\\newline 셋}'), r);
+    const d = has('$\\newcommand{\\vb}[1]{\\bm{#1}}\\newcommand{\\d}{\\mathbb{1}}\\vb{x}\\d$', '\\usepackage{bm}', '정의 속의 꾸러미').pre;
+    assert.ok(d.indexOf('\\DeclareRobustCommand{\\d}{{\u{1D7D9}}}') > Math.max(d.indexOf('{hyperref}'), d.indexOf('\\newunicodechar{\u{1D7D9}}')), d); n++;
+    is('$\\usepackage{x} a$', '$\\text{\\textbackslash{}usepackage}{x} a$', '서문 명령'); has('$\\한글$', '\\providecommand{\\한}{', '한글 이름'); }
+  // 시간표 첫 줄은 요일만 적어도, 표처럼 | 로 적어도 된다
+  const week = (src) => { const h = mdx.render('```시간표\n' + src + '\n```'); return [...h.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((x) => x[1].replace(/<[^>]+>/g, '').trim()).join('/')).join(' ; '); };
+  for (const [src, want] of [['월, 화, 수\n1교시: 국어, 수학, 영어', '/월/화/수 ; 1교시/국어/수학/영어'], ['| 교시 | 월 | 화 |\n|---|---|---|\n| 1 | 국어 | 수학 |', '/월/화 ; 1/국어/수학'], ['Mon Tue Wednesday\n1: a, b, c', '/Mon/Tue/Wednesday ; 1/a/b/c'],
+    ['점심\n1교시: 국어', '/월/화/수/목/금 ; /점심 ; 1교시/국어////'], ['월: 국어, 수학\n화: 영어, 과학', '/월/화/수/목/금 ; 월/국어/수학/// ; 화/영어/과학///']]) { n++; assert.strictEqual(week(src), want, src); }
   // 시간표 칸의 [[노트|별칭]] · $f(x, y)$ 는 나누지 않는다
   const tt = mdx.render('```시간표\n요일: 월, 화, 수\n1교시: [[수학#1장|수학]], $f(x, y)$ | `a, b`\n```').replace(/<span class="katex-mathml">[\s\S]*?<\/math><\/span>/g, '');
   assert.strictEqual((tt.match(/<td/g) || []).length, 3); assert.ok(/>수학<\/a><\/td>/.test(tt) && /<code>a, b<\/code><\/td>/.test(tt), tt); n++;

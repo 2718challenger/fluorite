@@ -86,6 +86,11 @@ $$\\begin{dcases}a & b\\\\ c & d\\end{dcases}$$
 | $$\\sum_{i=1}^n i \\tag{9}$$ | $\\{x | x>0\\}$ |
 |---|---|
 | 각주[^2] | \`a|b\` |
+| 첫 줄<br>**둘<br>셋** | ==형<br>광== |
+
+$\\newcommand{\\one}{\\mathbb{1}}\\newcommand{\\d}{\\mathrm{d}}\\newcommand{\\vb}[1]{\\cancel{\\bm{#1}}}$
+
+$\\one \\d x \\vb{y}$ $\\usepackage{x}$ $\\한글$
 
 - 1
     - 2
@@ -183,7 +188,13 @@ $$\\begin{dcases}a & b\\\\ c & d\\end{dcases}$$
   const hx = await save('export:tex'), hard = hx.bytes.toString();
   assert.ok(/\.tex$/.test(hx.name), hx.name);
   for (const x of ['\\providecommand{\\R}{\\mathbb{R}}', '\\DeclareRobustCommand{\\vv}[1]{\\vec{#1}}', '$\\text{속도} = \\frac{\\text{거리}}{\\text{시간}}$', 'x^{-1}', '$50$ 퍼센트', '{\\color{red}\\texttt{\\textbackslash{}frac\\{a}}', '\\newunicodechar{⅓}{\\flchar{2153}}',
-    '\\flemoji{1f469-200d-1f52c}', '\\textcolor[HTML]{9932CC}{x}', '\\begin{gathered}a\\\\b\\end{gathered}', '\\usepackage{mathtools}', '\\setlistdepth{', '\\Bbbk']) assert.ok(hard.includes(x), 'LaTeX 안: ' + x + '\n' + hard);
+    '\\flemoji{1f469-200d-1f52c}', '\\textcolor[HTML]{9932CC}{x}', '\\begin{gathered}a\\\\b\\end{gathered}', '\\usepackage{mathtools}', '\\setlistdepth{', '\\Bbbk',
+    '첫 줄\\newline \\textbf{둘\\newline 셋}', '\\begin{varwidth}', '\\usepackage{cancel}', '\\usepackage{bm}', '\\DeclareRobustCommand{\\one}{{\u{1D7D9}}}', '$\\text{\\textbackslash{}usepackage}{x}$', '\\providecommand{\\한}']) assert.ok(hard.includes(x), 'LaTeX 안: ' + x + '\n' + hard);
+  // 명령을 정의하기만 하는 수식은 화면처럼 아무것도 남기지 않는다 (Word 에서는 빈 수식 상자로 보인다)
+  for (const id of ['export:docx', 'export:hwpx']) {
+    const z = unzip((await save(id)).bytes), body = z.files[id === 'export:docx' ? 'word/document.xml' : 'Contents/section0.xml'].toString();
+    assert.ok(!/<m:oMath><\/m:oMath>|<hp:script><\/hp:script>|newcommand/.test(body), id + ': 정의만 있는 수식');
+  }
   assert.ok(!/\\newcommand\{\\vv\}|\\hlmark\{[^{}]*\}\{[^{}]*\\(?:footnote|href)/.test(hard), hard);
   ok('LaTeX: 수식 정의는 서문으로, 수식 안 한글 · 위첨자 글자 · 색 · 잘못 쓴 수식, 글꼴에 없는 글자와 그림 글자, 깊은 목록');
   // XeLaTeX 가 있는 컴퓨터에서는 실제로 컴파일해 본다
