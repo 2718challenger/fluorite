@@ -35,6 +35,6 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
   reveal: (root, rel) => ipcRenderer.invoke('reveal', root, rel),
   saveFile: (name, content) => ipcRenderer.invoke('save-file', name, content),
   exportPdf: (html, name) => ipcRenderer.invoke('export-pdf', html, name),
-  exportDocx: (html, name, math) => ipcRenderer.invoke('export-docx', html, name, math),
+  fetchPicture: (url) => ipcRenderer.invoke('picture:fetch', url),
   setTitleBar: (colors) => ipcRenderer.send('titlebar', colors)
 });

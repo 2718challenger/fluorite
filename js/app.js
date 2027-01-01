@@ -4778,7 +4778,7 @@
     C('export:md', '내보내기', '마크다운 파일 내려받기', exportMD, { icon: 'download', when: () => !!current, keywords: 'download markdown md 저장 내보내기' }),
     C('export:copy-html', '내보내기', 'HTML 복사', copyHTML, { when: () => !!current, keywords: 'copy html clipboard' }),
     C('export:pdf', '내보내기', 'PDF 파일로 저장', exportPDF, { icon: 'download', when: () => !!current && !mobile, keywords: 'export pdf save 피디에프 내보내기' }),
-    C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!native, keywords: 'export word docx 워드 내보내기 마이크로소프트' }),
+    C('export:docx', '내보내기', 'Word 문서(.docx)로 저장', exportDOCX, { icon: 'download', when: () => !!current && !!window.FluoriteDocx, keywords: 'export word docx 워드 내보내기 마이크로소프트' }),
     C('note:quick', '노트', '빠른 메모 (오늘의 노트에 덧붙이기)', () => quickMemo(), { hotkey: 'Mod+Alt+KeyN', icon: 'pencil', keywords: 'quick note capture memo 빠른 메모 적기 오늘' }),
     C('pane:side-open', '보기', '옆에 열기 (화면 나누기)', () => pickSide(), { hotkey: 'Mod+Backslash', icon: 'columns', keywords: 'split side by side 화면 나누기 나란히 옆 창 두 노트' }),
     C('pane:side-current', '보기', '지금 노트를 옆 창에서 읽기', () => openSide(current, 'read'), { icon: 'columns', when: () => !!current, keywords: 'split side 화면 나누기 옆 창' }),
@@ -6320,6 +6320,61 @@
     }
     return t.innerHTML;
   }
+  // 한글 · LaTeX · Word 문서에 넣을 그림 { data, ext, w, h }. 그 프로그램이 여는 형식(ok)이면 그대로,
+  //   아니면(손글씨 svg · webp · avif) PNG 로, 돌려 찍은 사진은 바로 세워 다시 그린다
+  async function docPicture(data, type, ok) {
+    const info = FluoriteHwp.pictureInfo(data);
+    if (info && !info.turned && ok.includes(info.ext)) return Object.assign({ data }, info);
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    try {
+      const im = new Image();
+      im.src = url;
+      await im.decode();
+      const w = im.naturalWidth || 600, h = im.naturalHeight || 400, k = /svg/.test(type) ? Math.min(2, 4000 / Math.max(w, h)) : 1;      // 선 그림은 종이에서 흐리지 않게 두 배로
+      const c = document.createElement('canvas'), g = c.getContext('2d'), jpg = !!info && info.ext === 'jpg';
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      g.drawImage(im, 0, 0, c.width, c.height);
+      const blob = await new Promise((res) => c.toBlob(res, jpg ? 'image/jpeg' : 'image/png', 0.92));
+      return blob ? { data: new Uint8Array(await blob.arrayBuffer()), ext: jpg ? 'jpg' : 'png', w, h } : null;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const dataUrlBytes = (u) => { const i = u.indexOf(','), b = /;base64$/i.test(u.slice(0, i)); const s = b ? atob(u.slice(i + 1)) : decodeURIComponent(u.slice(i + 1)); return b ? Uint8Array.from(s, (c) => c.charCodeAt(0)) : new TextEncoder().encode(s); };
+  // 그림 하나: 보관함의 경로 또는 data: 주소. 못 읽으면 null
+  async function loadDocPicture(src, ok) {
+    try {
+      const inline = /^data:(image\/[\w.+-]+)/i.exec(src), data = inline ? dataUrlBytes(src) : vault.readBinary ? await vault.readBinary(src) : null;
+      return data && data.length ? await docPicture(data, inline ? inline[1] : mimeOf(src), ok) : null;
+    } catch (e) { return null; }
+  }
+  // 인터넷 그림 → { data, type }. 다른 사이트의 파일은 화면에서 읽을 수 없어 데스크톱은 메인 프로세스가, 휴대폰은 앱이 받는다
+  async function webPicture(url) {
+    const get = native && native.fetchPicture || mobile && mobile.fetchPicture;
+    if (get) return get(url);
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000) }), type = (r.headers.get('content-type') || '').split(';')[0].trim();
+    return r.ok && /^image\//i.test(type) ? { data: new Uint8Array(await r.arrayBuffer()), type } : null;
+  }
+  // 여러 개를 한꺼번에 받는다 (못 받은 것은 빠진다)
+  async function webPictures(urls) {
+    const out = new Map();
+    await Promise.all(Array.from(new Set(urls)).map(async (u) => { const got = await webPicture(u).catch(() => null); if (got && got.data && got.data.length) out.set(u, got); }));
+    return out;
+  }
+  // 내보낼 HTML 의 그림을 모아 <img data-pic="번호"> 로 잇는다 (못 읽는 것은 그대로 둔다)
+  async function docPictures(html, ok) {
+    const list = [], at = new Map();
+    if (!/<img/i.test(html)) return { html, list };
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const imgs = Array.from(t.content.querySelectorAll('img')), isWeb = (n) => !n.dataset.asset && /^https?:/i.test(n.getAttribute('src') || '');
+    const web = await webPictures(imgs.filter(isWeb).map((n) => n.getAttribute('src')));
+    for (const n of imgs) {
+      const src = n.getAttribute('src') || '', key = n.dataset.asset ? findAsset(n.dataset.asset) : /^data:image\//i.test(src) || web.has(src) ? src : null;
+      if (!key) continue;
+      if (!at.has(key)) { const pic = web.has(key) ? await docPicture(web.get(key).data, web.get(key).type, ok).catch(() => null) : await loadDocPicture(key, ok); at.set(key, pic ? list.push(pic) - 1 : -1); }
+      if (at.get(key) >= 0) n.dataset.pic = at.get(key);
+    }
+    return { html: t.innerHTML, list };
+  }
   // 내보낼 글: 노트가 제 이름과 같은 큰 제목(# 보고서)으로 시작하면 그 줄은 뺀다 – 이름이 문서 제목으로 들어가 제목이 두 번 나왔다
   function exportText(path) {
     const text = noteText(path), fm = fmOf(text), lines = text.split('\n');
@@ -6335,8 +6390,7 @@
     const text = exportText(current);
     await warmCode(text);
     let body = sanitize(mdExport.render(text, { resolve, embed: renderEmbed }));
-    body = await exportDiagrams(body, !!opts.forWord);
-    if (opts.forWord) body = wordFriendly(body, opts.math);
+    body = await exportDiagrams(body);
     if (opts.alone) body = await embedAssets(body);
     // PDF 는 앱 안의 KaTeX 글꼴을 쓰고(오프라인), HTML 파일은 CDN 을 쓴다
     let katexCss = '';
@@ -6352,87 +6406,6 @@
       '<title>' + esc(name) + '</title>\n<meta name="generator" content="Fluorite">\n' + katexCss + '<style>' + window.FL_EXPORT_CSS + '</style>\n</head>\n<body>\n<main>\n' +
       '<h1 class="fl-title">' + esc(name) + '</h1>\n<article class="markdown-preview">\n' + body + '</article>\n</main>\n</body>\n</html>\n';
   }
-  // Word 로 보낼 때: 수식은 TeX 원문(또는 OMML)으로, 콜아웃 아이콘(svg)은 빼고, 형광펜은 배경색으로
-  //  math 배열을 주면 수식은 Word 수식(OMML)으로: 자리표시 ⟦M번호⟧ 를 남기고 OMML 을 math 에 담는다
-  function wordFriendly(html, math) {
-    const t = document.createElement('template');
-    t.innerHTML = html;
-    t.content.querySelectorAll('.katex').forEach((k) => {
-      const tex = k.querySelector('annotation[encoding="application/x-tex"]');
-      const texText = tex ? tex.textContent : k.textContent;
-      let omml = null;
-      if (math && window.FluoriteOmml) { try { omml = FluoriteOmml.fromKatex(k); } catch (e) { omml = null; } }
-      if (omml) {
-        const mark = '⟦M' + (math.push({ omml, tex: texText }) - 1) + '⟧';
-        const block = k.closest('.math-block');
-        if (block) { const p = document.createElement('p'); p.textContent = mark; block.replaceWith(p); }
-        else (k.closest('.katex-display') || k).replaceWith(document.createTextNode(mark));
-        return;
-      }
-      const code = document.createElement('code');
-      code.textContent = texText;
-      k.replaceWith(code);
-    });
-    t.content.querySelectorAll('svg, .fl-code-copy, .block-id').forEach((n) => n.remove());
-    t.content.querySelectorAll('mark').forEach((m) => {
-      const span = document.createElement('span');
-      span.setAttribute('style', 'background-color: ' + (/hl-/.test(m.className) ? colorOfMark(m) : '#fff59d'));
-      span.innerHTML = m.innerHTML;
-      m.replaceWith(span);
-    });
-    t.content.querySelectorAll('details').forEach((d) => { d.setAttribute('open', ''); });
-    // Word 변환기가 모르는 요소들은 글자로 바꾼다
-    // 안쪽(위 읽기)부터 → 漢字(かんじ)(kanji). 글자마다 위아래면 東(とう)(Tō)京(きょう)(kyō)
-    Array.from(t.content.querySelectorAll('ruby')).reverse().forEach((r) => {
-      // 바탕의 서식({**漢字**|かんじ})은 남기고 읽기만 괄호 글로
-      const box = document.createElement('span');
-      box.dataset.ruby = '1';
-      const rest = [];
-      let prevRuby = false;
-      Array.from(r.childNodes).forEach((c) => {
-        if (c.nodeName === 'RP') return;
-        if (c.nodeName === 'RT') { if (prevRuby) box.append('(' + c.textContent + ')'); else rest.push(c.textContent); prevRuby = false; return; }
-        prevRuby = !!(c.dataset && c.dataset.ruby);
-        box.append(c);
-      });
-      const sep = rest.every((x) => /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+$/.test(x)) ? '' : ' ';      // 螢石(형석) · (Tō kyō)
-      if (rest.length) box.append('(' + rest.join(sep) + ')');
-      r.replaceWith(box);
-    });
-    t.content.querySelectorAll('kbd').forEach((k) => {
-      if (k.parentElement && k.parentElement.closest('kbd')) return;
-      const c = document.createElement('code');
-      c.textContent = k.textContent;
-      k.replaceWith(c);
-    });
-    t.content.querySelectorAll('input[type=checkbox]').forEach((c) => c.replaceWith(document.createTextNode(c.checked ? '☑ ' : '☐ ')));
-    // 코드 블록: 줄마다 문단으로 (그대로 두면 줄바꿈이 사라진다)
-    t.content.querySelectorAll('pre').forEach((pre) => {
-      const box = document.createElement('div');
-      const label = pre.closest('.fl-code') && pre.closest('.fl-code').querySelector('.fl-code-lang');
-      if (label) { const p = document.createElement('p'); p.innerHTML = '<span style="color: #888888; font-size: 9pt">' + esc(label.textContent) + '</span>'; box.append(p); }
-      const lines = pre.textContent.replace(/\n$/, '').split('\n');
-      for (const line of lines) {
-        const p = document.createElement('p');
-        const span = document.createElement('span');
-        span.setAttribute('style', 'font-family: Consolas, D2Coding, monospace; font-size: 10pt; background-color: #f3f4f6');
-        span.textContent = line.replace(/\t/g, '    ').replace(/ /g, '\u00a0') || '\u00a0';
-        p.append(span);
-        box.append(p);
-      }
-      (pre.closest('.fl-code') || pre).replaceWith(box);
-    });
-    return t.innerHTML;
-  }
-  function colorOfMark(m) {
-    const name = (m.className.match(/hl-(\w+)/) || [])[1];
-    const c = name === 'custom' ? (m.getAttribute('style') || '').replace(/.*--hl-rgb:\s*/, '') : (FluoriteSyntax.HL_COLORS[name] || {}).rgb;
-    if (!c) return '#fff59d';
-    const [r, g, b] = c.split(',').map((x) => +x);
-    // 흰 종이 위에서 형광펜처럼 보이게 밝게 섞는다
-    const mix = (v) => Math.round(v * 0.45 + 255 * 0.55).toString(16).padStart(2, '0');
-    return '#' + mix(r) + mix(g) + mix(b);
-  }
   async function exportPDF() {
     if (!native) { printNote(); return; }
     try {
@@ -6441,12 +6414,19 @@
       if (saved) notice('PDF 로 저장했습니다: ' + saved, 5000);
     } catch (e) { notice('PDF 로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
+  // 한글 · Word 문서의 재료: 내보내기용 HTML 과 그 안의 그림
+  async function documentSource(ok) {
+    const name = baseName(current), text = exportText(current);
+    await warmCode(text);
+    return Object.assign({ name }, await docPictures(await exportDiagrams(sanitize(mdExport.render(text, { resolve, embed: renderEmbed })), true), ok));
+  }
+  // Word(.docx): 한글 문서처럼 앱 안에서 바로 만든다 (Windows · Android · 브라우저 모두)
   async function exportDOCX() {
     try {
-      const math = [], name = baseName(current);
-      const html = await htmlDocument({ forWord: true, math });
-      const saved = await native.exportDocx(html, name + '.docx', math);
-      if (saved) notice('Word 문서로 저장했습니다: ' + saved, 5000);
+      const src = await documentSource(['png', 'jpg', 'gif']);
+      const r = FluoriteDocx.build(src.html, { title: src.name, pictures: src.list });
+      saveBinary(src.name + '.docx', r.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        (where) => notice('Word 문서로 저장했습니다' + (where ? ': ' + where : '') + (r.missing ? ' · 그림 ' + r.missing + '개는 읽지 못해 [그림: 이름] 으로 자리만 표시했습니다. Word 에서 넣어 주세요' : ''), 6000));
     } catch (e) { notice('Word 문서로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
   // 한글(.hwpx): 앱 안에서 바로 만든다 (Windows · Android · 브라우저 모두). 수식은 한글 수식 개체로.
@@ -7172,34 +7152,44 @@
         const e = { resolve };
         return { tokens: mdExport.parse(text, e), env: e };
       };
-      const r = FluoriteTex.toLatex(tokens, env, { title: name, embed, macros: FluoriteSyntax.vaultMacroDefs ? FluoriteSyntax.vaultMacroDefs() : null });
-      // 보관함 안의 그림 파일 찾기 (이름만으로도 – Obsidian 과 같게)
-      const found = [];
-      if (r.images.length && vault.readBinary && vault.assets) {
-        for (const img of r.images) {
-          const hit = Array.from(vault.assets.keys()).find((p) => p.split('/').pop().toLowerCase() === img.toLowerCase());
-          if (!hit) continue;
-          const data = await vault.readBinary(hit);
-          if (data) found.push({ name: img, data });
+      const urls = [];
+      (function walk(list) { for (const t of list || []) { if (t.type === 'image') urls.push(t.attrGet('src') || ''); else if (/^html_/.test(t.type)) t.content.replace(/<img\b[^>]*?\ssrc\s*=\s*["']?(https?:[^"'\s>]+)/gi, (m, u) => urls.push(u)); walk(t.children); } })(tokens);
+      const web = await webPictures(urls.filter((u) => /^https?:/i.test(u)));
+      const scope = FluoriteSyntax.calcScope(exportText(current));
+      const r = FluoriteTex.toLatex(tokens, env, { title: name, find: findAsset, web: (u) => web.has(u), embed, captions: settings.imageCaption !== false, breaks: !!settings.breaks, macros: FluoriteSyntax.vaultMacroDefs ? FluoriteSyntax.vaultMacroDefs() : null,
+        answer: settings.mathCalc === false ? null : (tex) => FluoriteSyntax.calcSuffix(tex, scope), pu: FluoriteHwp.puToLatex });
+      // 글에서 부르는 그림: 보관함의 파일은 LaTeX 가 여는 형식으로, 다이어그램 · 함수 그래프는 그려서
+      const found = [], missing = [];
+      let tex = r.tex;
+      for (const f of r.files) {
+        let src = f.src && (/^data:/i.test(f.src) ? f.src : findAsset(f.src)), w = 0;
+        if (f.fence) {
+          const img = (/<img\b[^>]*>/.exec(await exportDiagrams(sanitize(mdExport.render(f.fence)), true)) || [''])[0];
+          src = (/\ssrc="(data:image\/png[^"]+)"/.exec(img) || [])[1]; w = +(/\swidth="(\d+)"/.exec(img) || [])[1] || 0;
         }
+        const pdf = src && /\.pdf$/i.test(src), data = pdf ? await vault.readBinary(src).catch(() => null) : null;
+        const pic = pdf ? data && { data } : f.src && web.has(f.src) ? await docPicture(web.get(f.src).data, web.get(f.src).type, ['png', 'jpg']).catch(() => null) : src && await loadDocPicture(src, ['png', 'jpg']);
+        if (!pic) { missing.push(f.name); continue; }
+        found.push({ name: f.name, data: pic.data });
+        // 크기를 적지 않은 그림은 화면에서와 같은 크기로 (1px = 1/96 인치)
+        w = w || pic.w;
+        if (w) tex = tex.split('[max width=').map((part, i) => (i && part.slice(part.indexOf(']') + 1).startsWith('{' + f.name + '}') ? '[width=' + Math.round(w * 7.5) / 10 + 'bp, max width=' : i ? '[max width=' : '') + part).join('');
       }
       if (!found.length) {
-        download(name + '.tex', r.tex, 'application/x-tex;charset=utf-8');
-        if (r.images.length) notice('그림 ' + r.images.length + '개는 Overleaf 에 따로 올려 주세요: ' + r.images.join(', '), 7000);
+        download(name + '.tex', tex, 'application/x-tex;charset=utf-8');
+        if (missing.length) notice('그림 ' + missing.length + '개는 Overleaf 에 따로 올려 주세요: ' + missing.join(', '), 7000);
         return;
       }
-      const entries = [{ name: 'main.tex', data: r.tex }].concat(found);
-      saveBinary(name + ' (LaTeX).zip', FluoriteHwp.zip(entries), 'application/zip', (where) => notice('LaTeX 파일과 그림 ' + found.length + '개를 묶어 저장했습니다' + (where ? ': ' + where : '') + '. Overleaf → New Project → Upload Project 로 올리고 Compiler 를 XeLaTeX 로 고르세요.', 8000));
+      const entries = [{ name: 'main.tex', data: tex }].concat(found);
+      saveBinary(name + ' (LaTeX).zip', FluoriteHwp.zip(entries), 'application/zip', (where) => notice('LaTeX 파일과 그림 ' + found.length + '개를 묶어 저장했습니다' + (where ? ': ' + where : '') + '. Overleaf → New Project → Upload Project 로 올리고 Compiler 를 XeLaTeX 로 고르세요.' + (missing.length ? ' 찾지 못한 그림 ' + missing.length + '개는 따로 올려 주세요: ' + missing.join(', ') : ''), 8000));
     } catch (e) { notice('LaTeX 로 저장하지 못했습니다: ' + errText(e), 6000); }
   }
   async function exportHWPX() {
     try {
-      const name = baseName(current), text = exportText(current);
-      await warmCode(text);
-      const body = await exportDiagrams(sanitize(mdExport.render(text, { resolve, embed: renderEmbed })), true);
-      const r = FluoriteHwp.build(body, { title: name });
+      const { name, html, list } = await documentSource(['png', 'jpg', 'gif', 'bmp']);
+      const r = FluoriteHwp.build(html, { title: name, pictures: list });
       const extra = (r.failed.length ? ' · 수식 ' + r.failed.length + '개는 한글 수식으로 바꾸지 못해 LaTeX 글자로 넣었습니다' : '') +
-        (r.pictures ? ' · 그림 ' + r.pictures + '개는 [그림: 이름] 으로 자리만 표시했습니다. 한글에서 넣어 주세요' : '');
+        (r.missing ? ' · 그림 ' + r.missing + '개는 읽지 못해 [그림: 이름] 으로 자리만 표시했습니다. 한글에서 넣어 주세요' : '');
       saveBinary(name + '.hwpx', r.bytes, 'application/hwp+zip', (where) => notice('한글 문서로 저장했습니다' + (where ? ': ' + where : '') + extra, 6000));
     } catch (e) { notice('한글 문서로 저장하지 못했습니다: ' + errText(e), 6000); }
   }

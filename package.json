@@ -110,7 +110,6 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "html-to-docx": "1.8.0",
     "markdown-it-footnote": "4.0.0"
   }
 }

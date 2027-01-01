@@ -70,22 +70,6 @@ async function askSavePath(win, name) {
   });
   return res.canceled || !res.filePath ? null : res.filePath;
 }
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp' };
-async function inlineFileImages(html) {
-  const jobs = [];
-  html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => { jobs.push(url); return m; });
-  const map = new Map();
-  for (const url of jobs) {
-    try {
-      const file = require('url').fileURLToPath(url);
-      const ext = path.extname(file).slice(1).toLowerCase();
-      if (!MIME[ext]) continue;
-      map.set(url, 'data:' + MIME[ext] + ';base64,' + (await fsp.readFile(file)).toString('base64'));
-    } catch (err) { /* 못 읽은 그림은 그대로 */ }
-  }
-  return html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => (map.has(url) ? 'src="' + map.get(url) + '"' : m));
-}
-
 /* ---------------- IPC ---------------- */
 function registerIpc() {
   ipcMain.handle('vault:initial', async () => {
@@ -279,29 +263,16 @@ function registerIpc() {
     return target;
   });
 
-  // Word(.docx) 로 저장
-  ipcMain.handle('export-docx', async (e, html, name, math) => {
-    const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
-    if (!target) return null;
-    // 보관함 그림(file://)은 문서 안에 넣을 수 있게 data URI 로
-    const inlined = await inlineFileImages(html);
-    const htmlToDocx = require('html-to-docx');
-    const make = (h) => htmlToDocx(h, null, {
-      title: path.basename(name, '.docx'), creator: 'Fluorite', lang: 'ko-KR',
-      font: 'Malgun Gothic', fontSize: 22, table: { row: { cantSplit: true } }, footer: false, pageNumber: false
-    });
-    let buf = await make(inlined);
-    // 수식: 자리표시 ⟦M번호⟧ 를 Word 수식(OMML)으로. 실패하면 LaTeX 글자로 다시 만든다
-    if (Array.isArray(math) && math.length) {
-      try {
-        buf = require('./docx-math').injectMath(buf, math.map((m) => m.omml));
-      } catch (err) {
-        const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        buf = await make(inlined.replace(/⟦M(\d+)⟧/g, (m0, n) => (math[+n] ? '<code>' + esc(math[+n].tex) + '</code>' : m0)));
-      }
-    }
-    await fsp.writeFile(target, buf);
-    return target;
+  // 내보낼 문서에 넣을 인터넷 그림 – 화면에서는 다른 사이트의 파일을 읽을 수 없다
+  ipcMain.handle('picture:fetch', async (e, url) => {
+    if (!/^https?:\/\//i.test(String(url))) return null;
+    try {
+      const res = await require('electron').net.fetch(String(url), { signal: AbortSignal.timeout(8000) });
+      const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!res.ok || !/^image\//.test(type) || +res.headers.get('content-length') > 40e6) return null;
+      const data = Buffer.from(await res.arrayBuffer());
+      return data.length && data.length < 40e6 ? { data: new Uint8Array(data), type } : null;
+    } catch (err) { return null; }          // 인터넷이 끊겼거나 없는 그림
   });
 
   ipcMain.on('titlebar', (e, colors) => {

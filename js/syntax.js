@@ -1207,9 +1207,15 @@
       if (lang === 'mermaid') {
         return '<div class="fl-mermaid"' + at + '><pre class="fl-mermaid-src">' + md.utils.escapeHtml(t.content) + '</pre></div>\n';
       }
-      if (TIMETABLE_LANGS[lang]) return timetable(md, t.content, at, env);
+      if (TIMETABLE_LANGS[lang]) return timetable(md, t.meta && t.meta.timetable || readTimetable(md, t.content, env), at, env);
       return prev ? prev(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
     };
+    // 시간표 칸은 글을 읽을 때 함께 읽는다: 그리면서 읽으면 칸마다 노트의 각주 목록이 붙고, 칸에서만 부른 각주는 목록에서 빠진다
+    md.core.ruler.after('inline', 'fl_timetable', function (state) {
+      state.tokens.forEach(function (t) {
+        if (t.type === 'fence' && TIMETABLE_LANGS[(t.info ? md.utils.unescapeAll(t.info).trim() : '').split(/\s+/)[0].toLowerCase()]) t.meta = { timetable: readTimetable(md, t.content, state.env) };
+      });
+    });
   }
 
   /* ------------------------------------------------------------------
@@ -1235,12 +1241,18 @@
     });
     return { days: days || ['월', '화', '수', '목', '금'], rows: rows };
   }
+  // 칸의 글을 인라인 토큰으로 (kids: 칸마다 토큰들, 가로로 한 칸이면 그 줄의 토큰들)
+  function readTimetable(md, src, env) {
+    var tt = parseTimetable(src), kids = function (s) { return s ? md.parseInline(s, env)[0].children : []; };
+    tt.rows.forEach(function (r) { r.kids = r.cells ? tt.days.map(function (d, i) { return kids(r.cells[i]); }) : kids(r.label); });
+    return tt;
+  }
   // 과목 이름 (링크는 보이는 글, 서식 기호는 빼고) – 같은 과목은 같은 색
   function ttKey(name) {
     return name.replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, function (m0, a, b) { return b || a; }).replace(/[*_=~`]/g, '').trim();
   }
-  function timetable(md, src, at, env) {
-    var tt = parseTimetable(src), esc = md.utils.escapeHtml;
+  function timetable(md, tt, at, env) {
+    var esc = md.utils.escapeHtml;
     var now = new Date(), today = -1;
     if (!(env && env.embedded) && !(env && env.export)) {
       tt.days.forEach(function (d, i) {
@@ -1248,7 +1260,7 @@
         if (k === WEEK[now.getDay()] || k === WEEK[now.getDay()] + '요일' || k.slice(0, 3) === WEEK_EN[now.getDay()]) today = i;
       });
     }
-    var inl = function (s) { return s ? md.renderInline(s, env) : ''; };
+    var inl = function (kids) { return md.renderer.renderInline(kids, md.options, env || {}); };
     // 처음 나온 순서대로 색을 준다 (과목이 10개 이하면 겹치지 않는다)
     var colors = {}, nColor = 0;
     var ttColor = function (c) { var k = ttKey(c); if (!colors[k]) colors[k] = TT_COLORS[nColor++ % TT_COLORS.length]; return colors[k]; };
@@ -1256,12 +1268,12 @@
     tt.days.forEach(function (d, i) { out += '<th' + (i === today ? ' class="is-today"' : '') + '>' + esc(d) + '</th>'; });
     out += '</tr></thead><tbody>';
     tt.rows.forEach(function (r) {
-      if (!r.cells) { out += '<tr class="fl-tt-break"><th></th><td colspan="' + tt.days.length + '">' + inl(r.label) + '</td></tr>'; return; }
+      if (!r.cells) { out += '<tr class="fl-tt-break"><th></th><td colspan="' + tt.days.length + '">' + inl(r.kids) + '</td></tr>'; return; }
       var lm = /^(.*?)\s*(\d{1,2}:\d{2}(?:\s*[~\-–]\s*\d{1,2}:\d{2})?)$/.exec(r.label);
       out += '<tr><th>' + (lm ? esc(lm[1]) + '<small>' + esc(lm[2]) + '</small>' : esc(r.label)) + '</th>';
       for (var i = 0; i < tt.days.length; i++) {
         var c = r.cells[i] || '';
-        out += '<td' + (c ? ' style="--tt-color:' + ttColor(c) + '"' : '') + (i === today ? ' class="is-today"' : '') + '>' + inl(c) + '</td>';
+        out += '<td' + (c ? ' style="--tt-color:' + ttColor(c) + '"' : '') + (i === today ? ' class="is-today"' : '') + '>' + inl(r.kids[i]) + '</td>';
       }
       out += '</tr>';
     });

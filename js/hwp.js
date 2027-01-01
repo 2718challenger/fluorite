@@ -10,7 +10,7 @@
  *     python-hwpx 의 equation/measure.py (Apache-2.0, airmang) 를 줄여 옮겼다.
  *  3. build(html)       내보내기용 HTML(읽기 보기와 같은 것)을 한글 문서(.hwpx) 바이트로 만든다.
  *     제목 · 문단 · 굵게/기울임/밑줄/취소선 · 형광펜 · 인라인 코드 · 목록 · 할 일 · 인용 · 콜아웃 ·
- *     코드 블록 · 표 · 가로줄 · 수식(한글 수식 개체). 그림은 [그림: 설명] 글자로 남긴다.
+ *     코드 블록 · 표 · 가로줄 · 수식(한글 수식 개체) · 그림(opts.pictures 로 받은 것. 못 읽은 그림은 [그림: 설명] 글자로 남긴다).
  * ========================================================================== */
 (function (root) {
   'use strict';
@@ -92,10 +92,13 @@
     return out.join(' ');
   }
   function puToLatex(src) {
-    var m = /^\s*([-+]?[\d.,]+(?:\s*[eE][-+]?\d+)?)\s*(.*)$/.exec(String(src));
+    // 6.02e23 mol-1 → 6.02 × 10^23 mol^-1, kJ*mol^-1 → kJ·mol^-1 (KaTeX 가 그리는 것과 같게)
+    var m = /^\s*(?:([-+]?[\d.,]*\d)(?:\s*[eE]([-+]?\d+))?(?![A-Za-z\d])|(?=[A-Za-zµμΩ°%]))\s*(.*)$/.exec(String(src));
     if (!m) return '\\text{' + src + '}';
-    var unit = m[2].trim();
-    return m[1].replace(/\s+/g, '') + (unit ? '\\,\\mathrm{' + unit.replace(/\^\{?(-?\d+)\}?/g, '^{$1}').replace(/\s+/g, '\\,') + '}' : '');
+    var unit = m[3].trim(), num = (m[1] || '') + (m[2] ? '\\times 10^{' + m[2].replace('+', '') + '}' : '');
+    unit = unit.replace(/([A-Za-zµμΩ°])\^?\{?([-+]?\d+)\}?/g, '$1^{$2}').replace(/\s*[*.]\s*/g, '\\cdot ').replace(/\s+(?![^{]*\})/g, function (sp, at, all) { return /\\cdot$/.test(all.slice(0, at)) ? sp : '\\,'; })
+      .replace(/[µμ]/g, '\\mu ').replace(/Ω/g, '\\Omega ').replace(/°/g, '{}^{\\circ}').replace(/%/g, '\\%');
+    return num + (unit ? (num ? '\\,' : '') + '\\mathrm{' + unit + '}' : '');
   }
   // 수식 안의 \ce{…}, \pu{…} 를 풀어 쓴다 (중괄호 짝을 맞춰 읽는다)
   function expandChem(tex) {
@@ -515,6 +518,7 @@
   var NS = 'xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hhs="http://www.hancom.co.kr/hwpml/2011/history" xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:ooxmlchart="http://www.hancom.co.kr/hwpml/2016/ooxmlchart" xmlns:hwpunitchar="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar" xmlns:epub="http://www.idpf.org/2007/ops" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"';
   var XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>';
   var TEXT_WIDTH = 42520;          // A4 에서 왼쪽 · 오른쪽 여백 30mm 를 뺀 너비 (HWPUNIT, 1pt = 100)
+  var PAGE_HEIGHT = 61000;         // 그림의 가장 큰 높이 – 위아래 여백을 뺀 높이(65762)에서 설명 줄 자리를 남긴다
   var FONT_DOTUM = 0, FONT_BATANG = 1, FONT_MONO = 2;
   var LANGS = ['hangul', 'latin', 'hanja', 'japanese', 'other', 'symbol', 'user'];
 
@@ -545,11 +549,42 @@
   ];
   var BF = { code: 3, cell: 4, head: 5, quote: 6, hr: 7, table: 8 };
 
-  function Doc() {
+  // 그림 파일의 종류와 크기 (한글이 여는 PNG · JPG · GIF · BMP 만, 그 밖은 null)
+  //   turned: 돌려 찍은 사진(EXIF 방향) – 브라우저는 바로 세워 보여 주지만 한글 · LaTeX 는 누운 채로 넣는다
+  function pictureInfo(b) {
+    var v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = b.length, r = null;
+    var is = function (at, t) { for (var i = 0; i < t.length; i++) if (b[at + i] !== t.charCodeAt(i)) return false; return true; };
+    try {
+      if (b[0] === 0x89 && is(1, 'PNG')) r = { ext: 'png', w: v.getUint32(16), h: v.getUint32(20) };
+      else if (is(0, 'GIF8')) r = { ext: 'gif', w: v.getUint16(6, true), h: v.getUint16(8, true) };
+      else if (is(0, 'BM')) r = { ext: 'bmp', w: Math.abs(v.getInt32(18, true)), h: Math.abs(v.getInt32(22, true)) };
+      else if (b[0] === 0xFF && b[1] === 0xD8) {
+        var turned = false;
+        for (var p = 2; p + 9 < n && b[p] === 0xFF;) {
+          var m = b[p + 1];
+          if (m === 0xFF) { p++; continue; }
+          if (m === 0xE1 && is(p + 4, 'Exif')) turned = exifTurn(v, p + 10) > 1;
+          if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) { r = { ext: 'jpg', w: v.getUint16(p + 7), h: v.getUint16(p + 5), turned: turned }; break; }
+          p += 2 + v.getUint16(p + 2);
+        }
+      }
+    } catch (e) { r = null; }          // 잘린 파일
+    return r && r.w > 0 && r.h > 0 ? r : null;
+  }
+  function exifTurn(v, at) {
+    try {
+      var le = v.getUint8(at) === 0x49, ifd = at + v.getUint32(at + 4, le);
+      for (var i = v.getUint16(ifd, le), e = ifd + 2; i-- > 0; e += 12) if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le);
+    } catch (err) { /* 읽을 수 없는 EXIF */ }
+    return 1;
+  }
+
+  function Doc(pictures) {
+    this.sources = pictures || []; this.bin = []; this.binOf = {};
     this.charPrs = []; this.charKeys = {};
     this.paraPrs = []; this.paraKeys = {};
     this.pid = 1000; this.oid = 1; this.z = 0;
-    this.stats = { equations: 0, pictures: 0, failed: [] };
+    this.stats = { equations: 0, pictures: 0, missing: 0, failed: [] };
   }
   Doc.prototype.charPr = function (f) {
     var key = JSON.stringify(f);
@@ -597,6 +632,34 @@
       '<hp:sz width="' + sz.width + '" widthRelTo="ABSOLUTE" height="' + sz.height + '" heightRelTo="ABSOLUTE" protect="0"/>' +
       '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
       '<hp:outMargin left="56" right="56" top="0" bottom="0"/><hp:shapeComment>수식입니다.</hp:shapeComment><hp:script>' + xmlEsc(script) + '</hp:script></hp:equation>';
+  };
+  // <img data-pic="번호" width height> → 문서에 넣을 그림과 크기(px). 같은 그림은 한 번만 넣는다
+  Doc.prototype.picture = function (el) {
+    var key = el.getAttribute('data-pic'), src = key != null && this.sources[+key];
+    if (!src) return null;
+    if (!this.binOf[key]) { this.binOf[key] = 'image' + (this.bin.length + 1); this.bin.push({ id: this.binOf[key], ext: src.ext, data: src.data }); }
+    var w = parseFloat(el.getAttribute('width')), h = parseFloat(el.getAttribute('height'));
+    if (!(w > 0)) w = h > 0 ? h * src.w / src.h : src.w;
+    if (!(h > 0)) h = w * src.h / src.w;
+    return { id: this.binOf[key], w: w, h: h };
+  };
+  // 그림 개체 (글자처럼). 한글이 저장한 문서의 차례와 값을 따른다. room: 넣을 수 있는 너비 – 넘치면 비율대로 줄인다
+  Doc.prototype.pictureXml = function (pic, room) {
+    var w = pic.w * 75, h = pic.h * 75, k = Math.min(1, Math.max(room, 1500) / w, PAGE_HEIGHT / h);      // 1px = 1/96 인치 = 75 HWPUNIT
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
+    var id = this.oid++, size = 'width="' + w + '" height="' + h + '"';
+    var matrix = function (t) { return '<hc:' + t + ' e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>'; };
+    this.stats.pictures++;
+    return '<hp:pic id="' + id + '" zOrder="' + (this.z++) + '" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="' + id + '" reverse="0">' +
+      '<hp:offset x="0" y="0"/><hp:orgSz ' + size + '/><hp:curSz ' + size + '/><hp:flip horizontal="0" vertical="0"/>' +
+      '<hp:rotationInfo angle="0" centerX="' + Math.floor(w / 2) + '" centerY="' + Math.floor(h / 2) + '" rotateimage="1"/>' +
+      '<hp:renderingInfo>' + matrix('transMatrix') + matrix('scaMatrix') + matrix('rotMatrix') + '</hp:renderingInfo>' +
+      '<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="' + w + '" y="0"/><hc:pt2 x="' + w + '" y="' + h + '"/><hc:pt3 x="0" y="' + h + '"/></hp:imgRect>' +
+      '<hp:imgClip left="0" right="' + w + '" top="0" bottom="' + h + '"/><hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
+      '<hp:imgDim dimwidth="' + w + '" dimheight="' + h + '"/><hc:img binaryItemIDRef="' + pic.id + '" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:effects/>' +
+      '<hp:sz width="' + w + '" widthRelTo="ABSOLUTE" height="' + h + '" heightRelTo="ABSOLUTE" protect="0"/>' +
+      '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+      '<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:shapeComment>그림입니다.</hp:shapeComment></hp:pic>';
   };
   Doc.prototype.header = function (skel) {
     var h = skel.header;
@@ -649,7 +712,18 @@
       }
       if (tag === 'BR') { this.buf.push({ t: 'br' }); return; }
       if (tag === 'AUDIO' || tag === 'VIDEO') { var mt = (el.getAttribute('title') || '').split('/').pop(); this.buf.push({ t: 'text', s: '[' + (tag === 'AUDIO' ? '소리' : '영상') + (mt ? ': ' + mt : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
-      if (tag === 'IMG') { this.doc.stats.pictures++; this.buf.push({ t: 'text', s: '[그림' + (el.getAttribute('alt') ? ': ' + el.getAttribute('alt') : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) }); return; }
+      // 설명이 달린 그림은 가운데에, 설명은 그 아랫줄에
+      if (cls.contains('fl-figure')) {
+        var im = el.querySelector('img'), cap = el.querySelector('.fl-figcaption'), fp = im && this.doc.picture(im);
+        if (fp) { this.buf.push({ t: 'pic', pic: fp, own: true, cap: cap ? cap.textContent.trim() : '', f: f }); return; }
+      }
+      if (tag === 'IMG') {
+        var pic = this.doc.picture(el), alt = el.getAttribute('alt');
+        if (pic) { this.buf.push({ t: 'pic', pic: pic, f: f }); return; }
+        this.doc.stats.missing++;
+        this.buf.push({ t: 'text', s: '[그림' + (alt ? ': ' + alt : '') + ']', f: this.fmtWith(f, { color: '#6B7280' }) });
+        return;
+      }
       if (tag === 'INPUT' && el.type === 'checkbox') { this.buf.push({ t: 'text', s: el.checked ? '☑ ' : '☐ ', f: f }); return; }
       var g = f;
       if (tag === 'STRONG' || tag === 'B') g = this.fmtWith(f, { b: 1 });
@@ -684,20 +758,36 @@
     flush: function (ctx) {
       var items = this.buf; this.buf = [];
       var parts = [], cur = [];
-      items.forEach(function (it) { if (it.t === 'eq' && it.display) { parts.push(cur); parts.push([it]); cur = []; } else cur.push(it); });
+      items.forEach(function (it) { if (it.own || it.t === 'eq' && it.display) { parts.push(cur); parts.push([it]); cur = []; } else cur.push(it); });
       parts.push(cur);
       var self = this;
-      parts.forEach(function (p) {
+      // 줄바꿈 앞뒤의 빈칸은 화면에서처럼 없앤다 (<br> 뒤의 줄 끝이 빈칸이 되어 둘째 줄이 한 칸 밀려 있었다)
+      var trim = function (p, k, step) { for (k += step; p[k] && p[k].t === 'text'; k += step) { p[k].s = p[k].s.replace(step > 0 ? /^ +/ : / +$/, ''); if (p[k].s) break; } };
+      parts.forEach(function (p, at) {
+        if (!ctx.pre) p.forEach(function (it, k) { if (it.t === 'br') { trim(p, k, 1); trim(p, k, -1); } });
+        p = p.filter(function (it) { return it.t !== 'text' || it.s; });
+        // 따로 문단이 된 수식 · 그림 옆의 줄바꿈은 빈 줄이 되므로 뺀다
+        while (at > 0 && p.length && p[0].t === 'br') p.shift();
+        while (at < parts.length - 1 && p.length && p[p.length - 1].t === 'br') p.pop();
         // 앞뒤 빈칸 정리
         while (p.length && p[0].t === 'text' && !ctx.pre && !(p[0].s = p[0].s.replace(/^ +/, ''))) p.shift();
         while (p.length && p[p.length - 1].t === 'text' && !ctx.pre && !(p[p.length - 1].s = p[p.length - 1].s.replace(/ +$/, ''))) p.pop();
         if (!p.length) return;
+        if (p[0].own) { self.figure(ctx, p[0]); return; }
         var display = p.length === 1 && p[0].t === 'eq' && p[0].display;
         self.para(ctx, p, display);
       });
     },
+    figure: function (ctx, it) {
+      // 목록 안에서는 글머리와 떨어지지 않게 왼쪽에
+      var cp = ctx.para || {}, look = function (next, line) { return { align: ctx.level ? 'LEFT' : 'CENTER', left: ctx.left, next: next, line: line, keep: next < 400 ? 1 : 0, border: cp.border, connect: cp.connect, bl: cp.bl }; };
+      var cf = this.fmtWith(ctx.fmt, { size: 900, color: '#4B5563' }), pc = this.child(ctx, { para: look(it.cap ? 100 : 400, ctx.line) });
+      if (ctx.prefix && cp.intent) pc.para.intent = cp.intent;
+      this.para(pc, [it]); ctx.prefix = null;
+      if (it.cap) this.para(this.child(ctx, { prefix: null, fmt: cf, para: look(400, 140) }), [{ t: 'text', s: it.cap, f: cf }]);
+    },
     para: function (ctx, items, display) {
-      var doc = this.doc;
+      var doc = this.doc, room = (ctx.width || TEXT_WIDTH) - ctx.left;
       var cp = ctx.para || {};
       var pp = display ? doc.paraPr({ align: 'CENTER', left: ctx.left, prev: 200, next: 400, line: ctx.line, border: cp.border, connect: cp.connect, bl: cp.bl }) : doc.paraPr(ctx.para || { left: ctx.left, next: 400, line: 160 });
       var runs = [];
@@ -713,6 +803,9 @@
         } else if (it.t === 'br') {
           if (last == null) last = doc.charPr(ctx.fmt);
           text += '<hp:lineBreak/>';
+        } else if (it.t === 'pic') {
+          close();
+          xml += '<hp:run charPrIDRef="' + doc.charPr(it.f || ctx.fmt) + '">' + doc.pictureXml(it.pic, room) + '<hp:t/></hp:run>';
         } else if (it.t === 'eq') {
           var f = it.f || ctx.fmt, eq = doc.equation(it.tex, it.display, f.size || 1000, f.color);
           if (eq) { close(); xml += '<hp:run charPrIDRef="' + doc.charPr(f) + '">' + eq + '</hp:run>'; } else {
@@ -827,7 +920,7 @@
           var td = tr.children[c], isHead = !!td && td.tagName === 'TH';
           var align = td && (td.getAttribute('style') || '').match(/text-align:\s*(left|center|right)/);
           var sub = new Builder(doc);
-          var cctx = { left: 0, fmt: isHead ? { b: 1, size: 950 } : { size: 950 }, line: 140,
+          var cctx = { left: 0, width: cw - 1020, fmt: isHead ? { b: 1, size: 950 } : { size: 950 }, line: 140,
             para: { left: 0, next: 0, line: 140, align: align ? align[1].toUpperCase() : (isHead ? 'CENTER' : 'LEFT') } };
           if (td) sub.blocks(td, cctx);
           var ps = sub.paras.length ? sub.paras : [{ pp: doc.paraPr(cctx.para), xml: '<hp:run charPrIDRef="' + doc.charPr(cctx.fmt) + '"><hp:t/></hp:run>' }];
@@ -889,12 +982,12 @@
     return out;
   }
 
-  // html: 내보내기용 HTML 조각, opts: { title }
+  // html: 내보내기용 HTML 조각, opts: { title, pictures: [{ data, ext, w, h }] – <img data-pic="번호"> 가 가리킨다 }
   function build(html, opts) {
     opts = opts || {};
     var skel = root.FluoriteHwpxSkeleton;
     if (!skel) throw new Error('한글 문서 틀(hwpx-skeleton.js)이 없습니다');
-    var doc = new Doc(), b = new Builder(doc);
+    var doc = new Doc(opts.pictures), b = new Builder(doc);
     var tpl = document.createElement('template');
     tpl.innerHTML = html;
     var ctx = { left: 0, fmt: BASE, line: 160, para: { left: 0, next: 400, line: 160 } };
@@ -909,10 +1002,14 @@
     var hpf = skel.hpf.replace('<opf:title/>', '<opf:title>' + xmlEsc(opts.title || '') + '</opf:title>')
       .replace(/synthetic-fixture-author/g, 'Fluorite').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, stamp)
       .replace(/<opf:meta name="date" content="text">[^<]*<\/opf:meta>/, '<opf:meta name="date" content="text">' + stamp + '</opf:meta>');
+    hpf = hpf.replace('<opf:item id="section0"', doc.bin.map(function (x) {
+      return '<opf:item id="' + x.id + '" href="BinData/' + x.id + '.' + x.ext + '" media-type="image/' + (x.ext === 'jpg' ? 'jpeg' : x.ext) + '" isEmbeded="1"/>';
+    }).join('') + '<opf:item id="section0"');
     var bytes = zip([
       { name: 'mimetype', data: 'application/hwp+zip' },
       { name: 'version.xml', data: skel.version },
-      { name: 'Contents/header.xml', data: header },
+      { name: 'Contents/header.xml', data: header }
+    ].concat(doc.bin.map(function (x) { return { name: 'BinData/' + x.id + '.' + x.ext, data: x.data }; }), [
       { name: 'Contents/section0.xml', data: sec },
       { name: 'Preview/PrvText.txt', data: plain },
       { name: 'settings.xml', data: XML_HEAD + '<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="0"/></ha:HWPApplicationSetting>' },
@@ -920,9 +1017,9 @@
       { name: 'Contents/content.hpf', data: hpf },
       { name: 'META-INF/container.xml', data: XML_HEAD + '<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/><ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/><ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/></ocf:rootfiles></ocf:container>' },
       { name: 'META-INF/manifest.xml', data: XML_HEAD + '<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>' }
-    ]);
-    return { bytes: bytes, equations: doc.stats.equations, pictures: doc.stats.pictures, failed: doc.stats.failed };
+    ]));
+    return { bytes: bytes, equations: doc.stats.equations, pictures: doc.stats.pictures, missing: doc.stats.missing, failed: doc.stats.failed };
   }
 
-  root.FluoriteHwp = { latexToHwp: latexToHwp, expandChem: expandChem, measure: measure, build: build, zip: zip, NS: NS };
+  root.FluoriteHwp = { puToLatex: puToLatex, pictureInfo: pictureInfo, latexToHwp: latexToHwp, expandChem: expandChem, measure: measure, build: build, zip: zip, NS: NS };
 })(typeof window !== 'undefined' ? window : this);
