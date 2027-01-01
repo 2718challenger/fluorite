@@ -112,7 +112,10 @@ export function editTable(view, pos, fn) {
   if (fn(t) === false) return false;
   const f = formatTable(t);
   if (view.state.sliceDoc(t.from, t.to) === f.text) return true;
-  view.dispatch({ changes: { from: t.from, to: t.to, insert: f.text }, userEvent: 'input.table' });
+  // 커서가 표 안(원문으로 고치는 중)이면 그 칸에 그대로 둔다
+  const head = view.state.selection.main.head, here = head > t.from && head <= t.to ? tableAt(view.state, head) : null;
+  const last = t.body.length + 1, at = here && t.from + f.cellPos(here.row === 1 ? 0 : Math.min(here.row, last === 1 ? 0 : last), Math.min(here.col, t.cols - 1));
+  view.dispatch({ changes: { from: t.from, to: t.to, insert: f.text }, selection: here ? { anchor: Math.min(at, t.from + f.text.length) } : undefined, userEvent: 'input.table' });
   return true;
 }
 

@@ -7,6 +7,7 @@
 import { WidgetType, EditorView } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
 import { splitRow, editTable } from './table-edit.js';
+import { toggleInline } from './inline-mark.js';
 import * as P from './planner.js';
 
 // Obsidian 표 편집기의 손잡이 · + 막대 아이콘 (Lucide grip · plus)
@@ -664,31 +665,14 @@ class GridState {
       if (c + 1 < cols) this.startEdit(r, c + 1, 'start'); else if (r + 1 < rows) this.startEdit(r + 1, 0, 'start'); else this.leave(1);
     }
   }
-  // 고른 글을 open … close 로 감싼다 (이미 감싸져 있으면 벗긴다). 형광펜 색처럼 여는 · 닫는 기호가 다를 수 있다 (=={red} … ==)
+  // 고른 글을 open … close 로 감싸거나 벗긴다 (편집기와 같은 규칙 – inline-mark.js). 형광펜 색처럼 여는 · 닫는 기호가 다를 수 있다 (=={red} … ==)
   //  range: 칸 밖(색 고르기 창 등)에 다녀오느라 잃은 고른 범위
   wrap(el, open, close = open, range = null) {
     const cr = range || this.caret(el) || { start: el.textContent.length, end: el.textContent.length };
-    const s = el.textContent;
-    const inner = s.slice(cr.start, cr.end);
-    if (s.slice(cr.start - open.length, cr.start) === open && s.slice(cr.end, cr.end + close.length) === close) {
-      el.textContent = s.slice(0, cr.start - open.length) + inner + s.slice(cr.end + close.length);
-      this.setCaret(el, cr.start - open.length, cr.end - open.length);
-    } else if (inner.startsWith(open) && inner.endsWith(close) && inner.length >= open.length + close.length) {
-      const bare = inner.slice(open.length, inner.length - close.length);
-      el.textContent = s.slice(0, cr.start) + bare + s.slice(cr.end);
-      this.setCaret(el, cr.start, cr.start + bare.length);
-    } else {
-      // 다른 색 형광펜이 이미 칠해져 있으면 색만 바꾼다 (=={blue}글== → =={red}글==)
-      const hl = /^==(\{[a-z]+\})?$/.test(open) && /(==(?:\{[a-z]+\})?)$/.exec(s.slice(0, cr.start));
-      if (hl && s.slice(cr.end, cr.end + 2) === '==') {
-        const was = hl[1];
-        el.textContent = s.slice(0, cr.start - was.length) + open + inner + s.slice(cr.end);
-        this.setCaret(el, cr.start - was.length + open.length, cr.end - was.length + open.length);
-      } else {
-        el.textContent = s.slice(0, cr.start) + open + inner + close + s.slice(cr.end);
-        this.setCaret(el, cr.start + open.length, cr.end + open.length);
-      }
-    }
+    const s = el.textContent, r = toggleInline(s, cr.start, cr.end, open, close, { expand: /^(\*\*?|==.*|\+\+|~~|`)$/.test(open) });
+    if (!r) return;
+    el.textContent = s.slice(0, r.from) + r.insert + s.slice(r.to);
+    this.setCaret(el, r.sel[0], r.sel[1]);
     this.commit(el);
   }
   destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); }

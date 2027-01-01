@@ -914,6 +914,7 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .suggestion .s-main { flex: 1; min-width: 0; }
 .suggestion .s-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .suggestion .s-title .s-group { color: var(--text-muted); }
+.suggestion .s-title .s-where { margin-left: 4px; font-size: var(--font-ui-smaller); color: var(--text-faint); }   /* 노트 이름에 붙어 이름의 일부처럼 읽히지 않게 */
 .suggestion .s-note { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal-backdrop.is-wrapping .s-title, .modal-backdrop.is-wrapping .s-note { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.45; }
 .suggestion .s-line { color: var(--text-faint); font-variant-numeric: tabular-nums; margin-right: 2px; }

@@ -3263,7 +3263,7 @@
       items: (q) => {
         const hits = searchVault(q);
         return hits.map((h) => ({
-          html: esc(baseName(h.path)) + (folderOf(h.path) ? ' <span class="s-group">' + esc(folderOf(h.path)) + '</span>' : ''),
+          html: esc(baseName(h.path)) + (folderOf(h.path) ? ' <span class="s-group s-where">' + esc(folderOf(h.path)) + '</span>' : ''),
           note: (h.line != null ? '<span class="s-line">' + (h.line + 1) + '</span> ' : '') + snippetHtml(h.text, h.pq) + (h.more ? ' <span class="s-group">… ' + h.more + '줄 더</span>' : ''),
           icon: h.locked ? 'lock' : 'file',
           keepFocus: touchScreen(),          // 손가락 화면: 창을 닫으며 편집기에 초점을 돌려주면 키보드가 올라와 찾은 곳을 덮는다
@@ -3710,11 +3710,13 @@
 
   /* 태그 – 같은 태그가 있는 노트 목록 */
   // 노트의 태그 (본문 #태그 + 속성 tags). 코드 안은 빼고, 대소문자만 다른 것은 하나로. 값은 처음 나온 표기
+  const HTML_TAG = /<!--[\s\S]*?-->|<[a-z][a-z0-9-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/gi;
   function noteTags(content) {
     const found = new Map();
     const add = (t) => { t = t.replace(/^#/, '').replace(/\/+$/, ''); if (t && !/^\d+$/.test(t) && !found.has(t.toLowerCase())) found.set(t.toLowerCase(), t); };
     const body = content.startsWith('---') ? content.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '') : content;
-    outsideCode(body.replace(/%%[\s\S]*?%%/g, ''), (part) => { const re = /(^|\s)#([\p{L}\p{N}_\/-]+)/gu; let m; while ((m = re.exec(part))) add(m[2]); return part; });
+    // HTML 태그 안의 것은 태그가 아니다 (style="color: #44cf6e" 의 색 값이 태그 목록에 끼던 것)
+    outsideCode(body.replace(/%%[\s\S]*?%%/g, ''), (part) => { part = part.replace(HTML_TAG, ''); const re = /(^|\s)#([\p{L}\p{N}_\/-]+)/gu; let m; while ((m = re.exec(part))) add(m[2]); return part; });
     propTagsOf(content).forEach(add);
     return found;
   }
@@ -6779,6 +6781,7 @@
     const pv = sideEl.querySelector('.side-preview');
     sideEl.querySelector('.side-body').tabIndex = -1;            // 읽기 보기에서도 글쇠로 넘길 수 있게
     pv.addEventListener('click', (e) => previewClick(e, pv, sideState.path, renderSide, sideGo));
+    sideEl.querySelector('.side-body').addEventListener('mousedown', (e) => { if (sideEditor && sideEditor.path) marginDown(e, e.currentTarget, sideEditor); });
     return sideEl;
   }
   // 옆 창 읽기 보기의 링크: 옆 창에서 연다 (Ctrl 은 주 창). [[#제목]] 은 그 노트 안에서
@@ -8285,32 +8288,46 @@
 
   el.editorPane.addEventListener('scroll', syncFromEditor, { passive: true });
   el.previewPane.addEventListener('scroll', syncFromPreview, { passive: true });
-  // 편집기 둘레의 빈 곳을 눌렀을 때: 누른 높이에 맞춰 커서를 둔다
+  // 편집기 둘레의 빈 곳을 눌렀을 때 (주 창 · 옆 창): 누른 높이에 맞춰 커서를 둔다. 그대로 끌면 글이 골라진다
   //  - 제목 높이(위쪽 여백 포함) → 제목 편집
-  //  - 글 옆 여백 → 그 줄
+  //  - 글 옆 여백 · 접는 화살표가 없는 왼쪽 칸 → 그 줄 (여러 줄로 감싼 문단이면 누른 높이의 줄)
   //  - 글 아래 빈 곳 → 글 끝
-  el.editorPane.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !current) return;
-    if (!(e.target === el.editorPane || e.target.classList.contains('sizer'))) return;
+  //  접는 화살표를 누르면 접기만 하고 초점은 글에 그대로 (접고 나서 바로 이어 쓸 수 있게)
+  function marginDown(e, box, E, title) {
+    if (e.button !== 0) return;
+    const cell = e.target.closest('.cm-gutterElement'), gutter = !!e.target.closest('.cm-gutters');
+    if (!(e.target === box || e.target.classList.contains('sizer') || gutter)) return;
     e.preventDefault();
-    const v = editor.view;
-    const content = v.contentDOM.getBoundingClientRect();
-    const title = el.title.getBoundingClientRect();
-    if (e.clientY < content.top) {
-      el.title.focus();
-      const at = e.clientX <= title.left ? 0 : el.title.value.length;
-      el.title.setSelectionRange(at, at);
+    if (cell && cell.querySelector('.cm-fl-fold-marker')) return;
+    const v = E.view, rect = () => v.contentDOM.getBoundingClientRect();
+    if (title && e.clientY < rect().top) {
+      const at = e.clientX <= title.getBoundingClientRect().left ? 0 : title.value.length;
+      title.focus(); title.setSelectionRange(at, at);
       return;
     }
-    editor.focus();
-    let pos = v.state.doc.length;
-    if (e.clientY <= content.bottom) {
-      const x = Math.min(Math.max(e.clientX, content.left + 1), content.right - 1);
-      const hit = v.posAtCoords({ x, y: e.clientY }, false);
-      if (hit != null) pos = v.state.doc.lineAt(hit)[e.clientX < content.left ? 'from' : 'to'];
-    }
-    v.dispatch({ selection: { anchor: pos }, scrollIntoView: false });
-  });
+    const posAt = (x, y) => {
+      const r = rect(), doc = v.state.doc;
+      if (y > r.bottom) return doc.length;
+      if (y < r.top) return 0;
+      const hit = v.posAtCoords({ x: Math.min(Math.max(x, r.left + 1), r.right - 1), y }, false);
+      if (hit == null) return doc.length;
+      if (x >= r.left && x <= r.right) return hit;
+      // 숨은 표시(# · >)까지 그 줄의 맨 앞 · 맨 뒤로. 감싼 문단의 가운데 줄이면 그 줄만
+      const edge = doc.lineAt(hit)[x < r.left ? 'from' : 'to'], c = v.coordsAtPos(edge, x < r.left ? 1 : -1);
+      return !c || (y > c.top - 6 && y < c.bottom + 6) ? edge : hit;
+    };
+    E.focus();
+    const from = posAt(e.clientX, e.clientY), anchor = e.shiftKey ? v.state.selection.main.anchor : from;
+    v.dispatch({ selection: { anchor, head: from }, scrollIntoView: false, userEvent: 'select.pointer' });
+    const move = (ev) => {
+      if (!(ev.buttons & 1)) { stop(); return; }
+      const head = posAt(ev.clientX, ev.clientY);
+      if (head !== v.state.selection.main.head) v.dispatch({ selection: { anchor, head }, scrollIntoView: true, userEvent: 'select.pointer' });
+    };
+    const stop = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', stop); };
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', stop);
+  }
+  el.editorPane.addEventListener('mousedown', (e) => { if (current) marginDown(e, el.editorPane, editor, el.title); });
 
   // 손글씨 그림을 두 번 누르면 다시 그리기 (읽기 보기 · 편집기)
   document.addEventListener('dblclick', (e) => {

@@ -212,7 +212,7 @@ export function fluoriteCompletions(o) {
   // / 명령 (Obsidian 의 슬래시 명령) – 줄 처음이나 띄어쓰기 뒤에서 / 를 치면 명령 목록
   function slash(ctx) {
     if (!o.slashCommands || o.slash === false) return null;
-    const m = ctx.matchBefore(/(?:^|[\s(])\/[^\s\/]*$/);
+    const m = ctx.matchBefore(/(?:^|[\s(])\/(?:[^\s\/][^\/]{0,24})?$/);
     if (!m || inCode(ctx.state, ctx.pos) || inMath(ctx.state, ctx.pos) || nodeChain(ctx.state, ctx.pos).includes('Frontmatter')) return null;
     const at = m.from + m.text.lastIndexOf('/');
     const query = ctx.state.sliceDoc(at + 1, ctx.pos);
@@ -223,7 +223,14 @@ export function fluoriteCompletions(o) {
         o.runCommand(c.id);
       }
     }));
-    const q = query.toLowerCase();
+    const q = query.trim().toLowerCase();
+    // “/할 일” “/제목 2” 처럼 띄어 쓴 이름도 – 대신 이름에 그대로 들어 있을 때만 (“/ 로 나누면” 같은 보통 글에서 목록이 남아 Enter 를 가로채지 않게)
+    const tight = (t) => t.toLowerCase().replace(/\s+/g, '');
+    const fits = /\s/.test(query) ? list.filter((x) => tight(x.label).includes(tight(q))) : null;
+    if (fits) {
+      const opts = fits.map((x, i) => Object.assign(x, { score: (tight(x.label).startsWith(tight(q)) ? 1000 : 0) - i })).sort((a, z) => z.score - a.score);
+      return opts.length ? { from: at + 1, options: opts, filter: false } : null;
+    }
     // 이름이 친 글자로 시작하면 맨 앞, 낱말로 들어 있으면 그다음 (filter: false 이면 편집기가 준 순서 그대로 보이므로 직접 정렬)
     const opts = rank(fuzzy, query, list, (x) => x.label + ' ' + x.kw).map((x, i) => {
       const l = x.label.toLowerCase();
