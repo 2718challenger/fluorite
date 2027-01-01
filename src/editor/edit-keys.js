@@ -6,6 +6,7 @@ import { insertNewlineContinueMarkup, deleteMarkupBackward } from '@codemirror/l
 import { completionStatus } from '@codemirror/autocomplete';
 import { copyLineUp, copyLineDown, insertNewlineAndIndent, deleteCharBackward } from '@codemirror/commands';
 import { QUOTE, cols, partsOf, itemOf, reindent, shiftItems, moveRows, renumber, around } from './list-lines.js';
+import { lazyUnder } from './block-edge.js';
 
 // pos 를 감싼 블록 (이름이 names 가운데 하나인 것)
 function blockAt(state, pos, names) {
@@ -119,15 +120,20 @@ export function itemEnter(view) {
   view.dispatch({ changes: tr.changes.compose(extra), selection: tr.newSelection.map(extra, 1), scrollIntoView: true, userEvent: 'input' });
   return true;
 }
-/** 빈 목록 항목에서 Enter: 하위 항목이면 한 단계 내어 쓰고, 아니면 목록을 끝낸다 (Obsidian 처럼 – 빈 줄과 새 글머리를 또 만들지 않는다) */
+/**
+ * 빈 목록 항목에서 Enter: 하위 항목이면 한 단계 내어 쓰고, 아니면 목록을 끝낸다 (빈 줄과 새 글머리를 또 만들지 않는다).
+ * 윗줄이 항목의 글이면 빈 줄을 하나 두고 나온다 – 바로 아랫줄에 쓴 글은 읽기 보기에서 그 항목에 이어 붙는다
+ */
 export function emptyItemEnter(view) {
   const { state } = view, sel = state.selection.main;
   if (!sel.empty || !single(state) || picking(state)) return false;
   const line = state.doc.lineAt(sel.head), it = itemOf(line.text);
   if (!it || sel.head !== line.to || !/^(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]*)?$/.test(line.text.slice(it.at)) || inRaw(state, line.from + it.at)) return false;
   if (it.ind > 0) return indentLines(-1)(view);
-  const { quote } = partsOf(line.text), keep = quote.trim() ? quote : '';
-  dispatchNumbered(view, { changes: { from: line.from, to: line.to, insert: keep }, selection: { anchor: line.from + keep.length } }, it.num == null ? [] : [{ at: line.number, ind: 0, num: it.num, gone: true }], 'delete');
+  const { doc } = state, { quote, depth } = partsOf(line.text), keep = quote.trim() ? quote : '', next = line.number < doc.lines ? itemOf(doc.line(line.number + 1).text) : null;
+  const gap = line.number > 1 && lazyUnder(state, doc.line(line.number - 1), { depth, ws: '' }) ? keep.trimEnd() + '\n' : '';
+  const tail = gap && next && next.num != null && next.depth === depth ? '\n' + keep.trimEnd() : '';        // 1 이 아닌 번호는 글 바로 아래에서 새 목록을 열지 못한다
+  dispatchNumbered(view, { changes: { from: line.from, to: line.to, insert: gap + keep + tail }, selection: { anchor: line.from + gap.length + keep.length } }, it.num == null ? [] : [{ at: line.number + (gap ? 1 : 0), ind: 0, num: it.num, gone: true }], 'delete');
   return true;
 }
 /** 그 밖의 Enter: 그 줄 · 그 코드가 공백으로 들여 쓰고 있으면 공백으로 이어 간다 (설정이 탭이어도 – 한 덩어리에 탭과 공백이 섞이지 않게) */

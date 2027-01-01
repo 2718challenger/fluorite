@@ -20,30 +20,70 @@ const onlyCursor = (sel) => sel.ranges.length === 1 && sel.main.empty;
 const startsTable = (state, pos) => { const l = state.doc.lineAt(pos); if (l.from !== pos || !l.text.includes('|')) return false; const t = tableOf(state, pos); return !!t && t.top && t.from === pos; };
 const endsTable = (state, pos) => { const l = state.doc.lineAt(pos); if (l.to !== pos || !l.text.includes('|')) return null; const t = tableOf(state, pos); return t && t.top && t.to === pos ? t : null; };
 
-/* ---------- 표 바로 아래 줄에 글을 넣으면 빈 줄을 하나 두고 (행을 이어 치는 | 는 그대로) ---------- */
+/* ---------- 표 · 목록 · 인용의 바로 아래 빈 줄에서 쓰기 시작하면 빈 줄을 하나 두고 (행 · 항목을 이어 치는 | - > 는 그대로) ---------- */
 const DELIM = /^\s*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-// pos 가 표 바로 아래 빈 줄의 끝이면 그 줄의 인용 표시(없으면 ''), 아니면 null
-function underTable(state, pos) {
+/**
+ * 윗줄이 목록 항목 · 인용의 글이고 아랫줄(표시 p = partsOf 의 결과)이 그 안의 줄이 아닌가. 그런 줄에 쓴 글은 윗글에 이어 붙는다 (CommonMark 의 lazy continuation) → 이어 치는 글자를 담은 정규식, 아니면 null
+ */
+export function lazyUnder(state, up, p) {
+  let n = syntaxTree(state).resolveInner(up.to, -1); while (n && n.name !== 'Paragraph' && n.name !== 'Task') n = n.parent;
+  if (!n || n.to !== up.to) return null;
+  let depth = 0, item = false, ordered = false;
+  for (n = n.parent; n; n = n.parent) {
+    if (n.name === 'Blockquote') depth++;
+    if (n.name === 'ListItem' && !depth) { item = true; ordered = ordered || n.parent.name === 'OrderedList'; }
+  }
+  return depth > p.depth ? /^>/ : depth === p.depth && item && !p.ws ? (ordered ? /^[-*+\d]/ : /^[-*+]/) : null;
+}
+// pos 가 그런 빈 줄의 끝이면 { quote: 그 줄의 인용 표시(없으면 ''), more: 이어 치는 글자 }, 아니면 null
+function under(state, pos) {
   const line = state.doc.lineAt(pos), p = partsOf(line.text); if (line.number === 1 || p.body || pos !== line.to) return null;
-  const up = state.doc.line(line.number - 1), q = partsOf(up.text); if (q.depth !== p.depth || q.body[0] !== '|') return null;
-  const t = tableOf(state, up.to);
-  return t && t.to === up.to ? p.quote : null;
+  const up = state.doc.line(line.number - 1), q = partsOf(up.text); if (!q.body) return null;
+  const t = q.depth === p.depth && q.body[0] === '|' && tableOf(state, up.to);
+  if (t && t.to === up.to) return { quote: p.quote, more: /^\|/, table: true };
+  const more = lazyUnder(state, up, p);
+  return more && { quote: p.quote, more };
 }
 // 붙여 넣기 · 명령 · 자동 완성으로 넣은 글
-function belowTable(tr) {
+function below(tr) {
   let n = 0, at = 0, end = 0, now = 0, ins = '';
   tr.changes.iterChanges((fa, ta, fb, tb, text) => { n++; at = fa; end = ta; now = fb; ins = text.sliceString(0, 400); });
-  const [first, second] = ins.split('\n', 2);
-  if (n !== 1 || at !== end || !first.trim() || (/^\s*\|/.test(first) && !(second && DELIM.test(second)))) return tr;
-  const quote = underTable(tr.startState, at);
-  return quote == null ? tr : [tr, { changes: { from: now, insert: '\n' + quote }, sequential: true }];
+  const [first, second] = ins.split('\n', 2); if (n !== 1 || at !== end || !first.trim()) return tr;
+  const u = under(tr.startState, at), on = u && u.more.test(first.trimStart());
+  return !u || (u.table ? on && !(second && DELIM.test(second)) : on || /^\s/.test(first)) ? tr : [tr, { changes: { from: now, insert: '\n' + u.quote }, sequential: true }];
 }
 // 글쇠로 치기 시작하는 글: 누르는 순간에 먼저 빈 줄을 둔다 – 한글은 조합이 시작된 뒤에 글이 옮겨지면 첫 자모가 떨어져 나간다
-function typeBelow(e, view) {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.key === '|' || e.key === ' ' || e.isComposing || view.composing || !(e.key.length === 1 || e.keyCode === 229)) return false;
-  const sel = view.state.selection, quote = onlyCursor(sel) && !view.state.readOnly ? underTable(view.state, sel.main.head) : null;
-  if (quote != null) view.dispatch({ changes: { from: sel.main.head, insert: '\n' + quote }, selection: { anchor: sel.main.head + 1 + quote.length }, scrollIntoView: true, userEvent: 'input.type' });
-  return false;
+//  휴대폰 자판은 지우기까지 모두 keyCode 229 라 어느 글자인지 모른다 → 일단 빈 줄을 두고(made), 이어 치는 글자가 들어오거나 지우기였으면 도로 거둔다
+const SILENT = /^(?:Space|Backspace|Delete|Enter|Tab|Escape|Arrow|Shift|Lang|Convert|NonConvert|Kana|Page|Home|End)/;
+function writing(live) {
+  let made = null;
+  const open = (view, first) => {
+    const { state } = view, sel = state.selection, at = sel.main.head, u = first !== ' ' && onlyCursor(sel) && !state.readOnly && !view.composing ? under(state, at) : null;
+    if (!u || (first && u.more.test(first))) return;
+    view.dispatch({ changes: { from: at, insert: '\n' + u.quote }, selection: { anchor: at + 1 + u.quote.length }, scrollIntoView: true, userEvent: 'input.type' });
+    if (!first) made = { at, to: at + 1 + u.quote.length, more: u.more, doc: view.state.doc };
+  };
+  const back = (view) => {
+    const m = made; made = null;
+    if (m && view.state.doc === m.doc) view.dispatch({ changes: { from: m.at, to: m.to }, selection: { anchor: m.at }, userEvent: 'input.type' });
+  };
+  return {
+    keys: EditorView.domEventHandlers({
+      keydown(e, view) {
+        back(view); if (!live() || e.ctrlKey || e.metaKey || e.altKey) return false;
+        if (e.keyCode !== 229) { if (e.key.length === 1) open(view, e.key); } else if (/^Key/.test(e.code)) open(view, '가'); else if (!SILENT.test(e.code)) open(view, '');
+        return false;
+      },
+      keyup(e, view) { back(view); return false; },
+      blur(e, view) { back(view); return false; }
+    }),
+    // 바로 뒤에 들어온 글이 이어 치는 글자이면 { from, to: 거둘 빈 줄 }
+    undone(tr) {
+      const m = made; if (!m || !tr.docChanged || tr.startState.doc !== m.doc) return null;
+      made = null; let first = null, n = 0; tr.changes.iterChanges((fa, ta, fb, tb, text) => { n++; if (fa === m.to && ta === m.to) first = text.sliceString(0, 1); });
+      return n === 1 && first && !tr.isUserEvent('input.type.compose') && (first === ' ' || m.more.test(first)) ? { from: m.at, to: m.to } : null;
+    }
+  };
 }
 
 /* ---------- 표 앞 · 뒤로 온 커서는 첫 칸 · 마지막 칸으로 ---------- */
@@ -56,10 +96,11 @@ export function enterEdge(view, last) {
   return !!st && (last ? st.startEdit(st.rows() - 1, st.model.cols - 1, 'end') : st.startEdit(0, 0, 'start'));
 }
 /** live(): 라이브 프리뷰인가, grid(): 표를 격자로 그리는가 */
-export const blockEdges = (live, grid) => [
-  EditorView.domEventHandlers({ keydown: (e, view) => live() && typeBelow(e, view) }),
+export const blockEdges = (live, grid, write = writing(live)) => [
+  write.keys,
   EditorState.transactionFilter.of((tr) => {
-    if (tr.docChanged) return live() && tr.isUserEvent('input') && !tr.isUserEvent('input.type.compose') ? belowTable(tr) : tr;
+    const undone = write.undone(tr); if (undone) return [tr, { changes: undone, sequential: true }];
+    if (tr.docChanged) return live() && tr.isUserEvent('input') && !tr.isUserEvent('input.type.compose') ? below(tr) : tr;
     if (!tr.selection || !grid() || !onlyCursor(tr.newSelection)) return tr;
     // 바깥에서 표의 끝으로 온 커서. 글이 바뀐 것이나 표 안에서 움직인 것은 손으로 표를 치는 중이므로 그대로(원문) 둔다
     const head = tr.newSelection.main.head, old = tr.startState.selection.main.head, t = head !== old && endsTable(tr.startState, head);

@@ -1292,7 +1292,7 @@ const url = require('url');
   await setDoc('앞 글\n'); await p.keyboard.type('/표', { delay: 30 }); await p.waitForTimeout(300);
   assert.strictEqual(await p.$eval('.cm-tooltip-autocomplete li', (l) => l.querySelector('.cm-completionLabel').textContent), '표 넣기');
   await p.keyboard.press('Enter'); await p.waitForTimeout(150); await p.keyboard.type('이름');
-  assert.strictEqual(await docNow(), '앞 글\n| 이름 | 열 2 |\n| --- | --- |\n|  |  |\n', '/표 → 표 넣기');
+  assert.strictEqual(await docNow(), '앞 글\n\n| 이름 | 열 2 |\n| --- | --- |\n|  |  |\n', '/표 → 윗글과 빈 줄을 두고 표 넣기');
   await setDoc('https://a.com/b'); await p.keyboard.type('c'); await p.waitForTimeout(200);
   assert.strictEqual(await p.$('.cm-tooltip-autocomplete'), null, '주소 안의 / 는 명령이 아님');
   await setDoc('하나\n둘', 0); await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); fluorite.runCommand('fmt:numbered'); });
