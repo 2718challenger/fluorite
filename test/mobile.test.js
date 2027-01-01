@@ -354,7 +354,14 @@ function fakeCapacitor(opts) {
   assert.ok((await fsGet(p, 'DOCUMENTS:Fluorite/내보내기/Fluorite 문법 안내.md')).includes('Fluorite'));
   const cmds = await p.evaluate(() => fluorite.commands.filter((c) => !c.when || c.when()).map((c) => c.id));
   assert.ok(!cmds.includes('export:pdf') && !cmds.includes('export:print') && !cmds.includes('vault:open-folder'), JSON.stringify(cmds.filter((c) => /export|vault/.test(c))));
-  ok('내보내기 → 문서/Fluorite/내보내기, Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
+  // Word · 한글 문서도 휴대폰에서 만든다 (열어서 글 · 수식 · 표가 든 ZIP 인지), 두 번 저장하면 덮어쓴다
+  for (const [id, ext, part, said] of [['export:docx', 'docx', 'word/document.xml', 'Word 문서로 저장했습니다: '], ['export:hwpx', 'hwpx', 'Contents/section0.xml', '한글 문서로 저장했습니다: '], ['export:docx', 'docx', 'word/document.xml', 'Word 문서로 저장했습니다: ']]) {
+    await p.evaluate((x) => { document.querySelectorAll('.notice').forEach((n) => n.remove()); fluorite.runCommand(x); }, id);
+    await p.waitForFunction((t) => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes(t)), said + '문서/Fluorite/내보내기/Fluorite 문법 안내.' + ext, { timeout: 15000 });
+    const z = Buffer.from(await fsGet(p, 'DOCUMENTS:Fluorite/내보내기/Fluorite 문법 안내.' + ext), 'base64');
+    assert.ok(z.subarray(0, 4).toString('latin1') === 'PK\x03\x04' && z.includes(part) && z.length > 20000, id + ' ' + z.length);
+  }
+  ok('내보내기 → 문서/Fluorite/내보내기 (마크다운 · Word · 한글), Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
 
   // 9-1. 백업은 보관함 바깥(휴대폰의 문서 폴더)에 zip 으로, 새로 깐 앱에서 가져온다. 큰 것은 나누어 쓴다
   {

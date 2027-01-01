@@ -485,7 +485,7 @@
     md.core.ruler.push('fl_source_map', function (state) {
       state.tokens.forEach(function (t) {
         if (t.map && t.nesting === 1 && t.level === 0) t.attrSet('data-line', String(t.map[0]));
-        if (t.map && (t.type === 'fence' || t.type === 'code_block' || t.type === 'hr' || t.type === 'html_block') && t.level === 0) {
+        if (t.map && (t.type === 'fence' || t.type === 'code_block' || t.type === 'hr' || t.type === 'html_block' || t.type === 'fl_math_block') && t.level === 0) {
           t.attrSet('data-line', String(t.map[0]));
         }
       });

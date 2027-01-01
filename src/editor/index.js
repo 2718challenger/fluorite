@@ -1268,6 +1268,7 @@ export function create(opts) {
   const extensions = () => [
     history(),
     soundSelection,
+    placer,
     blockEdges(live, grid),
     drawSelection(),
     dropCursor(),
@@ -1381,6 +1382,34 @@ export function create(opts) {
     })
   ];
 
+  // 자리 맞추기: pos 둘레가 그려지면 diff() 만큼 바깥 상자를 굴린다. 새로 그린 줄의 높이가 어림과 달라 어긋나면 몇 번 더
+  //  (scrollIntoView 에 맡기면 여백을 편집기 높이로 잘라서, 짧은 노트로 돌아올 때 제목이 위로 밀려 있었다)
+  //  그사이 사람이 굴리거나 치거나 다른 곳으로 가라는 명령이 오면 그만둔다
+  let placing = null, placeNo = 0;
+  // 그 자리의 글줄 위쪽 (scrollHandler 안에서는 coordsAtPos 를 부를 수 없어 그 안쪽 함수를 쓴다)
+  const rowTop = (at) => { const pos = Math.min(at, view.state.doc.length), c = view.docView.coordsAt(pos, 1); return c ? c.top : view.lineBlockAt(pos).top + view.documentTop; };
+  const placer = EditorView.scrollHandler.of((v, range) => {
+    const p = placing; placing = null; placeNo++;
+    if (!p || p.pos !== range.head) return false;
+    p.run(placeNo); return true;
+  });
+  function place(pos, scroller, diff, done) {
+    const run = (no) => {
+      const stir = ['wheel', 'touchstart', 'mousedown', 'keydown'], quit = () => { placeNo++; };
+      stir.forEach((t) => document.addEventListener(t, quit, { capture: true, passive: true }));
+      const turn = (n) => {
+        const on = no === placeNo && scroller.clientHeight > 0;
+        if (on) { const d = diff(); if (Math.abs(d) > 0.5) scroller.scrollTop += d; }
+        if (on && n) { requestAnimationFrame(() => turn(n - 1)); return; }
+        stir.forEach((t) => document.removeEventListener(t, quit, { capture: true }));
+        if (on && done) done();
+      };
+      turn(4);
+    };
+    placing = { pos, run };
+    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start' }) });
+  }
+
   const view = new EditorView({ parent: o.parent, dispatchTransactions: dispatchSound, state: EditorState.create({ doc: '', extensions: extensions() }) });
 
   // 상태를 통째로 갈아 끼운다 (노트 바꾸기)
@@ -1388,6 +1417,7 @@ export function create(opts) {
   //   → 노트를 바꾸고 화면을 짚지 않은 채 치면 글자가 사라지거나 엉뚱한 자리에 들어갔고, 자판은 앞 노트의 글을 보고 낱말을 고쳤다
   //   떼면서 치던 글자(조합)를 끝내고, 새 글로 맞춘 다음 다시 붙인다
   const setState = (state) => {
+    placing = null; placeNo++;       // 앞 노트의 자리 맞추기는 그만
     const ec = view.observer && view.observer.editContext, dom = view.contentDOM;
     if (ec) dom.editContext = null;
     view.setState(state);
@@ -1476,16 +1506,10 @@ export function create(opts) {
       view.dispatch({ effects: pairCompartment.reconfigure(pairing()) });
       for (const [p, st] of states) states.set(p, st.update({ effects: pairCompartment.reconfigure(pairing()) }).state);
     },
-    // 줄 번호 (0부터) 기준 스크롤
-    lineAtTop(scroller) {
-      const top = scroller.getBoundingClientRect().top;
-      const block = view.lineBlockAtHeight(Math.max(0, top - view.documentTop));
-      return view.state.doc.lineAt(block.from).number - 1;
-    },
-    lineTop(line, scroller) {
-      const l = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line + 1)));
-      const block = view.lineBlockAt(l.from);
-      return block.top + view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    // 편집기에서 그 줄(0부터)의 위쪽 높이 – 글 맨 위가 0, 줄이 없으면 글의 끝. 편집기를 숨긴 뒤에도 재어 둔 높이로 셈한다
+    heightOf(line) {
+      const d = view.state.doc;
+      return line == null || line >= d.lines ? view.lineBlockAt(d.length).bottom : view.lineBlockAt(d.line(line + 1).from).top;
     },
     scrollToLine(line, select) {
       const l = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line + 1)));
@@ -1495,23 +1519,29 @@ export function create(opts) {
       });
     },
     cursorLine() { return view.state.doc.lineAt(view.state.selection.main.head).number - 1; },
-    // 커서가 화면 위에서 얼마나 떨어져 있는지 기억해 두었다가, 나중에 그 자리에 다시 놓는다.
-    // (픽셀 위치 scrollTop 은 위젯 높이가 바뀌면 엉뚱한 곳을 가리키므로 커서 위치로 맞춘다)
+    // 보던 자리를 글 위치로 기억해 두었다가 나중에 그 자리에 다시 놓는다: 커서가 보이면 커서가 있는 글줄, 아니면 맨 위에 걸린 글줄
+    //  { pos, off: 그 글줄이 창 위에서 떨어진 거리(위로 지나갔으면 음수) – 편집기로 돌아올 때
+    //    h, at: 글 맨 위에서 h 만큼 내려온 곳이 창 위에서 at 만큼 떨어져 있다 – 읽기 화면과 맞출 때 (고치는 표 칸 · 커서 줄, 아니면 창 맨 위)
+    //    line, top: 그 줄(문단 · 표)의 번호와 창 위에서 떨어진 거리 }
+    //  (픽셀 위치 scrollTop 은 못 쓴다 – 안 그린 곳은 어림한 높이라, 노트를 바꿨다 돌아오거나 위젯이 그려지면 엉뚱한 곳을 가리킨다)
     anchor(scroller) {
-      const head = view.state.selection.main.head;
-      const rect = scroller.getBoundingClientRect();
-      const top = view.lineBlockAt(head).top + view.documentTop - rect.top;     // 커서 줄의 위쪽이 창 위에서 떨어진 거리
-      const visible = top > -4 && top < scroller.clientHeight - 24;
-      if (visible) return { pos: head, off: Math.max(0, top), cursor: true };
-      // 커서가 화면 밖이면 보이는 맨 윗줄을 기준으로
-      const block = view.lineBlockAtHeight(Math.max(0, rect.top - view.documentTop));
-      return { pos: block.from, off: Math.max(0, block.top + view.documentTop - rect.top), cursor: false };
+      const rect = scroller.getBoundingClientRect(), head = view.state.selection.main.head;
+      let pos = head;
+      const c = view.coordsAtPos(head), cursor = !!c && c.bottom > rect.top + 4 && c.top < rect.top + scroller.clientHeight - 24;
+      if (!cursor) pos = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 2, y: rect.top + 6 }, false);
+      const block = view.lineBlockAt(pos), y = rowTop(pos), cell = view.contentDOM.querySelector('.cm-fl-tcell.is-editing');
+      const eye = cell ? Math.max(rect.top, cell.getBoundingClientRect().top) : cursor ? y : rect.top;
+      return { pos, off: y - rect.top, h: eye - view.documentTop, at: eye - rect.top, line: view.state.doc.lineAt(block.from).number - 1, top: block.top + view.documentTop - rect.top, cursor };
     },
-    restoreAnchor(a, scroller) {
+    restoreAnchor(a, scroller, done) {
       if (!a) return;
-      const pos = Math.min(a.pos, view.state.doc.length);
-      const off = Math.min(Math.max(0, a.off), Math.max(0, scroller.clientHeight - 48));
-      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: off }) });
+      const pos = Math.min(a.pos, view.state.doc.length), off = Math.min(a.off, Math.max(0, scroller.clientHeight - 48));
+      place(pos, scroller, () => rowTop(pos) - scroller.getBoundingClientRect().top - off, done);
+    },
+    // 읽기 화면에서 보던 곳(spot, app.js 의 previewSpot)을 창 맨 위에
+    showSpot(s, scroller, done) {
+      const h = () => { const a = api.heightOf(s.line); return s.above != null ? a - s.above : a + (api.heightOf(s.next) - a) * s.part; };
+      place(view.state.doc.line(Math.min(view.state.doc.lines, s.line + 1)).from, scroller, () => view.documentTop + h() - scroller.getBoundingClientRect().top, done);
     },
     run(name, ...args) { return commands[name](view, ...args); }
   };

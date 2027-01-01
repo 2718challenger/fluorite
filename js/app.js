@@ -2346,19 +2346,21 @@
    * ------------------------------------------------------------------ */
   function saveScroll() {
     if (!current) return;
-    const old = scrollMemo.get(current) || {};
-    // 편집기가 보이는 동안만 커서 기준 위치를 새로 적는다 (읽기 보기에서는 지난 값을 그대로)
-    const a = editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : old.a;
-    scrollMemo.set(current, { e: el.editorPane.scrollTop, p: el.previewPane.scrollTop, a });
+    // a: 편집기에서 보던 곳, s: 읽기 화면에서 보던 곳 – 보이는 쪽만 적는다. 픽셀 위치(e)는 돌아와서 첫 화면이 번쩍이지 않게 할 때만 쓴다
+    const e = el.editorPane.scrollTop, p = el.previewPane.scrollTop;
+    scrollMemo.set(current, { e, a: editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : null, s: !previewVisible() ? null : p < 4 ? 'top' : previewSpot(p) });
   }
   function restoreScroll(path) {
-    const memo = scrollMemo.get(path);
-    el.editorPane.scrollTop = memo ? memo.e : 0;
-    el.previewPane.scrollTop = memo ? memo.p : 0;
-    // 픽셀 위치는 위젯이 그려지면서 어긋나므로, 커서 위치로 다시 맞춘다
-    if (memo && memo.a && editorVisible()) {
-      const a = memo.a;
-      requestAnimationFrame(() => { if (current === path && editorVisible()) editor.restoreAnchor(a, el.editorPane); });
+    const { e = 0, a = null, s = null } = scrollMemo.get(path) || {};
+    el.editorPane.scrollTop = e;
+    el.previewPane.scrollTop = 0; holding.delete(el.previewPane);
+    // 떠날 때와 다른 보기로 돌아와도 보던 곳이 나온다
+    if (previewVisible() && (s || a) && s !== 'top') holdScroll(el.previewPane, () => (s ? previewTopOf(s) : e < 4 ? 0 : previewTopFor(a.line) - a.top));
+    if (editorVisible() && (a || s)) {
+      requestAnimationFrame(() => {
+        if (current !== path || !editorVisible()) return;
+        if (a) editor.restoreAnchor(a, el.editorPane); else if (s !== 'top') editor.showSpot(s, el.editorPane);
+      });
     }
   }
   function saveTabs() {
@@ -3125,28 +3127,75 @@
     if (!next) return prev.y;
     return prev.y + (next.y - prev.y) * ((line - prev.l) / (next.l - prev.l));
   }
+  /* 두 화면(편집기 · 읽기 화면)의 자리 잇기: 줄 번호가 같은 블록의 위쪽끼리 짝짓고, 블록 안은 비율로 나눈다
+   *   spot { line, next, part } – line 줄 블록과 다음 블록(next, 없으면 글의 끝) 사이의 part(0~1)인 곳
+   *        { line, above }      – 첫 블록(line)보다 위(제목 · 속성): 첫 블록에서 올라간 거리 */
+  const shownBlocks = (root) => previewBlocks(root).filter((b) => b.offsetParent);        // 접힌 제목 아래의 숨은 블록은 높이가 없다
+  const lastUpTo = (n, ok) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ok(m)) lo = m; else hi = m - 1; } return lo; };
+  const partOf = (y, a, z) => (z > a ? Math.min(1, Math.max(0, (y - a) / (z - a))) : 0);
+  function spotAmong(lines, topOf, y) {
+    if (!lines.length) return null;
+    if (y < topOf(0)) return { line: lines[0], above: topOf(0) - y };
+    const i = lastUpTo(lines.length, (m) => topOf(m) <= y + 1), last = i + 1 >= lines.length;
+    return { line: lines[i], next: last ? null : lines[i + 1], part: partOf(y, topOf(i), topOf(i + 1)) };
+  }
+  const previewTops = (list, pane) => {
+    const base = pane.getBoundingClientRect().top - pane.scrollTop;
+    return (i) => (i < list.length ? list[i].getBoundingClientRect().top : list[list.length - 1].getBoundingClientRect().bottom) - base;
+  };
+  // 읽기 화면의 높이 y(스크롤한 만큼 더한 값)인 곳
+  function previewSpot(y = el.previewPane.scrollTop, root = el.preview, pane = el.previewPane) {
+    const list = shownBlocks(root);
+    return spotAmong(list.map((b) => +b.dataset.line), previewTops(list, pane), y);
+  }
+  // 편집기의 높이 h(글 맨 위가 0)인 곳 – 읽기 화면의 블록으로 나눈다
+  function editorSpot(E, h, list = shownBlocks(el.preview)) {
+    const lines = list.map((b) => +b.dataset.line);
+    return spotAmong(lines, (i) => E.heightOf(i < lines.length ? lines[i] : null), h);
+  }
+  function previewTopOf(s, list = shownBlocks(el.preview), pane = el.previewPane) {
+    const topOf = previewTops(list, pane);
+    if (!s || !list.length) return 0;
+    const i = lastUpTo(list.length, (m) => +list[m].dataset.line <= s.line), a = topOf(i);
+    return s.above != null ? a - s.above : a + (topOf(i + 1) - a) * s.part;
+  }
+  // 편집기를 그곳이 창 맨 위에 오게 굴릴 scrollTop
+  function editorTopOf(s, E = editor, pane = el.editorPane) {
+    const a = E.heightOf(s.line), h = s.above != null ? a - s.above : a + (E.heightOf(s.next) - a) * s.part;
+    return Math.max(0, pane.scrollTop + E.view.documentTop + h - pane.getBoundingClientRect().top);
+  }
+  // 읽기 화면을 target() 자리에 둔다. 긴 문서는 화면 밖 블록을 어림한 높이로 두었다가 화면 가까이 오면 실제 높이로 그리므로
+  //  (그림 · 다이어그램도 뒤늦게 그려진다) 몇 번 다시 맞춘다. 그사이 사람이 스크롤하거나 다른 곳으로 가면 그만둔다
+  const holding = new WeakMap();
+  function holdScroll(pane, target, each) {
+    const me = {}, stir = ['wheel', 'touchstart', 'keydown', 'mousedown'], quit = () => { if (holding.get(pane) === me) holding.delete(pane); };
+    holding.set(pane, me);
+    stir.forEach((t) => document.addEventListener(t, quit, { capture: true, passive: true }));
+    const fix = () => {
+      if (holding.get(pane) !== me || !pane.clientHeight) return;
+      const t = Math.max(0, target());
+      if (Math.abs(pane.scrollTop - t) > 1) pane.scrollTop = t;
+      if (each) each();
+    };
+    fix();
+    requestAnimationFrame(() => requestAnimationFrame(fix));
+    [80, 200, 400, 700].forEach((ms) => setTimeout(fix, ms));
+    setTimeout(() => { quit(); stir.forEach((t) => document.removeEventListener(t, quit, { capture: true })); }, 800);
+  }
   let syncLock = '';
   function syncFromEditor() {
     if (settings.mode !== 'split' || syncLock === 'preview' || !previewVisible()) return;
-    const top = el.editorPane.scrollTop;
-    const line = editor.lineAtTop(el.editorPane);
     syncLock = 'editor';
-    el.previewPane.scrollTop = top <= 0 ? 0 : Math.max(0, previewTopFor(line));
+    const pane = el.editorPane, list = shownBlocks(el.preview);
+    el.previewPane.scrollTop = pane.scrollTop <= 0 ? 0 : Math.max(0, previewTopOf(editorSpot(editor, pane.getBoundingClientRect().top - editor.view.documentTop, list), list));
     clearTimeout(syncFromEditor.t);
     syncFromEditor.t = setTimeout(() => { syncLock = ''; }, 80);
   }
   function syncFromPreview() {
     if (settings.mode !== 'split' || syncLock === 'editor') return;
-    const blocks = previewBlocks();
-    const base = el.previewPane.getBoundingClientRect().top - el.previewPane.scrollTop;
-    const top = el.previewPane.scrollTop;
-    let line = 0;
-    for (let i = 0; i < blocks.length; i++) {
-      const y = blocks[i].getBoundingClientRect().top - base;
-      if (y <= top + 2) line = +blocks[i].dataset.line; else break;
-    }
     syncLock = 'preview';
-    el.editorPane.scrollTop = top < 4 ? 0 : editor.lineTop(line, el.editorPane);
+    const spot = el.previewPane.scrollTop < 4 ? null : previewSpot();
+    el.editorPane.scrollTop = spot ? editorTopOf(spot) : 0;
     clearTimeout(syncFromPreview.t);
     syncFromPreview.t = setTimeout(() => { syncLock = ''; }, 80);
   }
@@ -3155,19 +3204,9 @@
     if (previewVisible()) {
       syncLock = 'editor';
       const pane = el.previewPane, target = () => Math.max(0, previewTopFor(line) - 16);
-      if (Math.abs(target() - pane.scrollTop) > pane.clientHeight * 2) {
-        // 멀리 갈 때는 바로 – 긴 문서에서 부드럽게 가면 끝나지 않고, 지나는 동안 그려진 블록의 높이가 바뀌어 다른 곳에 선다.
-        //  화면에 들어온 블록이 실제 높이로 그려지면 자리가 바뀌므로 몇 번 다시 맞춘다
-        //  (긴 문서는 화면 밖 블록을 어림한 높이로 두었다가 화면 가까이 오면 실제 높이로 그리므로 – 조금 뒤에도 몇 번 확인한다. 그사이 사람이 스크롤하면 그만둔다)
-        pane.scrollTop = target();
-        let stop = false;
-        const quit = () => { stop = true; };
-        ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((t) => pane.addEventListener(t, quit, { once: true, passive: true }));
-        const fix = () => { if (stop) return; const t = target(); if (Math.abs(pane.scrollTop - t) > 2) pane.scrollTop = t; };
-        requestAnimationFrame(() => requestAnimationFrame(fix));
-        [80, 200, 400, 700].forEach((ms) => setTimeout(fix, ms));
-        setTimeout(() => ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((t) => pane.removeEventListener(t, quit)), 800);
-      } else pane.scrollTo({ top: target(), behavior: 'smooth' });
+      // 멀리 갈 때는 바로 – 긴 문서에서 부드럽게 가면 끝나지 않고, 지나는 동안 그려진 블록의 높이가 바뀌어 다른 곳에 선다
+      if (Math.abs(target() - pane.scrollTop) > pane.clientHeight * 2) holdScroll(pane, target);
+      else { holding.delete(pane); pane.scrollTo({ top: target(), behavior: 'smooth' }); }
       setTimeout(() => { syncLock = ''; }, 800);
     }
     if (editorVisible()) {
@@ -5504,8 +5543,6 @@
     confirmAsk('“' + baseName(path) + '” 노트를 삭제할까요?', '삭제', () => deletePath(path));
   }
 
-  // 보기 방식을 바꿔도 보던 자리(커서 줄과 화면 위에서의 거리)를 그대로 둔다
-  let modeAnchor = null;       // 편집기를 떠날 때 기억한 자리 { a: 편집기 기준, previewTop: 읽기 화면에 맞춘 scrollTop }
   function previewLineAtTop(root = el.preview, pane = el.previewPane) {
     const blocks = previewBlocks(root);
     const base = pane.getBoundingClientRect().top - pane.scrollTop;
@@ -5517,14 +5554,15 @@
     }
     return line;
   }
+  // 보기 방식을 바꿔도 보던 자리를 그대로 둔다: 커서가 보이면 커서 줄이 같은 높이에, 아니면 맨 위에 보이던 곳이 맨 위에
+  //  그대로 오갔으면 두 자리를 기억했다가 똑같이 되돌린다 { path, a: 편집기에서 떠난 곳, s: 그때 읽기 화면이 선 곳 } (조금씩 밀리지 않게)
+  let modePair = null;
   function setMode(m) {
     if (!current) return;
-    const prev = settings.mode;
-    const leavingEditor = editorVisible() && m === 'read';
-    const wasRead = prev === 'read';
-    const a = editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : null;
-    const readTop = wasRead ? el.previewPane.scrollTop : null;
-    const readLine = wasRead && current && previewVisible() ? previewLineAtTop() : 0;   // 다시 그리기 전에 읽기 화면이 보던 줄
+    const same = settings.mode === m, wasRead = settings.mode === 'read', ePane = el.editorPane, rPane = el.previewPane, doc = () => editor.view.state.doc;
+    const a = editorVisible() && editor.path === current ? editor.anchor(ePane) : null, eTop = ePane.scrollTop;
+    const readTop = wasRead && previewVisible() ? rPane.scrollTop : null, spot = readTop == null || readTop < 4 ? null : previewSpot(readTop);      // 다시 그리기 전에 읽기 화면이 보던 곳
+    const pair = modePair && modePair.path === current ? modePair : null, back = pair && pair.a && readTop != null && (pair.s ? Math.abs(previewTopOf(pair.s) - readTop) : readTop) < 4;
     if (m !== 'read') settings.lastEditMode = m;
     settings.mode = m;
     saveSettings();
@@ -5532,30 +5570,28 @@
     renderPreview();
     renderStatus();
     if (m !== 'read') editor.focus();
-    if (leavingEditor && a) {
-      // 편집 → 읽기: 커서 줄이 같은 높이에 오도록 읽기 화면을 맞춘다
-      const line = editor.view.state.doc.lineAt(a.pos).number - 1;
-      requestAnimationFrame(() => {
-        const top = Math.max(0, previewTopFor(line) - a.off);
-        el.previewPane.scrollTop = top;
-        modeAnchor = { a, path: current, previewTop: el.previewPane.scrollTop };
-      });
-    } else if (wasRead && m !== 'read') {
-      // 읽기 → 편집: 읽기 화면을 건드리지 않았으면 떠날 때 자리 그대로, 스크롤했으면 보던 줄로
-      const same = modeAnchor && modeAnchor.path === current && readTop != null && Math.abs(readTop - modeAnchor.previewTop) < 4;
-      const line = readLine;
-      requestAnimationFrame(() => {
-        if (same) editor.restoreAnchor(modeAnchor.a, el.editorPane);
-        else if (readTop != null && readTop < 4) el.editorPane.scrollTop = 0;
-        else editor.restoreAnchor({ pos: editor.view.state.doc.line(Math.min(editor.view.state.doc.lines, line + 1)).from, off: 0 }, el.editorPane);
-      });
+    if (same) return;
+    modePair = null;
+    if (a && m === 'read') {
+      // 편집 → 읽기. 읽기 화면에서 온 뒤로 글도 자리도 그대로면 그때 읽던 곳으로
+      const s = pair && pair.doc === doc() && Math.abs(pair.eTop - eTop) < 3 ? pair.s : null, from = s || (eTop < 4 ? null : editorSpot(editor, a.h));
+      holdScroll(rPane, () => (!from ? 0 : previewTopOf(from) - (s ? 0 : a.at)), () => { modePair = { path: current, a, s: rPane.scrollTop < 4 ? null : previewSpot() }; });
+    } else if (m !== 'read' && (wasRead || a)) {
+      // 읽기 → 편집 (편집 ↔ 나란히 보기도: 너비가 바뀌어 줄이 다시 나뉜다)
+      const done = () => { if (wasRead) modePair = { path: current, s: spot, eTop: ePane.scrollTop, doc: doc() }; syncLock = ''; syncFromEditor(); };
+      if (!wasRead) editor.restoreAnchor(a, ePane, done);
+      else if (back) editor.restoreAnchor(pair.a, ePane, done);
+      else if (spot) editor.showSpot(spot, ePane, done);
+      else { ePane.scrollTop = 0; done(); }
     }
   }
   function toggleLive() {
+    const a = editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : null;
     settings.livePreview = settings.livePreview === false;
     saveSettings();
     editor.setLivePreview(settings.livePreview);
     if (settings.mode === 'read') setMode(settings.lastEditMode || 'edit');
+    else if (a) editor.restoreAnchor(a, el.editorPane, syncFromEditor);
     renderStatus();
     notice(settings.livePreview ? '라이브 프리뷰' : '소스 모드', 1200);
   }
@@ -6807,14 +6843,14 @@
   function setSideMode(mode) {
     if (!sideState || sideState.mode === mode) return;
     const body = sideEl.querySelector('.side-body'), pv = sideEl.querySelector('.side-preview'), top = body.scrollTop;
-    const line = sideEditor && sideEditor.path ? sideEditor.lineAtTop(body) : previewLineAtTop(pv, body);
+    const a = sideEditor && sideEditor.path ? sideEditor.anchor(body) : null, s = a ? null : previewSpot(top, pv, body);
     sideState.mode = mode; saveSide(); renderSide();
     const editing = !!(sideEditor && sideEditor.path);
     if (!touchScreen()) { if (editing) sideEditor.focus(); else body.focus({ preventScroll: true }); }
     requestAnimationFrame(() => {
       if (top < 4) body.scrollTop = 0;
-      else if (!editing) body.scrollTop = previewTopFor(line, pv, body);
-      else if (sideEditor.path) sideEditor.restoreAnchor({ pos: sideEditor.view.state.doc.line(Math.min(sideEditor.view.state.doc.lines, Math.floor(line) + 1)).from, off: 0 }, body);
+      else if (!editing) { if (a) holdScroll(body, () => previewTopFor(a.line, pv, body) - a.top); }
+      else if (s && sideEditor.path) sideEditor.showSpot(s, body);
     });
   }
   function ensureSideEditor() {
