@@ -1,7 +1,7 @@
 // 라이브 프리뷰에서 블록을 감싸는 모양 – 인용 · 콜아웃의 상자, 목록의 걸이 들여쓰기, 그 안의 코드 · 수식 · 표 · 그림
 //  읽기 보기와 같은 자리에 그리고, 커서가 들고 나도 글이 옆으로 밀리지 않게 한다
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
-import { QUOTE, cols, itemOf, partsOf, reindent } from './list-lines.js';
+import { cols, itemOf, partsOf, reindent } from './list-lines.js';
 
 // 목록의 한 단계 들여쓰기 · 글머리의 너비 (본문 글자 크기의 몇 배). 글머리 · 체크 상자의 너비는 css 의 .cm-fl-bullet · --fl-check 와 같아야 한다
 //  줄마다 글자 크기가 달라도(제목 · 코드) 같은 자리에 오게 em 이 아니라 본문 크기로 잡는다
@@ -192,7 +192,7 @@ export function frames(on) {
     return out.join('\n');
   }
   // 블록이 항목의 첫 줄에서 시작하는가 (“- $$” · “- ```js”)
-  const onItem = (n, first) => /\S/.test(text(first.from, n.from).replace(QUOTE, ''));
+  const onItem = (n, first) => /[^\s>]/.test(text(first.from, n.from));
   /** 블록을 위젯으로 갈음한다. 항목의 첫 줄에서 시작하면 글머리는 남긴다 */
   function put(n, first, last, widget) {
     if (!onItem(n, first)) { add(first.from, last.to, Decoration.replace({ block: true, widget }), true); return; }
