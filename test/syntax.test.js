@@ -231,4 +231,38 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
   S.setVaultMacros([], K);
   assert.ok(red(S.renderTex('\\RR', false, K)), '정의를 지우면 다시 모를 때 사라짐'); n++;
 }
+// LaTeX: 화면에서는 되지만 LaTeX 에서는 컴파일이 멈추거나 글자가 사라지던 것들
+{
+  const S = require('../js/syntax.js'), K = require('katex'), T = require('../js/tex.js'), mdx = S.createParser({});
+  const check = (tex, d) => { const h = S.renderTex(tex, d, K); return { error: /class="katex-error"/.test(h), unknown: [...h.matchAll(/color:\s*#cc0000[^>]*>(\\[A-Za-z]+)</g)].map((m) => m[1]) }; };
+  const tex = (src, o) => { const env = {}, r = T.toLatex(mdx.parse(src, env), env, { title: 't', check, color: () => '#9932cc', ...o }).tex.split('\\begin{document}'); return { pre: r[0], body: r[1].replace('\\maketitle', '').replace('\\end{document}', '').trim() }; };
+  const is = (src, want, why) => { assert.strictEqual(tex(src).body, want, why); n++; };
+  const has = (src, pre, why) => { const r = tex(src); assert.ok(r.pre.includes(pre), (why || '') + ' ' + pre + '\n' + r.pre); n++; return r; };
+  // 형광펜 · 밑줄(ulem) 안의 링크와 각주는 닫았다가 다시 연다
+  is('==가 [링크](https://a.b) 나==', '\\hlmark{yellow!50}{가 }\\href{https://a.b}{\\hlmark{yellow!50}{링크}}\\hlmark{yellow!50}{ 나}');
+  is('++가[^1] 나++\n\n[^1]: 하나', '\\uline{가}\\footnote{하나}\\uline{ 나}');
+  // 같은 각주를 다시 부르면 같은 번호로, 제목 링크는 그 제목으로
+  is('가[^1] 나[^1]\n\n[^1]: 하나', '가\\footnote{\\label{fn:1}하나} 나\\textsuperscript{\\ref{fn:1}}');
+  is('# 첫 제목\n\n[[#첫 제목|위로]] [[#첫 제목]]', '\\section{첫 제목}\\label{sec:1}\n\n\\hyperref[sec:1]{위로} \\hyperref[sec:1]{첫 제목}');
+  is('# 제목[^1]\n\n[^1]: 하나', '\\section{제목\\protect\\footnote{하나}}');
+  // 수식 안의 한글은 수식 글꼴에 없다
+  is('$속도 = \\frac{거리}{\\text{걸린 시간}}$', '$\\text{속도} = \\frac{\\text{거리}}{\\text{걸린 시간}}$');
+  is('$\\ce{A ->[가열] B}$', '$\\ce{A ->[\\text{가열}] B}$');
+  is('$$a = b \\tag{가}$$', '\\[\na = b \\tag{가}\n\\]');
+  is('$x⁻¹ + a₁₂$', '$x^{-1} + a_{12}$');
+  is('$50%$ 다음', '$50$ 다음');
+  is('$$a\\\\b$$', '\\[\n\\begin{gathered}a\\\\b\\end{gathered}\n\\]');
+  is('$\\color{darkorchid}x$', '$\\color[HTML]{9932CC}x$');
+  is('$\\frac{a$ 뒤', '{\\color{red}\\texttt{\\textbackslash{}frac\\{a}} 뒤');
+  is('| $$x \\tag{1}$$ |\n|---|\n| 나 |', '\\begin{center}\n\\begin{tabular}{|l|}\n\\hline\n\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{$\\displaystyle x\\qquad\\text{(1)}$} \\\\ \\hline\n나 \\\\ \\hline\n\\end{tabular}\n\\end{center}');
+  has('$x \\in \\R$', '\\providecommand{\\R}{\\mathbb{R}}', 'KaTeX 에만 있는 명령');
+  has('$\\foo x$', '\\providecommand{\\foo}{\\text{\\textbackslash foo}}', '모르는 명령');
+  assert.strictEqual(has('$\\newcommand{\\vv}[1]{\\vec{#1}}\\vv a$ 와 $\\vv b$', '\\DeclareRobustCommand{\\vv}[1]{\\vec{#1}}', '노트에서 정의한 명령').body, '$\\vv a$ 와 $\\vv b$'); n++;
+  has('⅓ 💡', '\\newunicodechar{⅓}{\\flchar{2153}}'); has('⅓ 💡', '\\usepackage{twemojis}');
+  has('$ΔG$', '\\newunicodechar{Δ}');
+  has('- 1\n    - 2\n        - 3\n            - 4\n                - 5', '\\setlistdepth{');
+  // 시간표 칸의 [[노트|별칭]] · $f(x, y)$ 는 나누지 않는다
+  const tt = mdx.render('```시간표\n요일: 월, 화, 수\n1교시: [[수학#1장|수학]], $f(x, y)$ | `a, b`\n```').replace(/<span class="katex-mathml">[\s\S]*?<\/math><\/span>/g, '');
+  assert.strictEqual((tt.match(/<td/g) || []).length, 3); assert.ok(/>수학<\/a><\/td>/.test(tt) && /<code>a, b<\/code><\/td>/.test(tt), tt); n++;
+}
 console.log(`[Fluorite 문법]      ${n}개 테스트 통과`);

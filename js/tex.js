@@ -543,7 +543,7 @@
             var ty = (t.meta && t.meta.type) || 'note';
             var title = (t.meta && t.meta.title && t.meta.title.length ? inline(t.meta.title, benv) : '').trim() || esc(CALLOUT_KO[ty] || ty);
             boxes++;
-            out += '\n\\begin{tcolorbox}[breakable, colback=' + (CALLOUT_COLOR[ty] || 'blue') + '!5, colframe=' + (CALLOUT_COLOR[ty] || 'blue') + '!60!black, title={' + title + '}]\n';
+            out += '\n\\begin{tcolorbox}[breakable, colback=' + (CALLOUT_COLOR[ty] || 'blue') + '!5, colframe=' + (CALLOUT_COLOR[ty] || 'blue') + '!60!black, title={' + (/\\(?:href|hyperref)/.test(title) ? '\\hypersetup{urlcolor=white, linkcolor=white}' : '') + title + '}]\n';
             break;
           }
           case 'fl_callout_close': boxes--; out += '\\end{tcolorbox}\n' + notesBelow(); break;
@@ -678,7 +678,7 @@
     pre = pre.concat(glyphs(body + esc(opts.title || '')));
     var title = opts.title ? '\\title{' + esc(opts.title) + '}\n\\date{}\n' : '';
     var head = pre.join('\n') + '\n' + title + '\n\\begin{document}\n' + (opts.title ? '\\maketitle\n' : '') + '\n';
-    var note = images.length ? '% 그림 파일 ' + images.length + '개를 .tex 와 같은 폴더에 올리세요: ' + images.join(', ') + '\n' : '';
+    var note = images.length ? '% 그림 파일 ' + images.length + '개가 이 .tex 와 같은 폴더에 있어야 합니다: ' + images.join(', ') + '\n' : '';
     return { tex: note + head + body + '\n\n\\end{document}\n', images: images, files: files };
   }
 

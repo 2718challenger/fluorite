@@ -1256,9 +1256,11 @@
     var days = null, rows = [];
     String(src).split('\n').forEach(function (line) {
       if (!line.trim()) return;
-      var m = /^(.*?)\s*(?:[:：]\s+|[:：]$|\|)\s*(.*)$/.exec(line);
-      if (!m) { rows.push({ label: line.trim(), cells: null }); return; }
-      var label = m[1].trim(), cells = m[2].split(/\s*[,，|]\s*/).map(function (c) { c = c.trim(); return c === '-' ? '' : c; });
+      // 나누는 기호( : , | )는 [[노트|별칭]] · $f(x, y)$ · `a, b` 안에서는 보통 글자다
+      var spans = tableSpans(line), cut = [], re = /[:：](?=\s|$)|[,，|]/g, m;
+      while ((m = re.exec(line))) if (!spans.some(function (p) { return m.index >= p[3] && m.index < p[4]; }) && (cut.length ? !/[:：]/.test(m[0]) : !/[,，]/.test(m[0]))) cut.push(m.index);
+      if (!cut.length) { rows.push({ label: line.trim(), cells: null }); return; }
+      var label = line.slice(0, cut[0]).trim(), cells = cut.map(function (at, i) { var c = line.slice(at + 1, cut[i + 1]).trim(); return c === '-' ? '' : c; });
       if (!days && /^(요일|days?)$/i.test(label)) { days = cells.filter(Boolean); return; }
       rows.push({ label: label, cells: cells });
     });
