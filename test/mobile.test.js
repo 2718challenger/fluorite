@@ -531,11 +531,11 @@ function fakeCapacitor(opts) {
     await pp.addInitScript(() => { if (!sessionStorage.getItem('__seenVer')) { sessionStorage.setItem('__seenVer', '1'); localStorage.setItem('fl-last-version', '9.9.8'); } });
   });
   const notes = () => u.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent));
-  assert.ok((await notes()).some((t) => t.includes('Fluorite 9.9.9 로 업데이트했습니다.')), '새 버전으로 처음 켜면 알림 ' + JSON.stringify(await notes()));
+  assert.ok((await notes()).some((t) => t.includes('Fluorite 9.9.9로 업데이트했습니다.')), '새 버전으로 처음 켜면 알림 ' + JSON.stringify(await notes()));
   await u.p.waitForFunction(() => window.__dl && window.__dl.length, null, { timeout: 12000 });
   assert.deepStrictEqual(await u.p.evaluate(() => window.__dl), [{ url: 'https://github.com/2718challenger/fluorite/releases/download/v10.0.0/Fluorite-10.0.0.apk', name: 'Fluorite-10.0.0.apk' }], '켤 때 새 APK 를 내려받음');
   await u.p.waitForTimeout(200);
-  assert.ok((await notes()).some((t) => t.includes('새 버전 10.0.0 을 받았습니다.')), '받았다는 알림');
+  assert.ok((await notes()).some((t) => t.includes('새 버전 10.0.0을 받았습니다.')), '받았다는 알림');
   await u.p.tap('#notices .notice-action:has-text("설치")'); await u.p.waitForTimeout(300);
   assert.deepStrictEqual(await u.p.evaluate(() => window.__inst), ['Fluorite-10.0.0.apk 허용 필요'], '처음에는 설치 허용 설정으로');
   assert.ok((await notes()).some((t) => t.includes('이 출처의 앱 허용')), '허용 안내');

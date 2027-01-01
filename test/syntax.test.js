@@ -150,7 +150,7 @@ assert.deepStrictEqual(tres.images, ['그림.png']); n++;
   assert.ok(pic.tex.includes('{a.png}\\\\\\small 설명 50\\%\\end{center}') && pic.head.includes('\\IfFileExists'), pic.tex); n++;
   for (const [src, want, o] of [
     ['=={red}빨강== ++밑줄++ ~~취소~~', '\\hlmark{red!25}{빨강} \\uline{밑줄} \\sout{취소}'],
-    ['```시간표\n요일: 월, 화\n1교시 09:00: 국어, 수학\n점심\n```', '\\begin{center}\n\\begin{tabular}{|c|c|c|}\n\\hline\n & 월 & 화 \\\\ \\hline\n1교시 09:00 & 국어 & 수학 \\\\ \\hline\n & \\multicolumn{2}{c|}{점심} \\\\ \\hline\n\\end{tabular}\n\\end{center}'],
+    ['```시간표\n요일: 월, 화\n1교시 09:00: 국어, 수학\n점심\n```', '\\begin{center}\n\\begin{tabular}{|c|c|c|}\n\\hline\n & \\bfseries 월 & \\bfseries 화 \\\\ \\hline\n1교시 09:00 & 국어 & 수학 \\\\ \\hline\n & \\multicolumn{2}{c|}{점심} \\\\ \\hline\n\\end{tabular}\n\\end{center}'],
     ['> 인용\n> > 겹침', '\\begin{quote}\n\n인용\n\n\\begin{quote}\n\n겹침\n\\end{quote}\n\\end{quote}'],
     ['$\\pu{9.8 m/s^2}$ $\\ce{H2O}$', '$9.8\\,\\mathrm{m/s^{2}}$ $\\ce{H2O}$', { pu: (x) => x === '9.8 m/s^2' ? '9.8\\,\\mathrm{m/s^{2}}' : x }],
     ['$2^{10}=$', '$2^{10}= 1024$', { answer: (x) => (x === '2^{10}=' ? '1024' : null) }],
@@ -254,7 +254,7 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
   is('$$a\\\\b$$', '\\[\n\\begin{gathered}a\\\\b\\end{gathered}\n\\]');
   is('$\\color{darkorchid}x$', '$\\color[HTML]{9932CC}x$');
   is('$\\frac{a$ 뒤', '{\\color{red}\\texttt{\\textbackslash{}frac\\{a}} 뒤');
-  is('| $$x \\tag{1}$$ |\n|---|\n| 나 |', '\\begin{center}\n\\begin{tabular}{|l|}\n\\hline\n\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{$\\displaystyle x\\qquad\\text{(1)}$} \\\\ \\hline\n나 \\\\ \\hline\n\\end{tabular}\n\\end{center}');
+  is('| $$x \\tag{1}$$ |\n|---|\n| 나 |', '\\begin{center}\n\\begin{tabular}{|l|}\n\\hline\n\\bfseries \\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{$\\displaystyle x\\qquad\\text{(1)}$} \\\\ \\hline\n나 \\\\ \\hline\n\\end{tabular}\n\\end{center}');
   has('$x \\in \\R$', '\\providecommand{\\R}{\\mathbb{R}}', 'KaTeX 에만 있는 명령');
   has('$\\foo x$', '\\providecommand{\\foo}{\\text{\\textbackslash foo}}', '모르는 명령');
   assert.strictEqual(has('$\\newcommand{\\vv}[1]{\\vec{#1}}\\vv a$ 와 $\\vv b$', '\\DeclareRobustCommand{\\vv}[1]{\\vec{#1}}', '노트에서 정의한 명령').body, '$\\vv a$ 와 $\\vv b$'); n++;
@@ -263,7 +263,7 @@ assert.ok(!/[]/.test(md2.render('| a | b |\n|---|---|\n| {x|y| | 가 |\n\n
   has('- 1\n    - 2\n        - 3\n            - 4\n                - 5', '\\setlistdepth{');
   // 표의 칸에서 <br> 은 행을 끝내지 않는다, 노트에서 정의한 명령의 속도 고치고 그 꾸러미를 부르며, 글자 정의와 hyperref 보다 뒤에 둔다
   { const r = tex('| 가<br>나 | 다 |\n|---|--:|\n| 1 | **둘<br>셋** |').body; n++;
-    assert.ok(r.includes('\\strut 가\\newline 나\\strut{}\\end{varwidth} & 다 \\\\ \\hline') && r.includes('\\raggedleft\\strut \\textbf{둘\\newline 셋}'), r);
+    assert.ok(r.includes('\\bfseries \\begin{varwidth}{\\linewidth}\\raggedright\\strut 가\\newline 나\\strut{}\\end{varwidth} & \\bfseries 다 \\\\ \\hline') && r.includes('\\raggedleft\\strut \\textbf{둘\\newline 셋}'), r);
     const d = has('$\\newcommand{\\vb}[1]{\\bm{#1}}\\newcommand{\\d}{\\mathbb{1}}\\vb{x}\\d$', '\\usepackage{bm}', '정의 속의 꾸러미').pre;
     assert.ok(d.indexOf('\\DeclareRobustCommand{\\d}{{\u{1D7D9}}}') > Math.max(d.indexOf('{hyperref}'), d.indexOf('\\newunicodechar{\u{1D7D9}}')), d); n++;
     is('$\\usepackage{x} a$', '$\\text{\\textbackslash{}usepackage}{x} a$', '서문 명령'); has('$\\한글$', '\\providecommand{\\한}{', '한글 이름'); }

@@ -484,6 +484,7 @@
       used.varwidth = true;
       return '\\begin{varwidth}{\\linewidth}' + (spec === 'c' ? '\\centering' : spec === 'r' ? '\\raggedleft' : '\\raggedright') + s + '\\end{varwidth}';
     }
+    function bold(s, head) { return head && s ? '\\bfseries ' + s : s; }      // 머리 행은 화면에서처럼 굵게
     // 칸의 너비: 줄을 바꾼 칸은 가장 긴 줄
     function cellWidth(list) {
       var most = 0, row = [];
@@ -498,7 +499,7 @@
       var wide = [0].concat(tt.days.map(function (d, i) { return tt.rows.reduce(function (w, r) { return Math.max(w, r.cells ? cellWidth(r.kids[i]) : 0); }, len(d)); }));
       wide[0] = tt.rows.reduce(function (w, r) { return Math.max(w, r.cells ? len(r.label) : 0); }, 1);
       used.table = true; cellCols = n + 1; colSpec = columns(wide.map(function () { return 'c'; }), wide);
-      var out = '\n\\begin{center}\n\\begin{tabular}{|' + colSpec.join('|') + '|}\n\\hline\n' + row([''].concat(tt.days.map(esc)));
+      var out = '\n\\begin{center}\n\\begin{tabular}{|' + colSpec.join('|') + '|}\n\\hline\n' + row([''].concat(tt.days.map(function (d) { return bold(esc(d), true); })));
       tt.rows.forEach(function (r) { out += r.cells ? row([esc(r.label)].concat(r.kids.map(function (c, k) { return cellOf(c, benv, k + 1); }))) : row(['', '\\multicolumn{' + n + '}{c|}{' + cellOf(r.kids, benv, -1) + '}']); });
       cellCols = 0;
       return out + '\\end{tabular}\n\\end{center}\n' + notesBelow();
@@ -609,7 +610,7 @@
             used.table = true; if (longTable) used.longtable = true;
             break;
           }
-          case 'tr_open': { var cells = []; i++; while (tokens[i].type !== 'tr_close') { if (tokens[i].type === 'inline') cells.push(cellOf(tokens[i].children, benv, cells.length)); i++; } out += cells.join(' & ') + ' \\\\ \\hline\n'; break; }
+          case 'tr_open': { var cells = []; i++; while (tokens[i].type !== 'tr_close') { if (tokens[i].type === 'inline') cells.push(bold(cellOf(tokens[i].children, benv, cells.length), tokens[i - 1].type === 'th_open')); i++; } out += cells.join(' & ') + ' \\\\ \\hline\n'; break; }
           case 'thead_close': if (longTable) out += '\\endhead\n'; break;
           case 'table_close': out += longTable ? '\\end{longtable}\n' : '\\end{tabular}\n\\end{center}\n'; 
             cellCols = 0; longTable = false; out += notesBelow(); break;
