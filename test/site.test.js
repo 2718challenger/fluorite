@@ -43,6 +43,12 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(!(await p.content()).includes('{{VERSION}}'), '버전 자리표시가 모두 바뀜');
   assert.ok(await p.$('#demo-out .katex'), '체험 편집기: 수식이 그려짐');
   assert.ok(await p.$('#demo-out .callout'), '체험 편집기: 콜아웃');
+  // 첫 화면의 결정 렌즈: 쉴 때는 수식 위에, 포인터를 따라 움직인다. 본문에서 사라진 그림 · 접힌 제목 없음
+  await p.waitForTimeout(2500);
+  const lens = () => p.evaluate(() => { const f = document.querySelector('.sheet-facets').getBoundingClientRect(), t = document.querySelector('#lens-tex').getBoundingClientRect(), s = document.querySelector('#sheet').getBoundingClientRect(); return { x: f.left + f.width / 2, tex: t.left + t.width / 2, in: t.left >= f.left && t.right <= f.right, sheet: [s.left, s.top, s.width, s.height] }; });
+  const rest = await lens(); assert.ok(Math.abs(rest.x - rest.tex) < 3 && rest.in, '렌즈가 수식을 담고 쉼 ' + JSON.stringify(rest));
+  await p.mouse.move(rest.sheet[0] + rest.sheet[2] * .8, rest.sheet[1] + rest.sheet[3] * .5); await p.waitForTimeout(700);
+  assert.ok(Math.abs((await lens()).x - (rest.sheet[0] + rest.sheet[2] * .8)) < 3, '렌즈가 포인터를 따라감'); await p.mouse.move(5, 5);
   await p.fill('#demo-in', '==형광펜== 과 $\\frac{a}{b}$');
   await p.waitForTimeout(200);
   assert.ok(await p.$eval('#demo-out', (e) => !!e.querySelector('mark') && !!e.querySelector('.katex')), '입력하면 바로 바뀜');
@@ -58,6 +64,7 @@ const ok = (m) => console.log('  ✓ ' + m);
   const links = await p.$$eval('.dl-table a', (l) => l.map((a) => a.getAttribute('href')));
   for (const f of ['Fluorite-Setup-' + version + '.exe', 'Fluorite-' + version + '-portable.exe', 'Fluorite-' + version + '.apk']) assert.ok(links.some((h) => h.endsWith('/v' + version + '/' + f)), '받기 링크: ' + f);
   // 첫 화면은 받기만: 받기 단추가 화면 안에 보이고, 안내서는 옆 메뉴를 열어야 나온다
+  await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));      // 체험 칸을 만지느라 내려간 화면을 처음으로
   assert.ok(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), '첫 화면에 받기 단추');
   assert.ok(await p.$eval('.landing', (s) => s.getBoundingClientRect().height >= window.innerHeight - 70), '첫 화면은 받기 화면이 가득 채움');
   assert.ok(!(await p.$('main a[href^="guide/"]')) && !(await p.$('.foot a[href^="guide/"]')), '본문·바닥글에는 안내서 링크 없음');
