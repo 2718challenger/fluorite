@@ -1438,7 +1438,8 @@ export function create(opts) {
     commands,
     get path() { return currentPath; },
     // 노트 열기: 이전에 열었던 노트면 되돌리기 기록과 커서를 그대로 살린다
-    open(path, text) {
+    // at: 처음 여는 노트의 커서 자리 (앱을 다시 켰을 때). 없으면 속성 아래의 글 맨 앞
+    open(path, text, at) {
       if (currentPath != null) states.set(currentPath, view.state);
       currentPath = path;
       let st = states.get(path);
@@ -1448,7 +1449,7 @@ export function create(opts) {
         const old = st.doc.toString();
         if (old !== text) view.dispatch({ changes: textChanges(old, text), annotations: Transaction.addToHistory.of(false) });
       } else {
-        setState(EditorState.create({ doc: text, selection: { anchor: startPos(text) }, extensions: extensions() }));
+        setState(EditorState.create({ doc: text, selection: { anchor: at == null ? startPos(text) : Math.min(at, text.length) }, extensions: extensions() }));
       }
       // 새 상태는 포커스를 모른다 – 편집기에 포커스가 있는 채로 노트를 바꾸면(링크 클릭 등) 알려 줘야 커서 줄이 원문으로 보인다
       if (view.state.field(focusField, false) !== view.hasFocus) view.dispatch({ effects: setFocus.of(view.hasFocus) });

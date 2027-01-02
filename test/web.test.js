@@ -259,7 +259,8 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.strictEqual(await p5.evaluate(() => fluorite.editor.view.state.doc.toString()), '풀이', '그리는 동안 뒤의 노트는 그대로'); assert.ok(await p5.evaluate(() => !!document.activeElement.closest('.ink-overlay')), '초점은 손글씨 창에');
   await p5.click('.ink-save'); await p5.waitForTimeout(800);
   const inkDoc = await p5.evaluate(() => fluorite.files().get('필기.md').content);
-  assert.ok(/^풀이\n!\[\[손글씨 \d{8}-\d{6}\.png\]\]$/.test(inkDoc), '손글씨 그림을 제 줄에 넣음: ' + inkDoc);
+  assert.ok(/^풀이\n!\[\[손글씨 \d{8}-\d{6}\.png\]\]\n$/.test(inkDoc), '손글씨 그림을 제 줄에 넣음: ' + JSON.stringify(inkDoc));
+  assert.strictEqual(await p5.evaluate(() => fluorite.editor.view.state.selection.main.head), inkDoc.length, '그림 아랫줄에서 이어 쓴다');
   await p5.evaluate(() => fluorite.runCommand('view:read')); await p5.waitForTimeout(400);
   await (await p5.$('#preview img[data-asset]')).click(); await p5.waitForSelector('.img-zoom-edit');   // 크게 보기 → “손글씨 고치기”
   await p5.click('.img-zoom-edit'); await p5.waitForSelector('.ink-canvas');
@@ -625,8 +626,17 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
     await until(B, () => { const i = [...document.querySelectorAll('#preview img')]; return i.length === 2 && i.every((x) => x.naturalWidth === 3); }, null, '이름에 % 가 든 그림');
     await B.waitForTimeout(1100); await png(A, 7);
     await until(B, () => { const i = [...document.querySelectorAll('#preview img')]; return i.length === 2 && i.every((x) => x.naturalWidth === 7); }, null, '다른 탭에서 바꾼 그림');
+    // 설정도 함께 쓴다: 한쪽에서 바꾼 것이 다른 쪽에 나타나고, 다른 쪽이 제 것(사이드바 …)을 저장하거나 닫혀도 옛 값으로 덮지 않는다
+    const stored = (q) => q.evaluate(() => JSON.parse(localStorage.getItem('fluorite.settings'))), theme = (q) => q.evaluate(() => document.documentElement.dataset.theme);
+    const was = await theme(A), leftB = await B.evaluate(() => document.querySelector('#app').classList.contains('no-left'));
+    await A.evaluate(() => { fluorite.runCommand('app:toggle-theme'); fluorite.runCommand('app:font-up'); fluorite.runCommand('app:toggle-left-sidebar'); });
+    await until(B, (t) => document.documentElement.dataset.theme !== t && getComputedStyle(document.documentElement).getPropertyValue('--font-size').trim() === '17px', was, '다른 탭에서 바꾼 테마 · 글자 크기');
+    assert.strictEqual(await B.evaluate(() => document.querySelector('#app').classList.contains('no-left')), leftB, '사이드바는 탭마다');
+    await B.evaluate(() => { const s = JSON.parse(localStorage.getItem('fluorite.settings')); s.latexSnippets = [{ trigger: 'zz', replacement: 'Z', options: 't' }]; localStorage.setItem('fluorite.settings', JSON.stringify(s)); });      // 이 탭은 모르는 새 항목
+    await B.evaluate(() => fluorite.runCommand('app:toggle-right-sidebar')); await B.close();
+    const left2 = await stored(A); assert.ok(left2.theme !== was && left2.fontSize === 17 && left2.latexSnippets[0].trigger === 'zz', '다른 탭의 설정을 덮지 않음: ' + JSON.stringify([left2.theme, left2.fontSize, left2.latexSnippets]));
     await two.close();
-    ok('탭 두 개: 만든 노트 · 바꾼 그림이 다른 탭에 나타남, 함께 고친 글은 합치거나 두 판을 남김, 같은 때 저장해도 서로의 글을 봄, 이름을 바꾸는 사이에 쓴 글도 남음, 이름에 % 가 든 그림');
+    ok('탭 두 개: 만든 노트 · 바꾼 그림이 다른 탭에 나타남, 함께 고친 글은 합치거나 두 판을 남김, 같은 때 저장해도 서로의 글을 봄, 이름을 바꾸는 사이에 쓴 글도 남음, 이름에 % 가 든 그림, 설정도 서로 덮지 않음');
   }
   // 저장이 끝나기 전에 창이 닫혀도 쓴 글이 남는다 – 브라우저는 IndexedDB 에 쓰기가 끝나기를 기다려 주지 않는다
   {

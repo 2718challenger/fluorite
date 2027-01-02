@@ -96,7 +96,28 @@
     dailyFormat: 'YYYY-MM-DD', dailyFolder: '', dailyTemplate: '', restoreTabs: true, hotkeys: {}
   };
   const settings = Object.assign({}, SETTING_DEFAULTS, store.get('fluorite.settings', {}));
-  const saveSettings = () => store.set('fluorite.settings', settings);
+  // 창(탭)이 둘이면 설정도 함께 쓴다 – 이 창에서 바꾼 항목만 적어, 다른 창에서 바꾼 것(내 스니펫 · 북마크 …)을 옛 값으로 덮지 않는다
+  const jsonOf = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]));
+  let settingsWere = jsonOf(settings);
+  const saveSettings = () => {
+    const disk = store.get('fluorite.settings', {}) || {}, now = jsonOf(settings), out = {};
+    for (const k of Object.keys(settings)) out[k] = now[k] === settingsWere[k] && k in disk ? disk[k] : settings[k];
+    for (const k of Object.keys(disk)) if (!(k in settings) && !(k in settingsWere)) out[k] = disk[k];
+    if (!store.set('fluorite.settings', out)) return false;
+    settingsWere = now;
+    return true;
+  };
+  // 다른 창에서 바꾼 설정을 이 창에도. 창마다 다른 것(보기 · 사이드바 · 열어 둔 탭 …)은 빼고
+  const WINDOW_KEYS = ['mode', 'lastEditMode', 'left', 'right', 'rightTab', 'side', 'collapsed', 'recentFiles', 'recentCmds', 'lastOpen', 'lastOpenByVault', 'tabsByVault', 'graphLocal', 'unlinkedOpen', 'pdfScale', 'syncLastAt'];
+  function takeSettings() {
+    const now = jsonOf(settings), got = [];
+    for (const [k, v] of Object.entries(store.get('fluorite.settings', {}) || {})) {
+      const j = JSON.stringify(v);
+      if (WINDOW_KEYS.includes(k) || j === now[k] || now[k] !== settingsWere[k]) continue;
+      settings[k] = v; settingsWere[k] = j; got.push(k);
+    }
+    if (got.length) redrawSettings();
+  }
   // 8비트 모드(숨은 기능): 노트 아이콘이 도트로 그린 형석 결정이 된다
   const PIXEL_GEM = ['...oo...', '..oaao..', '.oaabbo.', 'oaaabbbo', 'occcdddo', '.occddo.', '..ocdo..', '...oo...'];
   const PIXEL_COLORS = { o: '#0b3b26', a: '#c4ffe2', b: '#5fe3a1', c: '#2fb874', d: '#17784a' };
@@ -1452,7 +1473,7 @@
     files.delete(path);
     goneAt.set(path, ++editSeq);
     moveTreeStyle(path, null, false);
-    editor.forget(path); unlocked.delete(path); if (sideEditor) sideEditor.forget(path);
+    editor.forget(path); unlocked.delete(path); scrollMemo.delete(path); if (sideEditor) sideEditor.forget(path);
     if (sideState && sideState.path === path) setTimeout(closeSide, 0);
     settings.recentFiles = settings.recentFiles.filter((p) => p !== path);
     if (bmList().some((x) => x.path === path)) setBookmarks(bmList().filter((x) => x.path !== path));
@@ -2344,17 +2365,14 @@
   /* ------------------------------------------------------------------
    * 탭
    * ------------------------------------------------------------------ */
-  function saveScroll() {
-    if (!current) return;
-    // a: 편집기에서 보던 곳, s: 읽기 화면에서 보던 곳 – 보이는 쪽만 적는다. 픽셀 위치(e)는 돌아와서 첫 화면이 번쩍이지 않게 할 때만 쓴다
-    const e = el.editorPane.scrollTop, p = el.previewPane.scrollTop;
-    scrollMemo.set(current, { e, a: editorVisible() && editor.path === current ? editor.anchor(el.editorPane) : null, s: !previewVisible() ? null : p < 4 ? 'top' : previewSpot(p) });
+  // 보던 자리 { a: 편집기에서 보던 곳, s: 읽기 화면에서 보던 곳 – 보이는 쪽만, c: 커서 }. 픽셀 위치(e)는 돌아와서 첫 화면이 번쩍이지 않게 할 때만 쓴다
+  function placeNow() {
+    const mine = editor.path === current, p = el.previewPane.scrollTop;
+    return { e: el.editorPane.scrollTop, a: editorVisible() && mine ? editor.anchor(el.editorPane) : null,
+      s: !previewVisible() ? null : p < 4 ? 'top' : previewSpot(p), c: mine ? editor.view.state.selection.main.head : null };
   }
-  function restoreScroll(path) {
-    const { e = 0, a = null, s = null } = scrollMemo.get(path) || {};
-    el.editorPane.scrollTop = e;
-    el.previewPane.scrollTop = 0; holding.delete(el.previewPane);
-    // 떠날 때와 다른 보기로 돌아와도 보던 곳이 나온다
+  // 떠날 때와 다른 보기로 돌아와도 보던 곳이 나온다
+  function goPlace({ e = 0, a = null, s = null }, path = current) {
     if (previewVisible() && (s || a) && s !== 'top') holdScroll(el.previewPane, () => (s ? previewTopOf(s) : e < 4 ? 0 : previewTopFor(a.line) - a.top));
     if (editorVisible() && (a || s)) {
       requestAnimationFrame(() => {
@@ -2363,12 +2381,51 @@
       });
     }
   }
+  function saveScroll() { if (current) scrollMemo.set(current, placeNow()); }
+  function restoreScroll(path) {
+    const m = scrollMemo.get(path) || {};
+    el.editorPane.scrollTop = m.e || 0;
+    el.previewPane.scrollTop = 0; holding.delete(el.previewPane);
+    goPlace(m, path);
+    noteSeen();
+  }
+  /* 너비 · 글꼴이 바뀌면(휴대폰 돌리기 · 창 크기 · 사이드바 · 옆 창 · 글자 크기) 줄이 다시 나뉜다 → 굴리거나 쓰기를 멈췄을 때 적어 둔 자리로
+   *  (브라우저는 문단 맨 위만 붙들어 두어 긴 문단을 읽던 자리를 놓치고, 아이폰은 아예 붙들지 않는다)
+   *  잇따라 바뀌는 동안에는 처음 자리를 지킨다 – 사람이 손댄 뒤(stirred)에만 새로 적는다 */
+  const keepers = [];
+  let stirred = true;
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, (e) => { if (t !== 'wheel' || !(e.ctrlKey || e.metaKey)) stirred = true; }, { capture: true, passive: true }));
+  //  panes: 굴리는 창, boxes: 너비를 잴 글, id: 무엇을 보고 있나(노트 · 보기 · 글), read · go: 자리를 적기 · 그리로 가기
+  function keepPlaceOf(panes, boxes, id, read, go) {
+    const width = () => boxes.map((x) => x.clientWidth).join(' ');
+    let seen = null, was = null, timer = 0, w = width();
+    const take = () => { was = id(); seen = was && read(); };
+    const same = () => { const now = id(); return !!seen && !!now && now.every((x, i) => x === was[i]); };
+    const back = () => { if (same()) { stirred = false; go(seen); } };
+    const me = {
+      note() { if (!stirred) return; seen = null; clearTimeout(timer); timer = setTimeout(take, 150); },
+      hold() { if (!same()) take(); stirred = false; requestAnimationFrame(back); }
+    };
+    // 너비가 달라진 뒤 아래의 알림보다 먼저 온 스크롤은 브라우저가 스스로 맞춘 것이다
+    panes.forEach((x) => x.addEventListener('scroll', () => { if (width() === w) me.note(); }, { passive: true }));
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => { const n = width(); if (n !== w) { w = n; back(); } });
+      boxes.forEach((x) => ro.observe(x));
+    }
+    keepers.push(me);
+  }
+  const noteSeen = () => keepers.forEach((k) => k.note());
+  const holdPlaces = () => keepers.forEach((k) => k.hold());         // 글꼴 · 글자 크기를 바꾸기 바로 앞에 부른다
+  // 열어 둔 탭과 탭마다 보던 자리 (다시 켤 때 그 자리부터)
   function saveTabs() {
+    const r = (n) => Math.round(n * 10) / 10;
+    const at = tabs.map(({ path }) => { const m = path && scrollMemo.get(path), { a, s, c } = m || {}; return m ? { e: r(m.e), c, a: a && { pos: a.pos, off: r(a.off), line: a.line, top: r(a.top) }, s } : null; });
     settings.tabsByVault = Object.assign({}, settings.tabsByVault, {
-      [vaultKey(vault)]: { paths: tabs.map((tb) => tb.path), active: activeTab }
+      [vaultKey(vault)]: { paths: tabs.map((tb) => tb.path), active: activeTab, at }
     });
     saveSettings();
   }
+  const keepPlace = () => { if (!current) return; saveScroll(); if (sideState) settings.side = { path: sideState.path, mode: sideState.mode, at: sideState.at || sidePlace() }; saveTabs(); };
   // 탭 내용을 화면에 보여 준다
   function activateTab(i) {
     if (document.activeElement === el.title && current && el.title.value !== baseName(current)) commitTitle();
@@ -2383,7 +2440,7 @@
     if (lockedView) { editor.close(); showLockScreen(path); }
     else hideLockScreen();
     if (path && !lockedView) {
-      editor.open(path, noteText(path));
+      editor.open(path, noteText(path), (scrollMemo.get(path) || {}).c);
       el.title.value = baseName(path);
       el.titleRead.textContent = baseName(path);
     } else if (path) {
@@ -2658,6 +2715,7 @@
     const f = files.get(path);
     if (!f) return;
     if (other) other.replaceText(path, text);
+    noteSeen();
     if (unlocked.has(path)) lockedEdit(path, text);
     else {
       if (f.content !== text) { noteHistory.beforeEdit(path, f.content); studyLog.record(path, f.content, text); }
@@ -2674,6 +2732,8 @@
     if (sideState && sideState.path === path) scheduleSide();
   }
   const editor = editorLib.create(editorOpts);
+  const isShut = (path) => isLockedNote(path) && !unlocked.has(path);
+  keepPlaceOf([el.editorPane, el.previewPane], [el.preview, editor.view.contentDOM], () => (current && !isShut(current) ? [current, settings.mode, noteText(current)] : null), placeNow, goPlace);
   // 두 번째 편집기(화면 나누기)에도 같은 설정이 가도록
   ['setOptions', 'setLivePreview', 'setAutoPair', 'refresh'].forEach((m) => {
     const orig = editor[m];
@@ -5571,6 +5631,7 @@
     renderStatus();
     if (m !== 'read') editor.focus();
     if (same) return;
+    noteSeen();
     modePair = null;
     if (a && m === 'read') {
       // 편집 → 읽기. 읽기 화면에서 온 뒤로 글도 자리도 그대로면 그때 읽던 곳으로
@@ -5818,6 +5879,7 @@
     px = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
     if (px === settings.fontSize) return;
     settings.fontSize = px;
+    holdPlaces();
     document.documentElement.style.setProperty('--font-size', px + 'px');
     document.documentElement.style.setProperty('--font-k', String(px / 16));
     zoomBadge('글자 ' + px + 'px');
@@ -6138,6 +6200,7 @@
     const from = vault, carry = from.kind === 'none' ? left : [];
     if (left.length && !carry.length) await trash.putAll(left).catch(() => { /* 아래에서 알린다 */ });
     await lanesDone(from);
+    keepPlace();
     // 앞 보관함의 것은 모두 내려놓는다 – 같은 이름의 노트가 있으면 앞 보관함의 글이 보이거나 덮어쓰였다
     for (const t of pending.values()) clearTimeout(t);
     for (const u of unlocked.values()) clearTimeout(u.timer);
@@ -6158,6 +6221,7 @@
     const saved = (settings.tabsByVault || {})[vaultKey(vault)];
     const paths = saved && saved.paths && settings.restoreTabs !== false ? saved.paths.filter((p) => p == null || files.has(p)) : [];
     if (paths.length) {
+      saved.paths.forEach((p, i) => { const m = (saved.at || [])[i]; if (p && m && files.has(p)) scrollMemo.set(p, m); });
       tabs = paths.map((p) => newTabObj(p));
       activateTab(Math.min(saved.active || 0, tabs.length - 1));
     } else {
@@ -6257,6 +6321,7 @@
   let elsewhereT = 0;
   window.addEventListener('storage', (e) => {
     if (e.key && e.key.startsWith(JOT) && e.newValue) watchJot(e.key);
+    if (e.key === 'fluorite.settings' && e.newValue) takeSettings();
     if (e.key !== REV_KEY && e.key !== 'fluorite.vault') return;
     if (vault.web) vault.missed = true;
     clearTimeout(elsewhereT); elsewhereT = setTimeout(rescan, 250);
@@ -6794,7 +6859,7 @@
    * 화면 나누기 – 오른쪽에 두 번째 노트 (교재 노트를 보며 정리 노트 쓰기)
    *   옆 창도 편집할 수 있다. 같은 노트를 양쪽에서 고쳐 내용이 갈라지지 않게, 주 창과 같은 노트면 읽기만
    * ------------------------------------------------------------------ */
-  var sideState = settings.side && settings.side.path ? Object.assign({}, settings.side) : null;   // { path, mode: 'edit' | 'read' }
+  var sideState = settings.side && settings.side.path ? Object.assign({}, settings.side) : null;   // { path, mode: 'edit' | 'read', at: 처음 보여 줄 자리 }
   var sideEl = null, sideTimer = 0;            // var: 위쪽 함수들이 먼저 불러도 되게
   function saveSide() { settings.side = sideState ? { path: sideState.path, mode: sideState.mode } : null; saveSettings(); }
   function ensureSide() {
@@ -6818,6 +6883,7 @@
     sideEl.querySelector('.side-body').tabIndex = -1;            // 읽기 보기에서도 글쇠로 넘길 수 있게
     pv.addEventListener('click', (e) => previewClick(e, pv, sideState.path, renderSide, sideGo));
     sideEl.querySelector('.side-body').addEventListener('mousedown', (e) => { if (sideEditor && sideEditor.path) marginDown(e, e.currentTarget, sideEditor); });
+    keepPlaceOf([sideEl.querySelector('.side-body')], [sideEl.querySelector('.sizer')], () => (sideState && !sideEl.hidden && !isShut(sideState.path) ? [sideState.path, sideState.mode, noteText(sideState.path)] : null), sidePlace, goSide);
     return sideEl;
   }
   // 옆 창 읽기 보기의 링크: 옆 창에서 연다 (Ctrl 은 주 창). [[#제목]] 은 그 노트 안에서
@@ -6842,16 +6908,23 @@
   // 보기를 바꿔도 보던 줄이 그대로 있고, 그 창에서 이어서 쓴다
   function setSideMode(mode) {
     if (!sideState || sideState.mode === mode) return;
-    const body = sideEl.querySelector('.side-body'), pv = sideEl.querySelector('.side-preview'), top = body.scrollTop;
-    const a = sideEditor && sideEditor.path ? sideEditor.anchor(body) : null, s = a ? null : previewSpot(top, pv, body);
+    const at = sidePlace();
     sideState.mode = mode; saveSide(); renderSide();
-    const editing = !!(sideEditor && sideEditor.path);
-    if (!touchScreen()) { if (editing) sideEditor.focus(); else body.focus({ preventScroll: true }); }
-    requestAnimationFrame(() => {
-      if (top < 4) body.scrollTop = 0;
-      else if (!editing) { if (a) holdScroll(body, () => previewTopFor(a.line, pv, body) - a.top); }
-      else if (s && sideEditor.path) sideEditor.showSpot(s, body);
-    });
+    if (!touchScreen()) { if (sideEditor && sideEditor.path) sideEditor.focus(); else sideEl.querySelector('.side-body').focus({ preventScroll: true }); }
+    requestAnimationFrame(() => { if (at && sideState) goSide(at); });
+  }
+  // 옆 창에서 보던 자리 – 주 창의 placeNow · goPlace 와 같은 모양이라 두 창을 바꿀 때 서로 넘겨준다
+  function sidePlace() {
+    if (!sideState || !sideEl || sideEl.hidden) return null;
+    const body = sideEl.querySelector('.side-body'), e = body.scrollTop, E = sideEditor && sideEditor.path ? sideEditor : null;
+    return { e, a: E ? E.anchor(body) : null, s: E ? null : e < 4 ? 'top' : previewSpot(e, sideEl.querySelector('.side-preview'), body), c: E ? E.view.state.selection.main.head : null };
+  }
+  function goSide({ e = 0, a = null, s = null }) {
+    const body = sideEl.querySelector('.side-body'), pv = sideEl.querySelector('.side-preview');
+    holding.delete(body);
+    if (e < 4) body.scrollTop = 0;
+    else if (!pv.hidden) holdScroll(body, () => (s ? previewTopOf(s, shownBlocks(pv), body) : a ? previewTopFor(a.line, pv, body) - a.top : 0));
+    else if (sideEditor && sideEditor.path) { if (a) sideEditor.restoreAnchor(a, body); else if (s) sideEditor.showSpot(s, body); }
   }
   function ensureSideEditor() {
     if (sideEditor) return sideEditor;
@@ -6867,6 +6940,7 @@
     }, Object.fromEntries(['resolveImage', 'renderEmbed', 'renderInline', 'renderBlock'].map((k) => [k, (...a) => within(sideState && sideState.path, () => editorOpts[k](...a))]))));
     sideEditor.setOptions(editorSettings());
     sideEditor.setLivePreview(settings.livePreview !== false);
+    sideEditor.setAutoPair(settings.autoPair !== false);
     return sideEditor;
   }
   function scheduleSide() { clearTimeout(sideTimer); sideTimer = setTimeout(() => { if (sideState && (sideState.mode === 'read' || sideState.path === current)) renderSide(); }, 200); }
@@ -6892,7 +6966,7 @@
     if (mode === 'edit') {
       host.hidden = false; pv.hidden = true;
       const se = ensureSideEditor();
-      if (se.path !== path) se.open(path, noteText(path));
+      if (se.path !== path) se.open(path, noteText(path), sideState.at ? sideState.at.c : null);
     } else {
       host.hidden = true; pv.hidden = false;
       if (sideEditor && sideEditor.path) sideEditor.close();
@@ -6903,6 +6977,7 @@
       dressPreview(pv);
       warmCode(text).then((changed) => { if (changed && sideState && sideState.path === path) renderSide(); });
     }
+    if (sideState.at) { const at = sideState.at; sideState.at = null; goSide(at); }          // 앱을 다시 켰을 때 · 주 창과 바꿨을 때
   }
   function openSide(path, mode) {
     if (!path || !files.has(path)) return;
@@ -6918,10 +6993,12 @@
   }
   function swapSide() {
     if (!sideState || !current) return;
-    const other = current, next = sideState.path;
+    const other = current, next = sideState.path, mine = placeNow(), theirs = sidePlace();
     sideState.path = other; saveSide();
     if (sideEditor && sideEditor.path) sideEditor.close();
+    if (theirs) scrollMemo.set(next, theirs);
     open(next);
+    sideState.at = mine;
     renderSide();
   }
   function tooNarrow() {
@@ -7358,7 +7435,12 @@
       disabled: settings.latexDisabled || []
     };
   }
+  const LOOK_KEYS = ['fontSize', 'lineHeight', 'fontText', 'fontMono', 'paragraphSpacing', 'mathScale', 'readableWidth', 'tabSize', 'showTitle', 'headingNumbers', 'codeLabel',
+    'lineNumbers', 'foldGutter', 'tables', 'tableGrid', 'wrap', 'userCssOn', 'userCss'];
+  let lookWas = null;
   function applyCss() {
+    const look = JSON.stringify(LOOK_KEYS.map((k) => settings[k]));
+    if (look !== lookWas) { if (lookWas) holdPlaces(); lookWas = look; }
     const root = document.documentElement.style;
     const accent = ACCENTS.find((a) => a[0] === settings.accent);
     root.setProperty('--accent-h', String(settings.accent === 'custom' && settings.accentHue != null ? settings.accentHue : (accent ? accent[2] : 152)));
@@ -7585,7 +7667,7 @@
         mobile ? null : h('div', { class: 'control-row' }, native ? button('폴더 열기', () => native.reveal(vault.root, '')) : null, button('다른 보관함…', () => { closeSettings(); openFolder(); }))),
       vault.kind === 'none' ? null : item('백업', '모든 노트와 그림을 폴더째 <code>.zip</code> 파일 하나로 저장합니다. 다른 기기나 새로 설치한 앱에서 “가져오기”로 되돌립니다. 이미 있는 노트는 덮지 않습니다.',
         h('div', { class: 'control-row' }, button('백업하기', backupVault), button('가져오기', () => { closeSettings(); importVault(); }))),
-      item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 다시 엽니다.', toggle('restoreTabs', true)),
+      item('시작 화면', '앱을 켤 때 마지막으로 열어 둔 탭을 보던 자리 그대로 다시 엽니다.', toggle('restoreTabs', true)),
       item('설정 초기화', '모든 설정을 처음 값으로 되돌립니다. 노트와 내 스니펫 · 내 CSS 는 그대로 둡니다.', button('초기화', () => {
         confirmAsk('설정을 모두 처음 값으로 되돌릴까요?', '초기화', () => {
           // 노트처럼 직접 만든 것(내 스니펫 · 끈 기본 스니펫 · 내 CSS)은 남긴다
@@ -7603,7 +7685,12 @@
       native && native.update ? updateSection() : mobile && mobile.AppUpdate ? mobileUpdateSection() : null
     ].filter(Boolean));
   }
-  const PRIVATE_KEYS = ['tabsByVault', 'recentFiles', 'lastOpenByVault', 'lastOpen', 'recentCmds', 'bookmarks', 'collapsed'];
+  // 설정이 한꺼번에 바뀌었을 때 (가져오기 · 다른 창에서 바꿈)
+  function redrawSettings() {
+    makeParsers(); memoMap.clear(); applySettings(); applyTheme(); applyFeatures(); editor.setLivePreview(settings.livePreview !== false); editor.setAutoPair(settings.autoPair !== false);
+    renderAll(); if (settingsOpen()) renderSettings();
+  }
+  const PRIVATE_KEYS = ['tabsByVault', 'recentFiles', 'lastOpenByVault', 'lastOpen', 'recentCmds', 'bookmarks', 'collapsed', 'side', 'syncLastAt'];
   function exportSettings() {
     const out = {};
     for (const [k, v] of Object.entries(settings)) if (!PRIVATE_KEYS.includes(k)) out[k] = v;
@@ -7622,7 +7709,7 @@
         if (!src || typeof src !== 'object' || Array.isArray(src)) throw new Error('설정 파일이 아닙니다');
         let n = 0;
         for (const [k, v] of Object.entries(src)) if (/^[a-zA-Z][A-Za-z0-9]*$/.test(k) && !PRIVATE_KEYS.includes(k)) { settings[k] = v; n++; }
-        saveSettings(); makeParsers(); memoMap.clear(); applySettings(); applyTheme(); applyFeatures(); editor.setLivePreview(settings.livePreview !== false); renderAll(); renderSettings();
+        saveSettings(); redrawSettings();
         notice('설정 ' + n + '개를 불러왔습니다.', 2500);
       } catch (e) { notice('불러오지 못했습니다: ' + errText(e), 4000); }
     });
@@ -9047,8 +9134,8 @@
     } finally { closing = false; }
   }
   // 다른 앱 · 다른 탭으로 넘어갈 때도 바로 쓴다 (휴대폰은 뒤로 간 앱을 말없이 끈다)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { flushAll(); jot(); } });
-  window.addEventListener('pagehide', () => { flushAll(); jot(); disownJot(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flushAll(); jot(); keepPlace(); } });
+  window.addEventListener('pagehide', () => { flushAll(); jot(); disownJot(); keepPlace(); });
   window.addEventListener('pageshow', (e) => { if (e.persisted) ownJot(); });        // 뒤로 가기로 그대로 되살아난 탭
   window.addEventListener('resize', () => { clearTimeout(window.__flr); window.__flr = setTimeout(() => { renderPreview(); }, 150); });
   try {
@@ -9068,7 +9155,7 @@
   // Android 앱 시작: 문서/Fluorite 보관함, 뒤로 단추, 앱이 뒤로 갈 때 저장
   async function startMobile() {
     try { APP_VERSION = (await mobile.App.getInfo()).version || APP_VERSION; } catch (e) { /* 그대로 */ }
-    mobile.App.addListener('pause', () => { flushAll(); jot(); });
+    mobile.App.addListener('pause', () => { flushAll(); jot(); keepPlace(); });
     mobile.App.addListener('resume', async () => {
       rescan();
       mobileUpdateOnResume();

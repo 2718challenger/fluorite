@@ -823,8 +823,25 @@ const url = require('url');
     }
     // 나란히 보기에서는 굴리는 대로 긴 문단 안에서도 함께 움직인다
     await go('view:split'); await roll('#editor-pane', 420); const l = await top('#editor-pane'); assert.ok(/^1째/.test(l[0]) && l[1] < -30, '긴 문단 가운데 ' + l); same('나란히 보기', l, await top('#preview-pane'), 30);
+    // 너비 · 글자 크기가 바뀌면 줄이 다시 나뉜다 – 긴 문단을 보던 자리(문단 안의 비율)가 그대로이고, 되돌리면 1px 안
+    const part = (sel, key) => p.evaluate(([s, key]) => { const t = document.querySelector(s).getBoundingClientRect().top, e = [...document.querySelectorAll(s === '#preview-pane' ? '#preview > p' : '#editor-pane .cm-line')].find((x) => x.textContent.startsWith(key)), r = e && e.getBoundingClientRect(); return r ? Math.round(100 * (t - r.top) / r.height) : null; }, [sel, key]);
+    const vp = p.viewportSize(), font = async (c) => { for (let i = 0; i < 4; i++) await p.evaluate((c) => fluorite.runCommand(c), c); };
+    for (const [pane, mode] of [['#editor-pane', 'view:edit'], ['#preview-pane', 'view:read']]) {
+      await go(mode); await roll(pane, 500); await p.waitForTimeout(250);            // 굴리기를 멈추고 0.15초 뒤에 자리를 적는다
+      const a = await top(pane), pa = await part(pane, '1째');
+      for (const [name, there, back] of [['창 좁게', () => p.setViewportSize({ width: 760, height: vp.height }), () => p.setViewportSize(vp)], ['글자 크게', () => font('app:font-up'), () => font('app:font-down')]]) {
+        await there(); await p.waitForTimeout(300); const m = await part(pane, '1째'); if (m == null || Math.abs(m - pa) > 9) bad.push(name + ' ' + mode + ': 문단의 ' + pa + '% → ' + m + '%');
+        await back(); await p.waitForTimeout(300); same(name + ' → 되돌림 ' + mode, a, await top(pane));
+      }
+    }
+    // 앱을 다시 켜면 보던 자리와 커서에서 이어진다
+    for (const [pane, mode, y] of [['#preview-pane', 'view:read', 1500], ['#editor-pane', 'view:edit', 1900]]) {
+      await go(mode); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 900 } })); await roll(pane, y); const a = await top(pane);
+      await p.reload(); await p.waitForFunction(() => window.fluorite && window.fluorite.current === '자리.md'); await p.waitForTimeout(500);
+      same('다시 켬 ' + mode, a, await top(pane)); assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.selection.main.head), 900, '다시 켠 뒤의 커서');
+    }
     await go('view:edit'); assert.deepStrictEqual(bad, [], '보던 자리');
-    ok('보던 자리: 편집 ↔ 읽기를 오가거나 다른 노트에 갔다 와도 맨 위의 글이 그대로, 나란히 보기는 긴 문단 안에서도 함께');
+    ok('보던 자리: 편집 ↔ 읽기를 오가거나 다른 노트에 갔다 와도, 창 너비 · 글자 크기를 바꾸거나 앱을 다시 켜도 맨 위의 글이 그대로, 나란히 보기는 긴 문단 안에서도 함께');
   }
 
   // ---------- LaTeX Suite ----------
