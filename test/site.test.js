@@ -57,6 +57,41 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.$('.dl-table tr.is-mine[data-os="windows"]'), 'Windows 줄 강조');
   const links = await p.$$eval('.dl-table a', (l) => l.map((a) => a.getAttribute('href')));
   for (const f of ['Fluorite-Setup-' + version + '.exe', 'Fluorite-' + version + '-portable.exe', 'Fluorite-' + version + '.apk']) assert.ok(links.some((h) => h.endsWith('/v' + version + '/' + f)), '받기 링크: ' + f);
+  // HTML-in-Canvas: 첫 화면이 캔버스에 그려지고, 포인터가 지나가면 물결이 일었다가 원래대로 돌아오며, 단추는 그대로 눌린다
+  if (await p.evaluate(() => 'content' in HTMLCanvasElement.prototype)) {
+    await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await p.mouse.move(1, 1);
+    const shot = () => p.screenshot({ clip: { x: 300, y: 180, width: 680, height: 400 } });
+    assert.ok(await p.$('.landing > canvas.landing-canvas > .landing-sheet[drawable]'), '첫 화면이 캔버스 안에');
+    await p.waitForTimeout(5600);
+    const still = await shot();
+    for (let i = 0; i <= 12; i++) { await p.mouse.move(380 + i * 40, 300); await p.waitForTimeout(16); }
+    await p.waitForTimeout(80);
+    assert.ok(!(await shot()).equals(still), '포인터가 지나간 자리에 물결');
+    assert.strictEqual(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).id; }), 'cta-main', '캔버스 안의 단추가 보이는 자리에서 눌림');
+    await p.mouse.move(1, 1); await p.waitForTimeout(5200);
+    assert.ok((await shot()).equals(still), '잦아들면 처음 모습 그대로');
+    await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(300);
+    assert.ok(await p.evaluate(() => document.querySelector('.landing-canvas').width === innerWidth && document.querySelector('.landing-sheet').offsetWidth === innerWidth), '창 크기를 따라감');
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    // 화면 밖으로 내리면 그리기를 멈춘다
+    await p.evaluate(() => { const r = window.requestAnimationFrame; window.__raf = 0; window.requestAnimationFrame = (f) => { window.__raf++; return r(f); }; });
+    await p.mouse.move(500, 300); await p.mouse.move(640, 320, { steps: 5 });
+    await p.evaluate(() => window.scrollTo({ top: 2500, behavior: 'instant' })); await p.waitForTimeout(300);
+    const spun = await p.evaluate(() => window.__raf); await p.waitForTimeout(300);
+    assert.ok(spun > 0 && await p.evaluate(() => window.__raf) === spun, '화면 밖에서는 그리지 않음');
+    await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await p.evaluate(() => document.querySelector('.landing-canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()); await p.waitForTimeout(300);
+    assert.ok(await p.evaluate(() => !document.querySelector('.landing-canvas') && !!document.querySelector('.landing > .landing-sheet #cta-main')), '그래픽 장치를 잃으면 원래 HTML 로');
+    const calm = await open({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    assert.ok(!(await calm.p.$('.landing-canvas')) && await calm.p.isVisible('#cta-main'), '움직임 줄이기에서는 원래 HTML 그대로');
+    await calm.ctx.close();
+    const paper = await open({ viewport: { width: 1280, height: 800 } });
+    assert.ok(await paper.p.$('.landing-canvas')); await paper.p.pdf();
+    assert.ok(!(await paper.p.$('.landing-canvas')) && await paper.p.isVisible('#cta-main'), '인쇄할 때는 원래 HTML 로');
+    await paper.ctx.close();
+    ok('HTML-in-Canvas 첫 화면: 물결이 일고 되돌아옴, 단추, 창 크기, 그래픽 장치를 잃었을 때, 움직임 줄이기');
+  } else console.log('  - HTML-in-Canvas 가 없는 브라우저라 첫 화면 물결 시험은 건너뜀');
   // 첫 화면은 받기만: 받기 단추가 화면 안에 보이고, 안내서는 옆 메뉴를 열어야 나온다
   assert.ok(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), '첫 화면에 받기 단추');
   assert.ok(await p.$eval('.landing', (s) => s.getBoundingClientRect().height >= window.innerHeight - 70), '첫 화면은 받기 화면이 가득 채움');
@@ -72,6 +107,9 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.evaluate(() => document.activeElement.classList.contains('menu-btn')), '닫으면 메뉴 단추로 돌아감');
   assert.ok(await p.$('#intro .demo'), '아래로 내리면 소개와 직접 써 보기');
   assert.ok(fs.existsSync(path.join(out, 'app/index.html')) && fs.existsSync(path.join(out, 'app/sw.js')), '웹 앱이 app/ 에 함께');
+  const og = await p.$eval('meta[property="og:image"]', (m) => m.content);
+  assert.ok(og.startsWith('https://2718challenger.github.io/fluorite/') && fs.existsSync(path.join(out, og.slice(42))), '링크 미리보기 그림은 온전한 주소로, 파일도 있음');
+  for (const src of await p.$$eval('source[srcset]', (l) => l.map((i) => i.getAttribute('srcset')))) assert.ok(fs.existsSync(path.join(out, src)), '어두운 테마 그림 있음: ' + src);
   for (const src of await p.$$eval('img', (l) => l.map((i) => i.getAttribute('src')))) assert.ok(fs.existsSync(path.join(out, src)), '그림 있음: ' + src);
   await ctx.close();
   ok('첫 화면은 받기, 안내서는 옆 메뉴에서만(열기·Esc 닫기), 체험 편집기(형광펜·수식·콜아웃·표), 수식 예시, Windows 받기 단추와 받기 링크, 그림 파일');

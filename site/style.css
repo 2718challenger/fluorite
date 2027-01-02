@@ -128,11 +128,15 @@ kbd {
 
 /* 첫 화면 – 받기 */
 .landing {
-  position: relative; min-height: calc(100svh - 61px); display: grid; place-items: center; padding: 56px 0 96px; text-align: center;
-  background:
+  position: relative; overflow: clip; border-bottom: 1px solid var(--rule);
+}
+.landing-canvas { display: block; }      /* 크기는 landing-canvas.js 가 화면 점에 꼭 맞춘다 */
+.landing-sheet {
+  min-height: calc(100svh - 61px); display: grid; place-items: center; padding: 56px 0 96px; text-align: center;
+  background-color: var(--bg);
+  background-image:
     radial-gradient(ellipse 60% 50% at 50% 38%, color-mix(in srgb, var(--green-bright) 16%, transparent), transparent 70%),
     radial-gradient(ellipse 40% 36% at 66% 62%, color-mix(in srgb, var(--violet) 12%, transparent), transparent 70%);
-  border-bottom: 1px solid var(--rule);
 }
 .landing-inner { display: flex; flex-direction: column; align-items: center; }
 .landing-icon { width: 84px; height: 84px; margin-bottom: 20px; }
@@ -154,6 +158,8 @@ kbd {
 @keyframes cue { 0%, 100% { transform: translateY(0) rotate(45deg); } 50% { transform: translateY(5px) rotate(45deg); } }
 @media (prefers-reduced-motion: reduce) { .scroll-cue span { animation: none; } }
 @media (max-height: 560px) { .scroll-cue { display: none; } }
+
+@media print { .landing-sheet { min-height: 0; } .scroll-cue, .menu-btn { display: none; } .top { position: static; } }
 
 /* 소개 */
 .hero { padding: 72px 0 40px; }
@@ -183,7 +189,7 @@ h1, .hero-title {
   border-radius: 999px; padding: 7px 12px; cursor: pointer;
 }
 .demo-chips button:hover, .demo-chips button[aria-pressed="true"] { color: var(--ink); border-color: var(--green); background: color-mix(in srgb, var(--green-bright) 10%, transparent); }
-.demo-panes { display: grid; grid-template-columns: 1fr 1fr; min-height: 340px; }
+.demo-panes { display: grid; grid-template-columns: 1fr 1fr; min-height: 410px; }      /* 첫 예시가 잘리지 않는 높이 */
 #demo-in {
   border: 0; border-right: 1px solid var(--rule); resize: none; padding: 16px 18px; margin: 0;
   font: 400 14px/1.75 var(--mono); color: var(--ink); background: var(--bg); outline: none; min-height: 340px;
@@ -227,7 +233,7 @@ h1, .hero-title {
 }
 .feat:nth-of-type(even) { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); }
 .feat:nth-of-type(even) .feat-text { order: 2; }
-.feat h3 { font-size: 22px; margin: 0 0 12px; letter-spacing: -.02em; line-height: 1.35; }
+.feat h3 { text-wrap: balance; font-size: 22px; margin: 0 0 12px; letter-spacing: -.02em; line-height: 1.35; }
 .feat p { margin: 0 0 12px; color: var(--muted); max-width: 32em; }
 .feat-img img { border-radius: 10px; border: 1px solid var(--rule); box-shadow: var(--shadow); }
 .feat-phone .feat-img { justify-self: center; }
@@ -317,6 +323,11 @@ h1, .hero-title {
   .demo-panes { grid-template-columns: minmax(0, 1fr); }
   #demo-in { border-right: 0; border-bottom: 1px solid var(--rule); min-height: 200px; }
   .demo-out { max-height: none; }
+  /* 작은 화면에서는 앱 화면을 통째로 줄이지 않고, 볼 곳만 크게 잘라 보인다 */
+  .feat:not(.feat-phone) .feat-img img { width: 100%; height: 300px; object-fit: cover; object-position: 100% 0; }
+  .feat .feat-img.is-export img { object-position: 42% 0; }
+  .feat .feat-img.is-ink img { object-position: 16% 0; }
+  .shot img { height: 340px; object-fit: cover; object-position: 50% 0; }
   .more-list { grid-template-columns: minmax(0, 1fr); }
   .dl-table thead { display: none; }
   .dl-table, .dl-table tbody, .dl-table tr, .dl-table th, .dl-table td { display: block; }

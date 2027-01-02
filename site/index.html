@@ -7,7 +7,12 @@
   <meta name="description" content="Fluorite 는 마크다운과 LaTeX 수식을 쓰는 즉시 보여 주는 무료 노트 앱입니다. Windows, Android, iPhone(웹 앱)에서 씁니다.">
   <meta property="og:title" content="Fluorite – 마크다운과 수식을 위한 노트 앱">
   <meta property="og:description" content="쓰는 즉시 보이는 마크다운, LaTeX 수식, 한글(.hwpx) 내보내기. 노트는 내 기기에 .md 파일로 남습니다.">
-  <meta property="og:image" content="assets/hero-light.webp">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://2718challenger.github.io/fluorite/">
+  <meta property="og:image" content="https://2718challenger.github.io/fluorite/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#f3f5f2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="assets/icon.svg">
@@ -24,6 +29,8 @@
   <main id="main">
     <!-- 첫 화면: 받기만 크게 보여 준다. 소개는 아래로 내리면 나온다 -->
     <section class="landing" aria-labelledby="landing-title">
+      <!-- landing-canvas.js 가 이 칸을 통째로 캔버스에 그린다 (HTML-in-Canvas). 안 되는 브라우저에서는 그대로 보인다 -->
+      <div class="landing-sheet">
       <div class="wrap landing-inner">
         <img class="landing-icon" src="assets/icon.svg" alt="" width="84" height="84">
         <h1 id="landing-title">Fluorite</h1>
@@ -36,6 +43,7 @@
           <li><a href="https://github.com/2718challenger/fluorite/releases/download/v{{VERSION}}/Fluorite-{{VERSION}}.apk" data-os="android">Android</a></li>
           <li><a href="app/" data-os="web">iPhone · 웹 앱</a></li>
         </ul>
+      </div>
       </div>
       <a class="scroll-cue" href="#intro">둘러보기<span aria-hidden="true"></span></a>
     </section>
@@ -97,7 +105,7 @@
           </div>
           <picture class="feat-img">
             <source srcset="assets/live-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="assets/live-light.webp" width="1200" height="760" alt="라이브 프리뷰로 수식과 표가 보이는 편집 화면" loading="lazy">
+            <img src="assets/live-light.webp" width="1200" height="760" alt="라이브 프리뷰로 제목, 형광펜, 수식이 보이는 편집 화면" loading="lazy">
           </picture>
         </article>
 
@@ -141,9 +149,9 @@
               <li>PDF, HTML, 마크다운, 인쇄</li>
             </ul>
           </div>
-          <picture class="feat-img">
+          <picture class="feat-img is-export">
             <source srcset="assets/export-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="assets/export-light.webp" width="1200" height="760" alt="명령 팔레트에서 한글 문서로 저장을 고르는 화면" loading="lazy">
+            <img src="assets/export-light.webp" width="1200" height="760" alt="명령 팔레트에서 한글 문서(.hwpx)로 저장을 고르는 화면. PDF, Word, LaTeX 도 보인다" loading="lazy">
           </picture>
         </article>
 
@@ -158,7 +166,7 @@
               <li>보통 그림(PNG)이라 PDF·한글·Word·LaTeX 에도 그대로</li>
             </ul>
           </div>
-          <picture class="feat-img">
+          <picture class="feat-img is-ink">
             <source srcset="assets/ink-dark.webp" media="(prefers-color-scheme: dark)">
             <img src="assets/ink-light.webp" width="1200" height="760" alt="펜으로 사인 곡선과 주기를 그린 손글씨 그리기 창" loading="lazy">
           </picture>
@@ -358,5 +366,6 @@
   <script src="app/js/syntax.js"></script>
   <script src="nav.js"></script>
   <script src="site.js"></script>
+  <script src="landing-canvas.js"></script>
 </body>
 </html>
