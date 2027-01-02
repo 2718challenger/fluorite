@@ -164,4 +164,11 @@ const count = (lines) => lines.reduce((m, l) => m.set(l, (m.get(l) || 0) + 1), n
   n += 8000;
 }
 
+// 12) 안내 노트의 지문: 지금 글의 지문이 목록에 있어야 다음 판이 “손대지 않은 글”로 알아보고 새 글로 바꿔 준다
+{
+  assert.deepStrictEqual(require('../tools/welcome-hash.js').missing(), [], '안내 노트나 설명서를 고쳤습니다. node tools/welcome-hash.js 로 지문을 더하세요');
+  assert.strictEqual(M.hash('가\r\n나'), M.hash('가\n나'), '줄바꿈이 달라도 같은 글');
+  n += 2;
+}
+
 console.log(`[글 합치기]         ${n}개 테스트 통과`);

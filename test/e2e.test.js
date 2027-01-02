@@ -834,6 +834,12 @@ const url = require('url');
         await back(); await p.waitForTimeout(300); same(name + ' → 되돌림 ' + mode, a, await top(pane));
       }
     }
+    // 그 뒤 손대지 않고 옮겨 간 자리(휴대폰의 뒤로 · 다른 창에서 연 결과)도 새로 적어 둔다 – 예전 자리로 끌려가지 않는다
+    {
+      const turn = async () => { await p.setViewportSize({ width: 760, height: vp.height }); await p.waitForTimeout(250); await p.setViewportSize(vp); await p.waitForTimeout(250); };
+      await go('view:edit'); await roll('#editor-pane', 500); await p.waitForTimeout(250); await turn(); await p.waitForTimeout(1000);
+      await p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 1900; }); await p.waitForTimeout(250); const far = await top('#editor-pane'); await turn(); same('손대지 않고 옮긴 자리', far, await top('#editor-pane'));
+    }
     // 앱을 다시 켜면 보던 자리와 커서에서 이어진다
     for (const [pane, mode, y] of [['#preview-pane', 'view:read', 1500], ['#editor-pane', 'view:edit', 1900]]) {
       await go(mode); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 900 } })); await roll(pane, y); const a = await top(pane);

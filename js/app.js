@@ -1604,7 +1604,7 @@
       if (last.has(path)) return last.get(path);
       const recs = await side.byIndex('history', 'note', [key, path]);
       const top = recs.sort((a, b) => b.t - a.t)[0];
-      const v = top ? { t: top.t, hash: textHash(top.content) } : { t: 0, hash: '' };
+      const v = top ? { t: top.t, hash: FluoriteText.hash(top.content) } : { t: 0, hash: '' };
       last.set(path, v);
       return v;
     },
@@ -1615,7 +1615,7 @@
       const leaks = () => key === sideKey() && (unlocked.has(path) || isLockedNote(path)) && !FluoriteLock.isLocked(content);
       try {
         const prev = await this.lastOf(key, last, path);
-        const hash = textHash(content);
+        const hash = FluoriteText.hash(content);
         if (prev.hash === hash || leaks()) return;
         if (!force && Date.now() - prev.t < this.intervalMs()) return;
         const t = Date.now();
@@ -2392,20 +2392,21 @@
   }
   /* 너비 · 글꼴이 바뀌면(휴대폰 돌리기 · 창 크기 · 사이드바 · 옆 창 · 글자 크기) 줄이 다시 나뉜다 → 굴리거나 쓰기를 멈췄을 때 적어 둔 자리로
    *  (브라우저는 문단 맨 위만 붙들어 두어 긴 문단을 읽던 자리를 놓치고, 아이폰은 아예 붙들지 않는다)
-   *  잇따라 바뀌는 동안에는 처음 자리를 지킨다 – 사람이 손댄 뒤(stirred)에만 새로 적는다 */
+   *  잇따라 바뀌는 동안에는 처음 자리를 지킨다 – 사람이 손대거나(stirred) 1초쯤 잠잠해진 뒤에 움직인 것만 새로 적는다 */
   const keepers = [];
-  let stirred = true;
+  let stirred = true, calm = 0;
+  const still = () => { stirred = false; clearTimeout(calm); calm = setTimeout(() => { stirred = true; }, 1000); };
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, (e) => { if (t !== 'wheel' || !(e.ctrlKey || e.metaKey)) stirred = true; }, { capture: true, passive: true }));
-  //  panes: 굴리는 창, boxes: 너비를 잴 글, id: 무엇을 보고 있나(노트 · 보기 · 글), read · go: 자리를 적기 · 그리로 가기
+  //  panes: 굴리는 창, boxes: 너비를 잴 바깥 상자(글 상자는 넓은 표가 그려지면 함께 넓어진다), id: 무엇을 보고 있나(노트 · 보기 · 글), read · go: 자리를 적기 · 그리로 가기
   function keepPlaceOf(panes, boxes, id, read, go) {
     const width = () => boxes.map((x) => x.clientWidth).join(' ');
     let seen = null, was = null, timer = 0, w = width();
     const take = () => { was = id(); seen = was && read(); };
     const same = () => { const now = id(); return !!seen && !!now && now.every((x, i) => x === was[i]); };
-    const back = () => { if (same()) { stirred = false; go(seen); } };
+    const back = () => { if (same()) { still(); go(seen); } };
     const me = {
       note() { if (!stirred) return; seen = null; clearTimeout(timer); timer = setTimeout(take, 150); },
-      hold() { if (!same()) take(); stirred = false; requestAnimationFrame(back); }
+      hold() { if (!same()) take(); still(); requestAnimationFrame(back); }
     };
     // 너비가 달라진 뒤 아래의 알림보다 먼저 온 스크롤은 브라우저가 스스로 맞춘 것이다
     panes.forEach((x) => x.addEventListener('scroll', () => { if (width() === w) me.note(); }, { passive: true }));
@@ -2734,7 +2735,7 @@
   }
   const editor = editorLib.create(editorOpts);
   const isShut = (path) => isLockedNote(path) && !unlocked.has(path);
-  keepPlaceOf([el.editorPane, el.previewPane], [el.preview, editor.view.contentDOM], () => (current && !isShut(current) ? [current, settings.mode, noteText(current)] : null), placeNow, goPlace);
+  keepPlaceOf([el.editorPane, el.previewPane], [el.editorPane, el.previewPane].map((x) => x.querySelector('.sizer')), () => (current && !isShut(current) ? [current, settings.mode, noteText(current)] : null), placeNow, goPlace);
   // 두 번째 편집기(화면 나누기)에도 같은 설정이 가도록
   ['setOptions', 'setLivePreview', 'setAutoPair', 'refresh'].forEach((m) => {
     const orig = editor[m];
@@ -6329,13 +6330,7 @@
   });
 
   /* 안내 노트 – 앱이 업데이트되면 새 판으로 */
-  function textHash(text) {
-    const t = text.replace(/\r\n/g, '\n');
-    let x = 0x811c9dc5;
-    for (let i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
-    return x.toString(16);
-  }
-  const isOldWelcome = (p, text) => ((window.FL_WELCOME_OLD || {})[p] || []).includes(textHash(text));
+  const isOldWelcome = (p, text) => ((window.FL_WELCOME_OLD || {})[p] || []).includes(FluoriteText.hash(text));
   // 손대지 않은 예전 판 안내 노트는 조용히 최신판으로 바꾼다 (보관함을 열 때)
   async function upgradeWelcome() {
     let n = 0;

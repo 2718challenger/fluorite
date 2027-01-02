@@ -5,6 +5,7 @@
  *   FluoriteText.hunks(a, b)               → [{ a0, a1, b0, b1 }]     a 의 줄 [a0, a1) 이 b 의 줄 [b0, b1) 로 바뀜
  *   FluoriteText.changes(옛 글, 새 글)      → [{ from, to, insert }]   글자 자리로 (편집기의 커서 · 접기를 그대로 두고 바꿀 때)
  *   FluoriteText.merge3(base, ours, theirs) → { clean, text }        둘 다 base 에서 고친 글을 하나로
+ *   FluoriteText.hash(글)                  → 짧은 지문 (같은 글인지 견줄 때)
  *
  *   merge3: 서로 다른 줄을 고쳤으면 둘 다 살리고, 같은 자리에 둘 다 새 줄을 넣었으면(할 일 · 오늘의 노트 끝에 덧붙이기) 둘 다 넣는다.
  *   같은 줄을 서로 다르게 고쳤으면 clean: false – 부르는 쪽이 두 판을 모두 남긴다 (한쪽을 고르지 않는다).
@@ -269,5 +270,11 @@
     return { clean: true, text: out.join('\n') };
   }
 
-  return { decode: decode, lf: lf, hunks: hunks, changes: changes, merge3: merge3 };
+  function hash(text) {
+    var t = lf(text), x = 0x811c9dc5;
+    for (var i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+    return x.toString(16);
+  }
+
+  return { decode: decode, lf: lf, hunks: hunks, changes: changes, merge3: merge3, hash: hash };
 });
