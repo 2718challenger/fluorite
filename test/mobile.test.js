@@ -849,6 +849,48 @@ function fakeCapacitor(opts) {
   }
   ok('휴대폰 자판: 목록 · 인용 · 표 아래에 쓰면 빈 줄을 두고(한글 조합도), 이어 치는 기호 · 지우기는 그대로, 굵게 · 할 일 단추');
 
+  // 27. 손가락으로 굴리기: 튕겨 굴리는 동안 글이 튀지 않고, 표의 + 막대 · 그림 손잡이에서 굴리기를 시작해도 노트가 바뀌지 않음
+  {
+    const m = await page(), cdp = await m.ctx.newCDPSession(m.p), text = () => m.p.evaluate(() => fluorite.editor.getText()), top = () => m.p.evaluate(() => document.querySelector('#editor-pane').scrollTop);
+    const swipe = async (x, y, dx, dy) => { const at = (type, k) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx * k, y: y + dy * k }] }); await at('touchStart', 0); for (let k = 1; k <= 7; k++) { await m.p.waitForTimeout(9); await at('touchMove', k / 7); } await at('touchEnd', 1); };
+    const show = async (name, t) => { await m.p.evaluate(async ([n, t]) => { await fluorite.createFile(n, t); fluorite.open(n); fluorite.runCommand('view:edit'); document.querySelector('#editor-pane').scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }, [name, t]); await m.p.waitForTimeout(500); };
+    // 다이어그램은 처음 그릴 때 높이가 바뀌므로 뺀다
+    await show('굴리기.md', fs.readFileSync(path.join(__dirname, '..', 'Fluorite 문법 정리.md'), 'utf8').replace(/```mermaid[\s\S]*?```/g, ''));
+    await m.p.evaluate(() => {
+      const v = fluorite.editor.view, pane = document.querySelector('#editor-pane'), P = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), get = () => P.get.call(pane);
+      let fixed = 0, ref = null, at = null, top = 0, s = 0, f = 0; window.__jumps = []; window.__frames = 0;
+      Object.defineProperty(pane, 'scrollTop', { configurable: true, get, set(x) { const b = get(); P.set.call(pane, x); fixed += get() - b; } });      // 편집기가 자리를 맞추려고 굴린 양은 따로 센다
+      const rows = () => [...v.contentDOM.children].filter((e) => !e.classList.contains('cm-gap'));
+      const pick = () => { const r = pane.getBoundingClientRect(); ref = rows().find((e) => { const q = e.getBoundingClientRect(); return q.top >= r.top && q.top < r.bottom; }); at = ref && v.posAtDOM(ref); top = ref && ref.getBoundingClientRect().top; s = get(); f = fixed; };
+      // 프레임마다: 글이 움직인 양 = 손가락이 굴린 양
+      const tick = () => { window.__frames++; const e = ref && (ref.isConnected ? ref : rows().find((x) => v.posAtDOM(x) === at)); if (e) { const d = e.getBoundingClientRect().top - top + (get() - s) - (fixed - f); if (Math.abs(d) > 4) window.__jumps.push(Math.round(d) + 'px ' + v.state.doc.lineAt(at).number + '줄'); } pick(); if (!window.__quit) requestAnimationFrame(tick); };
+      pick(); requestAnimationFrame(tick);
+    });
+    for (let i = 0; i < 12; i++) { await swipe(180, 600, 0, -440); await m.p.waitForTimeout(450); } const far = await top(); for (let i = 0; i < 12; i++) { await swipe(180, 180, 0, 440); await m.p.waitForTimeout(450); }
+    const rolled = await m.p.evaluate(() => { window.__quit = true; delete document.querySelector('#editor-pane').scrollTop; return [window.__frames, window.__jumps]; });
+    assert.ok(far > 6000 && rolled[0] > 300, '실제로 굴러감 ' + far); assert.ok(rolled[1].length <= 2, '튕겨 굴리는 동안 글이 튐: ' + rolled[1].join(', '));
+    // + 막대와 그림 손잡이는 휴대폰에서 늘 보인다 – 거기서 굴리기를 시작해도 그대로, 톡 누르거나 옆으로 끌면 제 일을 한다
+    await m.p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 220; c.height = 120; c.getContext('2d').fillRect(0, 0, 220, 120); await fluorite.vault().writeBinary('첨부/그림.png', Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) => x.charCodeAt(0))); await fluorite.rescan(); });
+    const P = '굴리기에 쓰는 문단입니다. 여러 줄로 이어집니다. '.repeat(4) + '\n\n', T = '| 가 | 나 |\n|---|---|\n| 1 | 2 |\n\n', doc = P + P + P + T + P + '![[그림.png]]\n\n' + P.repeat(12);
+    await show('손.md', doc); const spot = (sel) => m.p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    for (const sel of ['.cm-fl-tadd.is-row', '.cm-fl-tadd.is-col', '.cm-fl-img-handle']) {
+      await m.p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 0; }); await m.p.waitForTimeout(120); const [x, y] = await spot(sel); await swipe(x, y, 4, -200); await m.p.waitForTimeout(400);
+      assert.strictEqual(await text(), doc, sel + ' 에서 굴리기 시작'); if (sel !== '.cm-fl-img-handle') assert.ok(await top() > 100, sel + ' 위에서도 굴러감');
+    }
+    await m.p.waitForTimeout(1200); await m.p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 0; }); await m.p.waitForTimeout(150);      // 튕긴 것이 멎은 뒤에 (구르는 동안의 톡은 멈추기다)
+    let at = await spot('.cm-fl-tadd.is-row'); await m.p.touchscreen.tap(at[0], at[1]); await m.p.waitForTimeout(200); assert.match(await text(), /\| 1 +\| 2 +\|\n\| +\| +\|\n\n/, '톡 누르면 행이 는다');
+    await m.p.evaluate(() => { document.activeElement.blur(); document.querySelector('.cm-fl-img-handle').scrollIntoView({ block: 'center' }); }); await m.p.waitForTimeout(300);
+    at = await spot('.cm-fl-img-handle'); await swipe(at[0], at[1], -70, 10); await m.p.waitForTimeout(200); assert.match(await text(), /!\[\[그림\.png\|\d+\]\]/, '옆으로 끌면 크기가 바뀐다');
+    // 설정의 슬라이더: 굴리려고 짚은 것으로는 값이 바뀌지 않고, 톡 누르기 · 옆으로 밀기는 된다 (짚은 자리로 값이 튀어 글자 크기가 바뀌었다)
+    await m.p.evaluate(() => { fluorite.runCommand('app:settings'); [...document.querySelectorAll('#settings [data-section]')].find((e) => e.dataset.section === 'fonts').click(); }); await m.p.waitForTimeout(400);
+    const size = () => m.p.evaluate(() => { const r = document.querySelector('input[type=range][data-key=fontSize]'); return [+r.value, parseInt(r.nextElementSibling.textContent, 10), JSON.parse(localStorage.getItem('fluorite.settings')).fontSize].join(' '); });
+    const slide = async (dx, dy) => { await m.p.$eval('input[type=range][data-key=fontSize]', (e) => e.scrollIntoView({ block: 'center' })); await m.p.waitForTimeout(150); const [x, y] = await spot('input[type=range][data-key=fontSize]'); if (dx || dy) await swipe(x + 30, y, dx, dy); else await m.p.touchscreen.tap(x + 30, y); await m.p.waitForTimeout(500); return size(); };
+    const was = await size(); for (const [dx, dy] of [[0, -160], [0, 160], [40, -130]]) assert.strictEqual(await slide(dx, dy), was, '슬라이더에서 굴리기 시작');
+    const tapped = await slide(0, 0), slid = await slide(-90, 4); assert.ok(tapped !== was && new Set(tapped.split(' ')).size === 1, '톡 누르기 ' + tapped); assert.ok(slid !== tapped && new Set(slid.split(' ')).size === 1, '옆으로 밀기 ' + slid);
+    assert.deepStrictEqual(m.errs, []); await m.ctx.close();
+    ok('손가락으로 굴리기: 튕겨 굴려도 글이 튀지 않고, 표의 + 막대 · 그림 손잡이 · 설정의 슬라이더에서 시작해도 노트와 설정이 그대로');
+  }
+
   console.log('  페이지 오류 없음');
   await b.close(); server.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

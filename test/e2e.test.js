@@ -850,6 +850,52 @@ const url = require('url');
     ok('보던 자리: 편집 ↔ 읽기를 오가거나 다른 노트에 갔다 와도, 창 너비 · 글자 크기를 바꾸거나 앱을 다시 켜도 맨 위의 글이 그대로, 나란히 보기는 긴 문단 안에서도 함께');
   }
 
+  // ---------- 굴리기 · 누르기: 편집기가 아는 줄의 자리 = 화면에 그려진 자리 ----------
+  {
+    const guide = require('fs').readFileSync(path.join(__dirname, '..', 'Fluorite 문법 정리.md'), 'utf8'), bad = [];
+    const show = async (name, text) => { await p.evaluate(async ([n, t]) => { await fluorite.createFile(n, t); fluorite.open(n); fluorite.runCommand('view:edit'); document.querySelector('#editor-pane').scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }, [name, text]); await p.waitForTimeout(200); };
+    // 줄마다 견준다. keep 이면 앞서 본 가운데 줄이 지금 어디 있는지도
+    const look = (keep) => p.evaluate((keep) => {
+      const v = fluorite.editor.view, pane = document.querySelector('#editor-pane'), r = pane.getBoundingClientRect(), mid = r.top + r.height / 2, rows = [...v.contentDOM.children].filter((e) => !e.classList.contains('cm-gap'));
+      const off = rows.filter((e) => e.classList.contains('cm-line')).map((e) => { const pos = v.posAtDOM(e), l = v.lineBlockAt(pos), t = Array.isArray(l.type) ? l.type.find((x) => x.type === 0) || l : l; return [v.state.doc.lineAt(pos).number + '줄', Math.round(e.getBoundingClientRect().top - v.documentTop - t.top)]; }).filter((x) => Math.abs(x[1]) > 1);
+      if (!keep) { const e = rows.find((x) => { const q = x.getBoundingClientRect(); return q.top <= mid && q.bottom > mid; }); window.__at = e ? v.posAtDOM(e) : null; }
+      const e = window.__at == null ? null : rows.find((x) => v.posAtDOM(x) === window.__at);
+      return { y: e ? e.getBoundingClientRect().top : null, s: pane.scrollTop, left: pane.scrollHeight - pane.clientHeight - pane.scrollTop, off: off.slice(0, 3).join(' ') };
+    }, keep);
+    await show('굴리기.md', guide); const mid = await p.$eval('#editor-pane', (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }); await p.mouse.move(mid[0], mid[1]);
+    for (const dir of [1, -1]) for (let i = 0; i < 90; i++) {
+      const a = await look(false); if (dir > 0 ? a.left < 420 : a.s < 420) break;
+      await p.mouse.wheel(0, dir * 400); await p.waitForTimeout(60); const z = await look(true);
+      if (a.y != null && z.y != null && Math.abs(z.y - a.y + dir * 400) > 4) bad.push((dir > 0 ? '↓' : '↑') + i + ' 글이 ' + Math.round(z.y - a.y) + 'px 움직임');
+      if (z.off) bad.push((dir > 0 ? '↓' : '↑') + i + ' 어긋난 줄 ' + z.off);
+    }
+    assert.deepStrictEqual(bad, [], '휠을 굴리면 글은 그만큼만 움직인다');
+    // 속성 · 그림 · 수식 · 표 아래의 줄을 누르면 그 줄에 커서 (예전에는 한두 줄 아래에 놓였다)
+    const png = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 160; c.height = 70; c.getContext('2d').fillRect(0, 0, 160, 70); return c.toDataURL(); });
+    await show('누르기.md', '---\n태그: 수학\n날짜: 2026-01-02\n---\n\n글 1\n\n![](' + png + ')\n\n글 2\n\n$$\n\\frac{a}{b}\n$$\n\n글 3\n\n```js\n1\n```\n\n글 4\n\n> [!note] 제목\n> 속\n\n글 5\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n글 6\n\n# 큰 제목\n\n글 7');
+    for (let n = 1; n <= 7; n++) {
+      const at = await p.evaluate((k) => { const e = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent === k), t = document.createRange(); t.selectNodeContents(e); const q = t.getClientRects()[0]; return [q.left + 8, (q.top + q.bottom) / 2]; }, '글 ' + n);
+      await p.mouse.click(at[0], at[1]); await p.waitForTimeout(40);
+      assert.strictEqual(await p.evaluate(() => { const s = fluorite.editor.view.state; return s.doc.lineAt(s.selection.main.head).text; }), '글 ' + n, '누른 줄에 커서');
+    }
+    // 줄 번호와 접기 화살표는 그 줄의 첫 글줄 높이에 (여러 줄로 나뉜 긴 줄 · 큰 제목 · 콜아웃 · 코드 블록도)
+    await p.evaluate(() => fluorite.editor.setOptions({ lineNumbers: true }));
+    await show('번호.md', '# 큰 제목\n\n## 둘째\n\n- ' + '아주 긴 목록입니다. '.repeat(30) + '\n\t- 안쪽\n\n> [!tip] 콜아웃\n> 글\n\n```js\nlet a = 1;\n```\n\n' + '긴 문단입니다. '.repeat(40) + '\n');
+    const rows = await p.evaluate(() => {
+      const v = fluorite.editor.view, out = [];
+      for (const e of v.contentDOM.querySelectorAll('.cm-line')) {
+        const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let t = w.nextNode(); while (t && t.parentElement.closest('.cm-fl-code-lang')) t = w.nextNode(); if (!t || !t.data.trim()) continue;      // 코드 이름표는 글줄이 아니다
+        const g = document.createRange(); g.setStart(t, 0); g.setEnd(t, 1); const q = g.getClientRects()[0], n = v.state.doc.lineAt(v.posAtDOM(e)).number, c = (q.top + q.bottom) / 2, line = e.getBoundingClientRect();
+        const num = [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((x) => x.textContent === String(n) && x.offsetHeight), m = document.createRange(); m.selectNodeContents(num); const r = m.getBoundingClientRect(); out.push([n + ' 번호', Math.round(Math.abs((r.top + r.bottom) / 2 - c))]);
+        const fold = [...document.querySelectorAll('.cm-foldGutter .cm-gutterElement')].find((x) => { const b = x.getBoundingClientRect(); return b.height && Math.abs(b.top - line.top) < 12 && x.firstElementChild; }); if (fold) { const b = (fold.querySelector('svg') || fold.firstElementChild).getBoundingClientRect(); out.push([n + ' 화살표', Math.round(Math.abs((b.top + b.bottom) / 2 - c))]); }
+      }
+      return out;
+    });
+    assert.ok(rows.length > 9 && rows.some((x) => /화살표/.test(x[0])), JSON.stringify(rows)); assert.deepStrictEqual(rows.filter((x) => x[1] > 5), [], '번호 · 화살표가 첫 글줄에');
+    await p.evaluate(() => fluorite.editor.setOptions({ lineNumbers: false }));
+    ok('편집 화면: 긴 노트를 휠로 굴려도 글이 튀지 않고, 속성 · 그림 · 수식 · 표 아래를 눌러도 누른 줄에 커서, 줄 번호 · 접기 화살표는 첫 글줄에');
+  }
+
   // ---------- LaTeX Suite ----------
   await p.evaluate(async () => { await fluorite.createFile('수식 입력.md', ''); fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
   await p.waitForTimeout(200);

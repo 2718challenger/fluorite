@@ -2676,6 +2676,7 @@
         ? '<div class="fl-properties is-collapsed"><div class="fl-properties-title">속성 ' + fm.entries.length + '개 (숨김 · 누르면 편집)</div></div>'
         : sanitize(FluoriteSyntax.renderProperties(fm, { resolve: linkResolve })));
     },
+    fillDrawn: (root) => fillMermaid(root),
     renderInline: (src) => memo('i', hereKey(src), () => sanitize(md.renderInline(src, { resolve: linkResolve }))),
     renderBlock: (src) => memo('b', hereKey(src), () => sanitize(md.render(src, { resolve: linkResolve, embed: renderEmbed }))),
     highlightColor: FluoriteSyntax.highlightColor,
@@ -2951,15 +2952,24 @@
     } finally { const junk = document.getElementById('d' + id); if (junk) junk.remove(); }
   }
   let mermaidBusy = false, mermaidAgain = false;
+  const mermaidNow = () => (document.documentElement.dataset.theme === 'light' ? 'default' : 'dark');
+  const mermaidSource = (box) => { const e = box.querySelector('.fl-mermaid-src'); return e ? e.textContent : box.dataset.src || ''; };
+  // 한 번 그려 본 다이어그램은 바로 채운다 (원문이 한 프레임 보였다가 높이가 바뀌면 굴리던 글이 흔들린다)
+  function fillMermaid(root) {
+    for (const box of root.querySelectorAll('.fl-mermaid:not([data-done])')) {
+      const src = mermaidSource(box), svg = mermaidCache.get(mermaidNow() + '\n' + src);
+      if (!svg) continue;
+      box.dataset.done = '1'; box.dataset.src = src; box.innerHTML = svg; box.classList.add('is-drawn');
+    }
+  }
   async function drawMermaid() {
     if (mermaidBusy) { mermaidAgain = true; return; }
     mermaidBusy = true;
     try {
-      const theme = document.documentElement.dataset.theme === 'light' ? 'default' : 'dark';
+      const theme = mermaidNow();
       for (const box of $$('.fl-mermaid:not([data-done])')) {
         box.dataset.done = '1';
-        const srcEl = box.querySelector('.fl-mermaid-src');
-        const src = srcEl ? srcEl.textContent : box.dataset.src || '';
+        const src = mermaidSource(box);
         box.dataset.src = src;
         try {
           const svg = await mermaidSvg(src, theme);
@@ -2987,6 +2997,7 @@
       if (found) break;
     }
     if (!found) return;
+    if (mermaidCache.size) { fillMermaid(document); if (!document.querySelector('.fl-mermaid:not([data-done])')) return; }
     mermaidRaf = requestAnimationFrame(() => { mermaidRaf = 0; if (document.querySelector('.fl-mermaid:not([data-done])')) drawMermaid(); });
   }).observe(document.body, { childList: true, subtree: true });
   // 테마를 바꾸면 다시 그린다
@@ -7521,7 +7532,14 @@
     const val = settings[key] == null ? def : settings[key];
     const out = h('span', { class: 'slider-value' }, fmt(val));
     const r = h('input', { type: 'range', min, max, step, value: val, 'data-key': key });
-    r.addEventListener('input', () => { out.textContent = fmt(+r.value); changed(key, +r.value, after); });
+    // 손가락으로 화면을 굴리려고 슬라이더를 짚으면 값이 짚은 자리로 튄다. 그래서 톡 눌렀는지 · 옆으로 미는지 굴리는지 정해질 때까지 적용을 미루고, 굴리기였으면(pointercancel) 되돌린다
+    let touch = null;
+    const apply = () => { touch = null; out.textContent = fmt(+r.value); if (+r.value !== +(settings[key] == null ? def : settings[key])) changed(key, +r.value, after); };
+    r.addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY, v: r.value } : null; });
+    r.addEventListener('pointermove', (e) => { const dx = touch ? Math.abs(e.clientX - touch.x) : 0; if (dx >= 8 && dx > Math.abs(e.clientY - touch.y)) apply(); });
+    r.addEventListener('pointerup', () => { if (touch) apply(); });
+    r.addEventListener('pointercancel', () => { if (!touch) return; r.value = touch.v; out.textContent = fmt(+r.value); touch = null; });
+    r.addEventListener('input', () => { if (!touch) apply(); });
     return h('div', { class: 'slider' }, r, out);
   }
   function textArea(key, placeholder, after, rows) {

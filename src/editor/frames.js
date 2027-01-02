@@ -176,9 +176,10 @@ export function frames(on) {
     const b = up.length ? stacked(up, 0, last) : { cls: '', style: '' };
     return { cls: ['cm-fl-boxed', b.cls, x ? 'cm-fl-li-box' : ''].filter(Boolean).join(' '), style: [b.style, x ? '--li: ' + x.li : ''].filter(Boolean).join('; ') };
   }
+  // 바깥 여백은 편집기가 높이로 세지 못해 누른 줄과 커서가 어긋난다 → 감싼 것이 없어도 늘 상자(flow-root) 안에
   function boxed(n, html, cls, last) {
-    const b = box(n, last);
-    return b ? on.html('<div class="' + cls + '">' + html + '</div>', b.cls, 'div', b.style) : on.html(html, cls, 'div');
+    const b = box(n, last) || { cls: 'cm-fl-boxed', style: '' };
+    return on.html('<div class="' + cls + '">' + html + '</div>', b.cls, 'div', b.style);
   }
   /** 블록의 원문 – 인용 표시와 목록 몫의 들여쓰기를 뗀 것 */
   function source(n, last) {
@@ -217,7 +218,7 @@ export function frames(on) {
       const line = doc.line(l), isFence = l === first.number || (f.closed && l === last.number);
       if (own && l === first.number) { if (f.showFences) add(n.from, line.to, mark('cm-fl-codeblock-fence', '')); else hide(n.from, line.to); continue; }       // 글머리가 있는 줄은 목록의 줄로 남는다
       if (isFence && !f.showFences) { add(line.from, line.to, Decoration.replace({ block: true }), true); continue; }
-      addLine(line.from, lineCls('cm-fl-codeblock' + nest.cls + (isFence ? ' cm-fl-codeblock-fence' : '') + (l === top ? ' cm-fl-codeblock-begin' : '') + (l === bottom ? ' cm-fl-codeblock-end' : ''), nest.style));
+      addLine(line.from, lineCls('cm-fl-codeblock' + nest.cls + (isFence ? ' cm-fl-codeblock-fence' : '') + (l === top ? ' cm-fl-codeblock-begin' + (label ? ' cm-fl-labeled' : '') : '') + (l === bottom ? ' cm-fl-codeblock-end' : ''), nest.style));
       if (l === top && label) addWidget(line.from, Decoration.widget({ widget: label, side: -1 }));
       if (pad) margin(line, pad);
     }

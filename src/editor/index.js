@@ -1,9 +1,9 @@
 // Fluorite 편집기 – CodeMirror 6 + Obsidian 식 라이브 프리뷰
 // 빌드: npm run build:editor  →  js/vendor/editor.bundle.js (window.FluoriteEditor)
-import { EditorState, StateField, StateEffect, Compartment, EditorSelection, RangeSetBuilder, Prec, Transaction } from '@codemirror/state';
+import { EditorState, StateField, StateEffect, Compartment, EditorSelection, Facet, RangeSet, RangeSetBuilder, Prec, Transaction } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, drawSelection, placeholder, dropCursor, rectangularSelection, ViewPlugin,
-  lineNumbers, highlightActiveLineGutter, highlightActiveLine, tooltips
+  lineNumbers, highlightActiveLineGutter, highlightActiveLine, tooltips, GutterMarker, gutterLineClass
 } from '@codemirror/view';
 import { history, historyKeymap, defaultKeymap, undo, redo } from '@codemirror/commands';
 import {
@@ -119,14 +119,17 @@ export async function highlightCode(code, lang) {
 /* ------------------------------------------------------------------
  * 위젯
  * ------------------------------------------------------------------ */
+// 그려 둔 다이어그램을 바로 채우는 함수 (앱이 준다) – 다시 나올 때마다 원문이 잠깐 보이며 높이가 바뀌면 글이 흔들린다
+const fillDrawn = Facet.define({ combine: (v) => v[0] || (() => {}) });
 class HtmlWidget extends WidgetType {
   constructor(html, cls, tag = 'span', style = '') { super(); this.html = html; this.cls = cls; this.tag = tag; this.style = style; }
   eq(o) { return o.html === this.html && o.cls === this.cls && o.tag === this.tag && o.style === this.style; }
-  toDOM() {
+  toDOM(view) {
     const el = document.createElement(this.tag);
     el.className = this.cls;
     if (this.style) el.setAttribute('style', this.style);
     el.innerHTML = this.html;
+    if (this.html.includes('fl-mermaid')) view.state.facet(fillDrawn)(el);
     return el;
   }
   ignoreEvent() { return false; }        // 누르면 커서가 들어가 원문이 보인다
@@ -136,7 +139,7 @@ class ImageEmbedWidget extends HtmlWidget {
   constructor(html, src) { super(html, 'cm-fl-embed cm-fl-image-embed markdown-preview'); this.src = src; }
   eq(o) { return o instanceof ImageEmbedWidget && o.html === this.html && o.src === this.src; }
   toDOM(view) {
-    const el = super.toDOM();
+    const el = super.toDOM(view);
     const img = el.querySelector('img');
     if (!img) return el;
     const handle = document.createElement('span');
@@ -150,22 +153,27 @@ class ImageEmbedWidget extends HtmlWidget {
     handle.addEventListener('mousedown', stop);
     handle.addEventListener('pointerdown', (e) => {
       stop(e);
-      const startX = e.clientX, startW = img.getBoundingClientRect().width;
+      const startX = e.clientX, startY = e.clientY, startW = img.getBoundingClientRect().width, was = img.getAttribute('style');
       const max = Math.max(60, view.contentDOM.clientWidth - 8);
-      let w = Math.round(startW);
+      let w = Math.round(startW), on = false;
       handle.setPointerCapture && handle.setPointerCapture(e.pointerId);
-      el.classList.add('is-resizing');
       const move = (ev) => {
-        w = Math.round(Math.max(24, Math.min(max, startW + ev.clientX - startX)));
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        // 옆으로 끌 때만 – 휴대폰에서 화면을 굴리려고 댄 손이 그림 크기를 바꾸지 않게
+        if (!on && (Math.abs(dx) < (ev.pointerType === 'mouse' ? 2 : 8) || Math.abs(dx) * 2 < Math.abs(dy))) return;
+        on = true;
+        el.classList.add('is-resizing');
+        w = Math.round(Math.max(24, Math.min(max, startW + dx)));
         img.style.width = w + 'px'; img.style.height = 'auto';
         handle.dataset.size = w + 'px';
       };
-      const up = () => {
+      const up = (ev) => {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
         handle.removeEventListener('pointercancel', up);
         el.classList.remove('is-resizing');
-        if (Math.abs(w - startW) < 2) return;
+        if (ev.type === 'pointercancel') { if (was == null) img.removeAttribute('style'); else img.setAttribute('style', was); return; }
+        if (!on || Math.abs(w - startW) < 2) return;
         const pos = view.posAtDOM(el);
         const now = view.state.sliceDoc(pos, pos + this.src.length);
         if (now !== this.src) return;
@@ -236,6 +244,13 @@ const hide = Decoration.replace({});
 const hiddenLine = Decoration.replace({ block: true });
 const markCls = (cls, attributes) => Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
 const lineCls = (cls, attributes) => Decoration.line(attributes ? { class: cls, attributes } : { class: cls });
+// 줄 번호 · 접기 화살표가 그 줄의 첫 행에 맞도록, 위 여백이나 글자 크기가 다른 줄의 이름을 여백 칸에도 붙인다 (css 의 .fl-row-…)
+class RowMark extends GutterMarker { constructor(name) { super(); this.elementClass = 'fl-row-' + name; } eq(o) { return o.elementClass === this.elementClass; } }
+const rowName = (cls) => {
+  const m = /\bcm-fl-(?:(h[1-6])|callout(?:-n)?-(title)|codeblock-(begin)|(hr)-line)\b/.exec(cls); if (!m) return '';
+  return m[3] ? 'code' + (/ cm-fl-nested\b/.test(cls) ? '-in' : '') + (/ cm-fl-labeled\b/.test(cls) ? ' fl-row-labeled' : '') : m[1] || m[2] || m[4];
+};
+const rowsOf = new WeakMap();          // 그린 장식 → 여백 칸에 붙일 이름들
 const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;   // 닫는 태그가 없는 HTML 태그
 const CALLOUT_LINE = /^\s{0,3}>\s?\[!([\p{L}][\p{L}\p{N}_-]*)\]([+-]?)[ \t]*(.*)$/u;
 
@@ -707,20 +722,26 @@ function buildLivePreview(state, opts, range) {
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (kept[mid].from <= pos) { hit = kept[mid]; lo = mid + 1; } else hi = mid - 1; }
     return hit;
   };
-  const out = [];
+  const out = [], rows = [];
   for (const d of deco) {
     if (d.replace) { if (keptSet.has(d)) out.push(d.value.range(d.from, d.to)); continue; }
     const r = coverAt(d.from);
-    if (d.line) { if (!(r && r.value.spec.block && d.from <= r.to)) out.push(d.value.range(d.from)); }
+    if (d.line) {
+      if (r && r.value.spec.block && d.from <= r.to) continue;
+      out.push(d.value.range(d.from));
+      const row = rowName(d.value.spec.class); if (row) rows.push(new RowMark(row).range(d.from));
+    }
     else if (d.widget) out.push(d.value.range(d.from));
     else if (d.to > d.from && !(r && r.to > r.from && d.to <= r.to)) out.push(d.value.range(d.from, d.to));
   }
-  return Decoration.set(out, true);
+  const set = Decoration.set(out, true);
+  rowsOf.set(set, RangeSet.of(rows, true));
+  return set;
 }
 
 // 긴 노트에서도 빠르도록 화면에 보이는 곳(앞뒤 여유 포함)만 그린다
 const setRange = StateEffect.define();
-const RANGE_MARGIN = 6000;
+const RANGE_MARGIN = 6000, RANGE_EDGE = 2000;
 const rangeField = StateField.define({
   create: (state) => ({ from: 0, to: Math.min(state.doc.length, 20000) }),
   update(v, tr) {
@@ -784,12 +805,75 @@ const rangeTracker = ViewPlugin.fromClass(class {
     const vp = view.viewport;
     const r = view.state.field(rangeField, false);
     if (!r) return;
-    const inside = vp.from >= r.from && vp.to <= r.to;
+    // 가장자리에 다가서면 미리 옮긴다 (넘어선 뒤에 옮기면 새로 나온 줄이 원문으로 한 번 그려졌다가 다시 그려진다)
+    const inside = (r.from === 0 || vp.from >= r.from + RANGE_EDGE) && (r.to >= view.state.doc.length || vp.to <= r.to - RANGE_EDGE);
     const tooBig = (r.to - r.from) > (vp.to - vp.from) + 4 * RANGE_MARGIN;   // 문서 전체를 바꾼 뒤처럼 범위가 커진 경우
     if (inside && !tooBig) return;
     const next = { from: Math.max(0, vp.from - RANGE_MARGIN), to: Math.min(view.state.doc.length, vp.to + RANGE_MARGIN) };
-    Promise.resolve().then(() => { if (view.dom.isConnected) view.dispatch({ effects: setRange.of(next) }); });
+    Promise.resolve().then(() => {
+      if (!view.dom.isConnected) return;
+      view.dispatch({ effects: setRange.of(next) });
+      // 범위를 벗어난 줄은 어림한 높이로 돌아가 글이 밀린다. 다음 프레임까지 미루면 그사이 더 굴러서 편집기가 자리 맞추기를 그만두므로 바로 맞춘다
+      if (!view.viewState.scrollTarget) view.measure();
+    });
   }
+});
+
+/* 굴리는 동안 글이 튀지 않게 – 편집기(CodeMirror)는 안 그린 줄의 높이를 어림하고, 그려서 잰 뒤 그만큼 굴려 자리를 맞춘다. 이 앱에서는 다섯 가지가 어긋나 몇백 px 씩 튀었다
+ *  1. 글줄 높이의 기준: 화면에 보이는 짧은 영문 줄로 재는데, 제목 · 코드 · 표마다 줄 높이가 달라 굴리다 보면 기준이 바뀌고 그때마다 재어 둔 높이를 모두 버렸다 → 늘 보통 글줄 하나로 잰다
+ *  2. 붙들어 둘 줄: 빨리 굴려 화면 맨 위가 아직 안 그려졌으면 그 안 그린 표 · 그림을 붙들어, 그려지며 커진 만큼 보던 글이 밀렸다 → 화면에 보이는 그려진 줄을 붙든다
+ *  3. 잇따른 갱신: 높이를 재기 전에 두 번 갱신하면 첫 갱신 앞의 자리를 잊고 어림한 높이를 기준으로 맞췄다 → 재기 전까지는 처음 자리를 지킨다
+ *  4. 빠뜨린 맞춤: 그릴 줄과 높이가 함께 바뀌고 다음 차례에 더 바뀐 것이 없으면 맞추지 않고 끝냈다 → 한 차례 더 돌린다
+ *  5. 맞추는 때: 바깥 상자가 굴러가는 편집기는 커서가 없고 손 · 휠을 멈춘 지 0.1초가 지나면 맞추지 않는다 (휴대폰에서 튕겨 올릴 때 · 위쪽 그림이 늦게 뜰 때) → 늘 맞춘다. 아이폰의 관성 스크롤은 편집기가 따로 가린다 */
+const steady = new WeakSet();
+function steadyScroll(view) {
+  const doc = Object.getPrototypeOf(view.docView), vs = Object.getPrototypeOf(view.viewState);
+  Object.defineProperty(view.inputState, 'lastWheelEvent', { get: () => Infinity, set() { /* 시각은 쓰지 않는다 */ } });
+  if (steady.has(vs)) return;          // 나머지는 편집기 둘(옆 창)이 함께 쓴다
+  steady.add(vs);
+  doc.measureTextSize = function () {
+    const row = document.createElement('div'), text = 'abc def ghi jkl mno pqr stu';
+    row.className = 'cm-line';
+    row.style.cssText = 'position: absolute; width: 99999px; visibility: hidden';
+    row.textContent = text;
+    let size = null;
+    this.view.observer.ignore(() => {
+      this.view.contentDOM.appendChild(row);
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      const r = range.getClientRects()[0], lineHeight = row.getBoundingClientRect().height;
+      size = { lineHeight, charWidth: r && r.width ? r.width / text.length : 7, textHeight: r && r.height ? r.height : lineHeight };
+      row.remove();
+    });
+    return size;
+  };
+  vs.scrollAnchorAt = function (top) {
+    const block = this.lineBlockAtHeight(top + 12 - this.paddingTop), first = this.viewportLines[0];
+    return block.from >= this.viewport.from || first.top - top > this.pixelViewport.bottom - this.pixelViewport.top ? block : first;
+  };
+  const update = vs.update, measure = vs.measure;
+  vs.measure = function () {
+    const r = measure.call(this), HEIGHT = 2, VIEWPORT = 4, GEOMETRY = 16;
+    if (!r && this.flOwed) { this.flOwed = false; return GEOMETRY; }
+    this.flOwed = !!(r & HEIGHT && r & VIEWPORT);
+    return r;
+  };
+  vs.update = function (u, target) {
+    const pos = this.scrollAnchorPos, height = this.scrollAnchorHeight;      // 재고 나면 height 가 -1 이 된다
+    update.call(this, u, target);
+    if (height >= 0) { this.scrollAnchorPos = pos < 0 ? pos : u.changes.mapPos(pos, -1); this.scrollAnchorHeight = height; }
+  };
+}
+
+// 그림이 뜨거나 다이어그램이 그려져 높이가 바뀌면 다시 재게 한다. 편집기는 글을 고친 뒤 75ms 안에 바뀐 것은 제가 바꾼 것으로 보고 넘겨,
+// 막 연 노트에서 그림 아래를 누르면 다른 줄에 커서가 놓였다
+const lateSize = ViewPlugin.fromClass(class {
+  constructor(view) {
+    if (!window.ResizeObserver) return;
+    this.seen = new ResizeObserver(() => { if (Math.abs(view.contentDOM.getBoundingClientRect().height - view.contentHeight) > .5) view.requestMeasure(); });
+    this.seen.observe(view.contentDOM);
+  }
+  destroy() { if (this.seen) this.seen.disconnect(); }
 });
 
 function livePreview(opts) {
@@ -802,9 +886,9 @@ function livePreview(opts) {
       }
       return value;
     },
-    provide: (f) => EditorView.decorations.from(f)
+    provide: (f) => [EditorView.decorations.from(f), gutterLineClass.from(f, (set) => rowsOf.get(set) || RangeSet.empty)]
   });
-  return [rangeField, field, rangeTracker, spaceWidth, EditorView.contentAttributes.of({ class: 'is-live-preview' })];
+  return [rangeField, field, rangeTracker, spaceWidth, lateSize, opts.fillDrawn ? fillDrawn.of(opts.fillDrawn) : [], EditorView.contentAttributes.of({ class: 'is-live-preview' })];
 }
 
 /* ------------------------------------------------------------------
@@ -1411,6 +1495,7 @@ export function create(opts) {
   }
 
   const view = new EditorView({ parent: o.parent, dispatchTransactions: dispatchSound, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  steadyScroll(view);
 
   // 상태를 통째로 갈아 끼운다 (노트 바꾸기)
   //   안드로이드 크롬 · 웹뷰에서는 자판과 EditContext 로 글을 주고받는데, view.setState 는 그 안의 글 · 커서를 앞 노트 것으로 둔다
@@ -1532,7 +1617,8 @@ export function create(opts) {
       const rect = scroller.getBoundingClientRect(), head = view.state.selection.main.head;
       let pos = head;
       const c = view.coordsAtPos(head), cursor = !!c && c.bottom > rect.top + 4 && c.top < rect.top + scroller.clientHeight - 24;
-      if (!cursor) pos = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 2, y: rect.top + 6 }, false);
+      // 막 굴려서 그 줄이 아직 그려지지 않았으면 글자 자리를 못 찾고 오류가 난다 → 줄 맨 앞으로 (탭 바꾸기까지 막히지 않게)
+      if (!cursor) try { pos = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 2, y: rect.top + 6 }, false); } catch { pos = view.lineBlockAtHeight(rect.top + 6 - view.documentTop).from; }
       const block = view.lineBlockAt(pos), y = rowTop(pos), cell = view.contentDOM.querySelector('.cm-fl-tcell.is-editing');
       const eye = cell ? Math.max(rect.top, cell.getBoundingClientRect().top) : cursor ? y : rect.top;
       return { pos, off: y - rect.top, h: eye - view.documentTop, at: eye - rect.top, line: view.state.doc.lineAt(block.from).number - 1, top: block.top + view.documentTop - rect.top, cursor };

@@ -711,14 +711,14 @@ textarea.inline-title { resize: none; overflow: hidden; }
 .cm-fl-tcell > :first-child { margin-top: 0; }
 .cm-fl-tgrip, .cm-fl-tadd {
   position: absolute; z-index: 2; display: none; align-items: center; justify-content: center;
-  user-select: none; -webkit-user-select: none; touch-action: none;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
   color: var(--text-faint); background: var(--bg-primary); border-radius: 4px;
 }
 .cm-fl-tgrip svg, .cm-fl-tadd svg { display: block; pointer-events: none; }
 .cm-fl-tgrid.has-grips .cm-fl-tgrip { display: flex; }
 .cm-fl-tgrid:hover .cm-fl-tadd { display: flex; }
 .cm-fl-tgrid.is-dragging .cm-fl-tadd { display: none; }
-.cm-fl-tgrip { cursor: grab; }
+.cm-fl-tgrip { cursor: grab; touch-action: none; }   /* 끌어서 옮긴다 (+ 막대 위에서는 화면이 굴러간다) */
 .cm-fl-tgrip:hover { color: var(--text-muted); background: var(--bg-hover); }
 .cm-fl-tgrip:active, .cm-fl-tgrid.is-dragging .cm-fl-tgrip { cursor: grabbing; color: var(--text-on-accent, #fff); background: var(--accent); }
 .cm-fl-tgrip.is-row { width: 14px; height: 22px; transform: translate(-50%, -50%); }
@@ -1327,7 +1327,7 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .cm-line.cm-fl-frontmatter { font-family: var(--font-mono); font-size: .875em; background: var(--code-bg); color: var(--text-muted); }
 .cm-line.cm-fl-frontmatter.is-first { border-top-left-radius: var(--radius-s); border-top-right-radius: var(--radius-s); padding-top: 2px; }
 .cm-line.cm-fl-frontmatter.is-last { border-bottom-left-radius: var(--radius-s); border-bottom-right-radius: var(--radius-s); padding-bottom: 2px; }
-.cm-fl-properties { cursor: text; }
+.cm-fl-properties { display: flow-root; cursor: text; }          /* 안쪽 여백이 밖으로 새면 편집기가 높이로 세지 못한다 */
 .cm-fl-properties .fl-properties { margin: 0 0 .6em; }
 /* 나가는 링크 · 북마크 · 링크되지 않은 언급 */
 .outlink, .bookmark-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: var(--radius-s); cursor: pointer; font-size: var(--font-ui-small); color: var(--text-normal); }
@@ -1352,8 +1352,21 @@ code, kbd, samp, pre, tt { font-family: var(--font-mono); }
 .hover-empty { color: var(--text-muted); font-size: var(--font-ui-small); }
 /* 접기: 편집기 화살표는 마우스를 올릴 때만 (Obsidian 처럼) */
 .cm-editor .cm-gutters { background: transparent !important; border-right: 0 !important; color: var(--text-faint); }
-.cm-foldGutter .cm-gutterElement { display: flex; align-items: flex-end; justify-content: center; width: 14px; cursor: pointer; padding-bottom: .62em; box-sizing: border-box; }
-.cm-fl-fold-marker { display: inline-block; width: 6px; height: 6px; border-right: 1.6px solid var(--text-faint); border-bottom: 1.6px solid var(--text-faint); transform: rotate(45deg) translate(-1px, -1px); opacity: 0; transition: opacity .12s, transform .12s; }
+/*   줄 번호 · 화살표는 그 줄의 첫 행에 맞춘다 – 아래의 위 여백(--row-top) · 글자 크기(--row-fs) · 줄 높이(--row-lh)는 편집 줄의 것과 같아야 한다 (.fl-row-… 은 편집기가 붙인다) */
+.cm-gutterElement { --row-fs: 1em; --row-lh: var(--line-height); --row-top: 0px; box-sizing: border-box; }
+.cm-gutterElement:is(.fl-row-h1, .fl-row-h2, .fl-row-h3, .fl-row-h4, .fl-row-h5, .fl-row-h6) { --row-lh: 1.2; --row-top: calc(var(--row-fs) * .45); }
+.cm-gutterElement.fl-row-h1 { --row-fs: var(--h1-size); }
+.cm-gutterElement.fl-row-h2 { --row-fs: var(--h2-size); }
+.cm-gutterElement.fl-row-h3 { --row-fs: var(--h3-size); }
+.cm-gutterElement.fl-row-h4 { --row-fs: var(--h4-size); }
+.cm-gutterElement.fl-row-h5 { --row-fs: var(--h5-size); }
+.cm-gutterElement.fl-row-h6 { --row-fs: var(--h6-size); }
+.cm-gutterElement:is(.fl-row-title, .fl-row-code) { --row-top: 12px; }
+.cm-gutterElement.fl-row-code-in { --row-top: 18px; }
+.cm-gutterElement.fl-row-hr { --row-lh: 2; }
+.cm-editor .cm-gutters .cm-lineNumbers .cm-gutterElement { padding-top: calc(var(--row-top) + (var(--row-fs) * var(--row-lh) - 1em * var(--line-height)) / 2 + (var(--row-fs) - 1em) * .3); }          /* 큰 제목은 글자의 아랫선을 맞춘다 */
+.cm-foldGutter .cm-gutterElement { display: flex; align-items: flex-start; justify-content: center; width: 14px; cursor: pointer; }
+.cm-fl-fold-marker { display: inline-block; width: 6px; height: 6px; border-right: 1.6px solid var(--text-faint); border-bottom: 1.6px solid var(--text-faint); margin-top: calc(var(--row-top) + var(--row-fs) * var(--row-lh) / 2 - 3px); transform: rotate(45deg) translate(-1px, -1px); opacity: 0; transition: opacity .12s, transform .12s; }
 .cm-fl-fold-marker.is-closed { transform: rotate(-45deg); opacity: 1; border-color: var(--text-accent); }
 .cm-editor:hover .cm-fl-fold-marker, .cm-fl-fold-marker:hover { opacity: 1; }
 .cm-foldPlaceholder { background: var(--bg-secondary); border: 1px solid var(--border); color: var(--text-muted); border-radius: 4px; padding: 0 6px; margin: 0 4px; cursor: pointer; }
@@ -1468,7 +1481,7 @@ body.is-web.is-editing { padding-bottom: 0; }   /* 키보드가 올라오면 홈
 body.is-web .app .ribbon, body.is-web .app .sidebar-left { bottom: var(--safe-b); }
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   /* 아이폰 Safari 는 16px 보다 작은 입력칸을 누르면 화면을 확대한다 */
-  body.is-web input, body.is-web textarea, body.is-web select { font-size: max(16px, 1em); }
+  body.is-web input, body.is-web textarea:not(.inline-title), body.is-web select { font-size: max(16px, 1em); }
 }
 
 /* ---------- PDF 보기 (형광펜·메모) ---------- */
@@ -1737,8 +1750,10 @@ body.is-web .view-content, body.is-mobile .view-content { touch-action: pan-x pa
 }
 /* 휴대폰 · 좁은 화면: 편집기 코드 블록의 언어 이름을 첫 줄 위 빈 자리에 (오른쪽 위에 두면 첫 줄 글자를 덮는다) */
 @media (pointer: coarse), (max-width: 600px) {
-  .cm-line.cm-fl-codeblock-begin:has(> .cm-fl-code-lang) { padding-top: 2.2em; }
-  .cm-line.cm-fl-nested.cm-fl-codeblock-begin:has(> .cm-fl-code-lang) { padding-top: calc(2.2em + 6px); }
+  .cm-line.cm-fl-codeblock-begin.cm-fl-labeled { padding-top: 2.2em; }
+  .cm-line.cm-fl-nested.cm-fl-codeblock-begin.cm-fl-labeled { padding-top: calc(2.2em + 6px); }
+  .cm-gutterElement.fl-row-labeled { --row-top: calc(.875em * 2.2); }
+  .cm-gutterElement.fl-row-code-in.fl-row-labeled { --row-top: calc(.875em * 2.2 + 6px); }
   .cm-fl-code-lang { top: 8px; }
   .cm-fl-nested > .cm-fl-code-lang { top: 14px; }
 }

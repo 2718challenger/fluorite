@@ -456,7 +456,7 @@ class GridState {
     const on = (type, fn, opt) => dom.addEventListener(type, fn, opt);
 
     on('mousedown', (e) => {
-      if (e.target.closest('.cm-fl-tgrip, .cm-fl-tadd')) { e.preventDefault(); return; }
+      if (e.target.closest('.cm-fl-tgrip, .cm-fl-tadd, .cm-fl-planner-chip')) { e.preventDefault(); return; }
       if (this.widget.ignoreEvent(e) === false) return;           // 링크·태그는 편집기가 연다
       const el = cellOf(e.target) || (e.target.closest('th,td') && e.target.closest('th,td').querySelector('.cm-fl-tcell'));
       if (e.button !== 0) return;
@@ -540,23 +540,18 @@ class GridState {
     on('keydown', (e) => this.onKey(e));
     // 넓은 표를 옆으로 넘기면 + 자리를 다시 (끝까지 넘기면 열 + 가 다시 보인다)
     on('scroll', () => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => this.placeAdds()); }, true);
-    // 손잡이: 누르면 메뉴, 끌면 옮기기
-    on('pointerdown', (e) => {
-      const chip = e.target.closest && e.target.closest('.cm-fl-planner-chip');
+    // 행 · 열 더하기(+)와 계획표 단추: 눌렀다 뗐을 때만. 닿자마자 움직이면, 휴대폰에서 굴리려고 댄 손에 빈 행 · 열이 생긴다
+    on('click', (e) => {
+      const chip = e.target.closest && e.target.closest('.cm-fl-planner-chip'), add = e.target.closest && e.target.closest('.cm-fl-tadd');
       if (chip) {
-        e.preventDefault();
         const rc = chip.getBoundingClientRect();
         this.menu(rc.left, rc.bottom + 4, this.cleanMenu(this.plannerItems(this.editing ? this.editing.r : null)));
-        return;
-      }
+      } else if (add && add.classList.contains('is-col')) this.insertCol(this.model.cols);
+      else if (add) this.insertRow(this.rows());
+    });
+    // 손잡이: 누르면 메뉴, 끌면 옮기기
+    on('pointerdown', (e) => {
       const grip = e.target.closest && e.target.closest('.cm-fl-tgrip');
-      const add = e.target.closest && e.target.closest('.cm-fl-tadd');
-      if (add) {
-        e.preventDefault();
-        if (add.classList.contains('is-col')) this.insertCol(this.model.cols);
-        else this.insertRow(this.rows());
-        return;
-      }
       if (!grip || e.button !== 0) return;
       e.preventDefault();
       const isRow = grip.classList.contains('is-row');

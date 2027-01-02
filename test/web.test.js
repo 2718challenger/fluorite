@@ -57,6 +57,11 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mNk+M9Qz0A
   assert.strictEqual(await p.evaluate(() => localStorage.getItem('fluorite.vault')), null, '노트는 localStorage 가 아니라 IndexedDB 에');
   ok('노트 만들기·고치기 → 새로고침해도 유지 (IndexedDB)');
 
+  // 노트 제목은 편집 · 읽기 화면에서 같은 크기 (아이폰의 자동 확대를 막는 입력 칸 16px 이 편집 화면 제목까지 줄여 놓았다)
+  const titles = []; for (const mode of ['view:edit', 'view:read']) { await p.evaluate((m) => fluorite.runCommand(m), mode); await p.waitForTimeout(150); titles.push(await p.evaluate(() => { const e = [...document.querySelectorAll('.inline-title')].find((x) => x.offsetWidth), s = getComputedStyle(e); return [s.fontSize, s.lineHeight, s.fontWeight, Math.round(e.getBoundingClientRect().top)].join(' '); })); }
+  assert.strictEqual(titles[0], titles[1]); assert.ok(parseFloat(titles[0]) > 20, titles[0]); await p.evaluate(() => fluorite.runCommand('view:edit'));
+  ok('휴대폰 화면의 노트 제목: 편집 · 읽기에서 같은 크기와 자리');
+
   // 그림 넣기 → 새로고침해도 표시
   await p.evaluate(async (b64) => {
     fluorite.open('아이폰/첫 노트.md');
