@@ -208,6 +208,7 @@
 
   // 표 줄 안의 | 를 칸 나눔으로 읽지 않게 잠시 바꿔 두는 글자 (루비·위키링크·임베드 안의 |)
   var BAR = '';
+  var MBAR = '\uE000';
   // 인라인 글을 따로 읽어 토큰으로 (루비 바탕·읽기, 위키링크 별칭 안의 서식)
   function inlineTokens(state, text) {
     var out = [];
@@ -414,6 +415,29 @@
     });
   }
 
+  // 안쪽 글(루비 · 링크 별칭 · 콜아웃 제목 · 그림 설명)의 \* · &amp; · U+코드도 글자로.
+  // markdown-it(text_join)과 위의 규칙은 문단 바로 아래의 것만 바꾸므로, 그대로 두면 \* 가 "< />" 로 그려진다
+  function nestedText(md, uni) {
+    var join = function (list) {
+      var out = [];
+      list.forEach(function (t) {
+        var p = out[out.length - 1];
+        if (t.type === 'text_special') t.type = 'text';
+        if (t.type === 'text' && p && p.type === 'text') p.content += t.content; else out.push(t);
+      });
+      out.forEach(function (t) { if (uni && t.type === 'text') t.content = replaceUnicode(t.content); else deep(t); });
+      return out;
+    };
+    var deep = function (t) {
+      if (t.type === 'inline') { (t.children || []).forEach(deep); return; }
+      if (t.children && t.children.length) t.children = join(t.children);
+      if (!t.meta) return;
+      if (t.type === 'fl_callout_open') t.meta.title = join(t.meta.title);
+      else if (t.type === 'fl_ruby') { t.meta.over = t.meta.over.map(join); t.meta.below = t.meta.below.map(join); }
+    };
+    md.core.ruler.push('fl_nested_text', function (state) { state.tokens.forEach(deep); });
+  }
+
   /* ------------------------------------------------------------------
    * 5. 할 일 목록  - [ ] / - [x]
    * ------------------------------------------------------------------ */
@@ -461,7 +485,7 @@
     md.core.ruler.push('fl_source_map', function (state) {
       state.tokens.forEach(function (t) {
         if (t.map && t.nesting === 1 && t.level === 0) t.attrSet('data-line', String(t.map[0]));
-        if (t.map && (t.type === 'fence' || t.type === 'code_block' || t.type === 'hr' || t.type === 'html_block') && t.level === 0) {
+        if (t.map && (t.type === 'fence' || t.type === 'code_block' || t.type === 'hr' || t.type === 'html_block' || t.type === 'fl_math_block') && t.level === 0) {
           t.attrSet('data-line', String(t.map[0]));
         }
       });
@@ -769,6 +793,22 @@
     return { size: size, caption: caption };
   }
   function embeds(md) {
+    // 그림만 있는 줄은 윗글 · 아랫글 옆에 붙지 않고 제 줄에 (편집 화면에서처럼). ![]() 로 쓴 그림은 imageLines 일 때만 – CommonMark 는 앞뒤 글과 한 줄로 잇는다
+    md.core.ruler.after('inline', 'fl_image_line', function (state) {
+      var pic = function (c) { return c.type === 'fl_embed' ? IMAGE_EXT.test(c.meta.target) : c.type === 'image' && !!state.md.options.imageLines; };
+      state.tokens.forEach(function (t) {
+        var kids = t.type === 'inline' && t.children || [], from = 0;
+        for (var i = 0; i <= kids.length; i++) {
+          if (i < kids.length && kids[i].type !== 'softbreak' && kids[i].type !== 'hardbreak') continue;
+          var line = kids.slice(from, i);
+          if (line.some(pic) && line.every(function (c) { return pic(c) || /^link_(open|close)$/.test(c.type) || (c.type === 'text' && !c.content.trim()); })) {
+            if (from) kids[from - 1].type = 'hardbreak';
+            if (i < kids.length) kids[i].type = 'hardbreak';
+          }
+          from = i + 1;
+        }
+      });
+    });
     md.inline.ruler.before('image', 'fl_embed', function (state, silent) {
       var src = state.src, pos = state.pos;
       if (src.charCodeAt(pos) !== 0x21 || src.charCodeAt(pos + 1) !== 0x5B || src.charCodeAt(pos + 2) !== 0x5B) return false;
@@ -1004,8 +1044,58 @@
     }
     return '<code class="math-source">' + String(tex).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</code>';
   }
+  // 표 한 줄에서 안의 | 가 칸 나눔이 아닌 곳 [[안쪽 시작, 안쪽 끝, 종류, 기호까지 시작, 끝]] – `코드` · $수식$ · [[노트|별칭]] · {漢字|かんじ}. 짝이 없는 기호는 보통 글자다
+  function tableSpans(line) {
+    var out = [], i = 0, n = line.length, j, end;
+    while (i < n) {
+      var c = line[i];
+      if (c === '\\') { i += 2; continue; }
+      if (c === '`') {
+        var tick = /^`+/.exec(line.slice(i))[0].length, runs = /`+/g, m;
+        runs.lastIndex = i + tick; end = -1;
+        while ((m = runs.exec(line))) if (m[0].length === tick) { end = m.index; break; }
+        if (end >= 0) out.push([i + tick, end, 'code', i, end + tick]);
+        i = end < 0 ? i + tick : end + tick; continue;
+      }
+      if (c === '$') {
+        var d = line[i + 1] === '$' ? 2 : 1, start = i + d; end = -1;
+        if (d === 1 && /[\s$]/.test(line[start] || ' ')) { i++; continue; }
+        for (j = start; j < n; j++) {
+          if (line[j] === '\\') { j++; continue; }
+          if (d === 2 ? line.slice(j, j + 2) === '$$' : line[j] === '$') {
+            if (d === 2 || !(/\s/.test(line[j - 1]) || /[0-9]/.test(line[j + 1] || ''))) end = j;
+            break;
+          }
+        }
+        if (end < 0) { i++; continue; }
+        out.push([start, end, 'math', i, end + d]); i = end + d; continue;
+      }
+      // [[노트|별칭]] · ![[그림.png|200]]
+      if (c === '[' && line[i + 1] === '[') {
+        end = line.indexOf(']]', i + 2);
+        var win = end < 0 ? '' : line.slice(i + 2, end);
+        if (win.trim() && !/[\[\]]/.test(win)) { out.push([i + 2, end, 'link', i, end + 2]); i = end + 2; continue; }
+      }
+      // {바탕|읽기}
+      if (c === '{' && line[i + 1] !== '{') {
+        var sc = scanRuby(line, i, n);
+        if (sc && rubyParts(sc.parts)) { out.push([i, sc.end + 1, 'ruby', i, sc.end + 1]); i = sc.end + 1; continue; }
+      }
+      i++;
+    }
+    return out;
+  }
+  // 표 한 줄에서 칸을 나누는 | 의 자리 (편집기의 표 격자도 이것을 쓴다 – 읽기 보기와 칸이 어긋나지 않게)
+  function tableCuts(line) {
+    var spans = tableSpans(line), out = [], k = 0;
+    for (var i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
+      while (k < spans.length && spans[k][1] <= i) k++;
+      if (line[i - 1] !== '\\' && !(k < spans.length && spans[k][0] <= i)) out.push(i);
+    }
+    return out;
+  }
   // 표 줄의 $|x|$ · {漢字|かんじ} · [[노트|별칭]] – 안의 | 를 칸 나눔으로 읽지 않게, 표를 나누기 전에 잠시 바꿔 둔다
-  //   수식 안은  (renderTex 가 되돌림), 루비·링크 안은  (각 규칙이 | 로 읽고, 남은 것은 fl_restore_bar 가 되돌림)
+  //   수식 안은 MBAR (renderTex 가 되돌림), 루비·링크·코드 안은 BAR (각 규칙이 | 로 읽고, 남은 것은 fl_restore_bar 가 되돌림)
   function protectTableMath(src) {
     if (src.indexOf('|') < 0) return src;
     var fence = null;
@@ -1014,43 +1104,9 @@
       if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
       if (f) { fence = f[1]; return line; }
       if (line.indexOf('|') < 0 || !/[$\[{`]/.test(line) || /^ {4,}/.test(line)) return line;
-      var out = '', i = 0, n = line.length;
-      while (i < n) {
-        var c = line[i];
-        if (c === '\\') { out += line.slice(i, i + 2); i += 2; continue; }
-        if (c === '`') {
-          // `a|b` – 코드 안의 | (와 GFM 식 \|) 도 칸 나눔이 아니다
-          var tick = /^`+/.exec(line.slice(i))[0], close = line.indexOf(tick, i + tick.length);
-          if (close < 0) { out += line.slice(i); break; }
-          out += tick + line.slice(i + tick.length, close).replace(/\\?\|/g, BAR) + tick; i = close + tick.length; continue;
-        }
-        if (c === '$') {
-          var d = line[i + 1] === '$' ? 2 : 1, start = i + d, end = -1;
-          if (d === 1 && /[\s$]/.test(line[start] || ' ')) { out += c; i++; continue; }
-          for (var j = start; j < n; j++) {
-            if (line[j] === '\\') { j++; continue; }
-            if (d === 2 ? line.slice(j, j + 2) === '$$' : line[j] === '$') {
-              if (d === 1 && (/\s/.test(line[j - 1]) || /[0-9]/.test(line[j + 1] || ''))) break;
-              end = j; break;
-            }
-          }
-          if (end < 0) { out += c; i++; continue; }
-          out += line.slice(i, start) + line.slice(start, end).replace(/\|/g, '') + line.slice(end, end + d);
-          i = end + d; continue;
-        }
-        // [[노트|별칭]] · ![[그림.png|200]]
-        if (c === '[' && line[i + 1] === '[') {
-          var wc = line.indexOf(']]', i + 2), win = wc < 0 ? '' : line.slice(i + 2, wc);
-          if (wc > 0 && win.trim() && !/[\[\]]/.test(win)) { out += '[[' + win.replace(/\\?\|/g, BAR) + ']]'; i = wc + 2; continue; }
-        }
-        // {바탕|읽기}
-        if (c === '{' && line[i + 1] !== '{') {
-          var sc = scanRuby(line, i, n);
-          if (sc && rubyParts(sc.parts)) { out += line.slice(i, sc.end + 1).replace(/\|/g, function (b, k, whole) { return BAR; }); i = sc.end + 1; continue; }
-        }
-        out += c; i++;
-      }
-      return out;
+      return tableSpans(line).reduceRight(function (out, x) {
+        return out.slice(0, x[0]) + out.slice(x[0], x[1]).replace(x[2] === 'math' || x[2] === 'ruby' ? /\|/g : /\\?\|/g, x[2] === 'math' ? MBAR : BAR) + out.slice(x[1]);
+      }, line);
     }).join('\n');
   }
   function math(md, katex) {
@@ -1174,9 +1230,15 @@
       if (lang === 'mermaid') {
         return '<div class="fl-mermaid"' + at + '><pre class="fl-mermaid-src">' + md.utils.escapeHtml(t.content) + '</pre></div>\n';
       }
-      if (TIMETABLE_LANGS[lang]) return timetable(md, t.content, at, env);
+      if (TIMETABLE_LANGS[lang]) return timetable(md, t.meta && t.meta.timetable || readTimetable(md, t.content, env), at, env);
       return prev ? prev(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
     };
+    // 시간표 칸은 글을 읽을 때 함께 읽는다: 그리면서 읽으면 칸마다 노트의 각주 목록이 붙고, 칸에서만 부른 각주는 목록에서 빠진다
+    md.core.ruler.after('inline', 'fl_timetable', function (state) {
+      state.tokens.forEach(function (t) {
+        if (t.type === 'fence' && TIMETABLE_LANGS[(t.info ? md.utils.unescapeAll(t.info).trim() : '').split(/\s+/)[0].toLowerCase()]) t.meta = { timetable: readTimetable(md, t.content, state.env) };
+      });
+    });
   }
 
   /* ------------------------------------------------------------------
@@ -1190,24 +1252,41 @@
   var TT_COLORS = ['#e3f2fd', '#fce4ec', '#e8f5e9', '#fff3e0', '#ede7f6', '#e0f7fa', '#f9fbe7', '#fbe9e7', '#e8eaf6', '#f1f8e9'];
   var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
   var WEEK_EN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  var DAY = /^(?:[월화수목금토일](?:요일)?|(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?:day|nesday|urday)?)$/i;
   function parseTimetable(src) {
     var days = null, rows = [];
     String(src).split('\n').forEach(function (line) {
       if (!line.trim()) return;
-      var m = /^(.*?)\s*(?:[:：]\s+|[:：]$|\|)\s*(.*)$/.exec(line);
-      if (!m) { rows.push({ label: line.trim(), cells: null }); return; }
-      var label = m[1].trim(), cells = m[2].split(/\s*[,，|]\s*/).map(function (c) { c = c.trim(); return c === '-' ? '' : c; });
+      if (/^\s*\|.*\|\s*$/.test(line)) {                       // | 표처럼 | 적은 줄
+        if (/^[\s|:-]+$/.test(line) && line.indexOf('-') >= 0) return;
+        line = line.replace(/^\s*\|/, '').replace(/\|\s*$/, '');
+      }
+      if (!days && !rows.length) {                             // 첫 줄이 '월, 화, 수' 나 '교시 | 월 | 화' 면 '요일:' 이 없어도 요일
+        var names = line.split(/[\s,，|:：]+/).filter(Boolean), known = names.filter(function (x) { return DAY.test(x); });
+        if (known.length > 1 && (known.length === names.length || (known.length === names.length - 1 && !DAY.test(names[0])))) { days = known; return; }
+      }
+      // 나누는 기호( : , | )는 [[노트|별칭]] · $f(x, y)$ · `a, b` 안에서는 보통 글자다
+      var spans = tableSpans(line), cut = [], re = /[:：](?=\s|$)|[,，|]/g, m;
+      while ((m = re.exec(line))) if (!spans.some(function (p) { return m.index >= p[3] && m.index < p[4]; }) && (cut.length ? !/[:：]/.test(m[0]) : !/[,，]/.test(m[0]))) cut.push(m.index);
+      if (!cut.length) { rows.push({ label: line.trim(), cells: null }); return; }
+      var label = line.slice(0, cut[0]).trim(), cells = cut.map(function (at, i) { var c = line.slice(at + 1, cut[i + 1]).trim(); return c === '-' ? '' : c; });
       if (!days && /^(요일|days?)$/i.test(label)) { days = cells.filter(Boolean); return; }
       rows.push({ label: label, cells: cells });
     });
     return { days: days || ['월', '화', '수', '목', '금'], rows: rows };
   }
+  // 칸의 글을 인라인 토큰으로 (kids: 칸마다 토큰들, 가로로 한 칸이면 그 줄의 토큰들)
+  function readTimetable(md, src, env) {
+    var tt = parseTimetable(src), kids = function (s) { return s ? md.parseInline(s, env)[0].children : []; };
+    tt.rows.forEach(function (r) { r.kids = r.cells ? tt.days.map(function (d, i) { return kids(r.cells[i]); }) : kids(r.label); });
+    return tt;
+  }
   // 과목 이름 (링크는 보이는 글, 서식 기호는 빼고) – 같은 과목은 같은 색
   function ttKey(name) {
     return name.replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, function (m0, a, b) { return b || a; }).replace(/[*_=~`]/g, '').trim();
   }
-  function timetable(md, src, at, env) {
-    var tt = parseTimetable(src), esc = md.utils.escapeHtml;
+  function timetable(md, tt, at, env) {
+    var esc = md.utils.escapeHtml;
     var now = new Date(), today = -1;
     if (!(env && env.embedded) && !(env && env.export)) {
       tt.days.forEach(function (d, i) {
@@ -1215,7 +1294,7 @@
         if (k === WEEK[now.getDay()] || k === WEEK[now.getDay()] + '요일' || k.slice(0, 3) === WEEK_EN[now.getDay()]) today = i;
       });
     }
-    var inl = function (s) { return s ? md.renderInline(s, env) : ''; };
+    var inl = function (kids) { return md.renderer.renderInline(kids, md.options, env || {}); };
     // 처음 나온 순서대로 색을 준다 (과목이 10개 이하면 겹치지 않는다)
     var colors = {}, nColor = 0;
     var ttColor = function (c) { var k = ttKey(c); if (!colors[k]) colors[k] = TT_COLORS[nColor++ % TT_COLORS.length]; return colors[k]; };
@@ -1223,12 +1302,12 @@
     tt.days.forEach(function (d, i) { out += '<th' + (i === today ? ' class="is-today"' : '') + '>' + esc(d) + '</th>'; });
     out += '</tr></thead><tbody>';
     tt.rows.forEach(function (r) {
-      if (!r.cells) { out += '<tr class="fl-tt-break"><th></th><td colspan="' + tt.days.length + '">' + inl(r.label) + '</td></tr>'; return; }
+      if (!r.cells) { out += '<tr class="fl-tt-break"><th></th><td colspan="' + tt.days.length + '">' + inl(r.kids) + '</td></tr>'; return; }
       var lm = /^(.*?)\s*(\d{1,2}:\d{2}(?:\s*[~\-–]\s*\d{1,2}:\d{2})?)$/.exec(r.label);
       out += '<tr><th>' + (lm ? esc(lm[1]) + '<small>' + esc(lm[2]) + '</small>' : esc(r.label)) + '</th>';
       for (var i = 0; i < tt.days.length; i++) {
         var c = r.cells[i] || '';
-        out += '<td' + (c ? ' style="--tt-color:' + ttColor(c) + '"' : '') + (i === today ? ' class="is-today"' : '') + '>' + inl(c) + '</td>';
+        out += '<td' + (c ? ' style="--tt-color:' + ttColor(c) + '"' : '') + (i === today ? ' class="is-today"' : '') + '>' + inl(r.kids[i]) + '</td>';
       }
       out += '</tr>';
     });
@@ -1431,6 +1510,7 @@
     if (o.codeLabels) codeLabels(md, o.codeLabel);
     if (o.diagrams) diagrams(md);
     if (o.sourceMap) sourceMap(md);
+    nestedText(md, o.unicode);
     // 표 보호용으로 바꿔 둔 글자가 (루비·링크가 아니게 되어) 남았으면 | 로 되돌린다
     md.core.ruler.push('fl_restore_bar', function (state) {
       if (state.src.indexOf(BAR) < 0 && state.src.indexOf('\uE000') < 0) return;
@@ -1446,8 +1526,8 @@
   }
 
   return {
-    createParser: createParser, DEFAULTS: DEFAULTS, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
-    texDefs: texDefs, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
+    createParser: createParser, DEFAULTS: DEFAULTS, tableSpans: tableSpans, tableCuts: tableCuts, replaceUnicode: replaceUnicode, renderTex: renderTex, setCalc: setCalc, calcSuffix: calcSuffix, calcScope: calcScope, imageAlias: imageAlias, parseTimetable: parseTimetable,
+    texDefs: texDefs, parseTexDef: parseDef, expandTexMacros: expandTexMacros, setVaultMacros: setVaultMacros, vaultMacroDefs: vaultMacroDefs, DEFAULT_MACROS: DEFAULT_MACROS,
     calloutInfo: calloutInfo, calloutIconSvg: calloutIconSvg, splitKeys: splitKeys, IMAGE_EXT: IMAGE_EXT,
     highlightColor: highlightColor, HL_COLORS: HL_COLORS,
     scanFrontmatter: scanFrontmatter, renderProperties: renderProperties

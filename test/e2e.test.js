@@ -354,6 +354,8 @@ const url = require('url');
       .map((x) => [x.querySelector('.setting-info'), x.querySelector('.setting-name')]).filter(([i, n]) => i && n && n.textContent.length > 2 && i.getBoundingClientRect().width < 120)
       .map(([, n]) => n.textContent));
     assert.deepStrictEqual(narrow, [], `설정 ${sec}: 설명 칸이 좁게 눌림`);
+    const leak = await p.$eval('.settings-body', (b) => { const out = [], w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/^\s*(null|undefined|false|true|NaN|\[object.*)\s*$/.test(w.currentNode.data)) out.push(w.currentNode.data); return out; });
+    assert.deepStrictEqual(leak, [], `설정 ${sec}: 값이 글자로 그대로 보임`);
   }
   await p.click('[data-section="links"]');
   const ex = await p.$eval('textarea[data-key="excluded"]', (t) => { const it = t.closest('.setting-item'), i = it.querySelector('.setting-info').getBoundingClientRect(), r = t.getBoundingClientRect(); return { below: r.top >= i.bottom - 1, wide: r.width > it.getBoundingClientRect().width * 0.9 }; });
@@ -417,6 +419,17 @@ const url = require('url');
   const lineNo = await p.evaluate(() => { const v = fluorite.editor.view; return v.state.doc.lineAt(v.state.selection.main.head).number; });
   assert.strictEqual(lineNo, 4, '찾은 줄로 이동');
   ok('보관함 전체 검색(Ctrl+Shift+F): 결과·줄 번호·강조, 정규식·tag:·"구절"·path:, 누르면 그 줄로 이동');
+  // 결과 줄의 표시: 정규식 · 맥(NFD) 글 · & 가 든 글 · 긴 줄의 뒤쪽
+  {
+    const nfd = '가나다 한글'.normalize('NFD');
+    await p.evaluate(async (nfd) => { await fluorite.createFile('검색/표시.md', 'R&D 와 amp 그리고 <b> 태그\n' + nfd + ' 은 맥에서 쓴 글\n' + '긴 줄 '.repeat(80) + '끝쪽낱말 뒤\n전화 010-1234-5678 번\n'); }, nfd);
+    const hit = async (q) => { await p.evaluate(() => fluorite.runCommand('search:vault')); await p.fill('#modal-input', q); await p.waitForTimeout(250); const r = await p.$$eval('#modal-list .suggestion', (n) => n.filter((x) => x.querySelector('.s-title').textContent.startsWith('표시')).map((x) => [[...x.querySelectorAll('.s-hit')].map((h) => h.textContent), (x.querySelector('.s-note') || x).textContent])); await p.keyboard.press('Escape'); return r; };
+    const amp = await hit('amp 표시'); assert.deepStrictEqual(amp[0][0], ['amp'], JSON.stringify(amp)); assert.ok(amp[0][1].includes('R&D 와 amp 그리고 <b> 태그'), '&amp; 가 깨지지 않는다: ' + amp[0][1]);
+    assert.deepStrictEqual((await hit('한글 맥에서'))[0][0].map((x) => x.normalize('NFC')), ['한글', '맥에서'], 'NFD 글도 표시');
+    const far = await hit('끝쪽낱말'); assert.ok(far[0][0][0] === '끝쪽낱말' && far[0][1].length < 200, '긴 줄은 맞은 곳 둘레만: ' + far[0][1]);
+    assert.deepStrictEqual((await hit('/\\d{3}-\\d{4}-\\d{4}/'))[0][0], ['010-1234-5678'], '정규식으로 맞은 곳');
+  }
+  ok('검색 결과의 표시: 정규식 · NFD 글 · & 가 든 글 · 긴 줄');
 
   // 마크다운 링크 [글](노트.md) 이름 바꾸기
   await p.evaluate(async () => {
@@ -653,8 +666,9 @@ const url = require('url');
     fluorite.open('표 입력.md'); fluorite.runCommand('view:edit');
   });
   await p.waitForTimeout(200);
-  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(3).to } }); });
-  await p.keyboard.press('Enter'); await p.keyboard.type('나'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
+  // (원문을 손으로 치는 중 – 표 안에 먼저 커서를 두어 원문을 편 뒤 줄 끝으로)
+  await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(3).from + 3 } }); });
+  await p.keyboard.press('End'); await p.keyboard.press('Enter'); await p.keyboard.type('나'); await p.keyboard.press('Tab'); await p.keyboard.type('2');
   let tdoc = await src();
   assert.strictEqual(tdoc, '| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |\n');
   await p.keyboard.press('Tab'); await p.keyboard.type('다');           // 마지막 칸에서 Tab → 새 행
@@ -772,7 +786,7 @@ const url = require('url');
   await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: v.state.doc.length, insert: '추가' } }); });
   await p.evaluate(() => fluorite.runCommand('tab:prev')); await p.waitForTimeout(700);
   const y1 = await curY(); const l1 = await curLine();
-  assert.ok(/본문 줄 120/.test(l1) && y1 != null && Math.abs(y1 - y0) <= 12, '탭 복귀: y0=' + y0 + ' y1=' + y1 + ' ' + l1);
+  assert.ok(/본문 줄 120/.test(l1) && y1 != null && Math.abs(y1 - y0) <= 2, '탭 복귀: y0=' + y0 + ' y1=' + y1 + ' ' + l1);
   // (2) Ctrl+E (편집 → 읽기 → 편집)
   await p.keyboard.press('Control+E'); await p.waitForTimeout(500);
   const readInfo = await p.evaluate(() => {
@@ -783,9 +797,104 @@ const url = require('url');
   assert.ok(readInfo && readInfo.off > -40 && readInfo.off < readInfo.h - 20, '읽기 보기에서 같은 줄이 화면 안: ' + JSON.stringify(readInfo));
   await p.keyboard.press('Control+E'); await p.waitForTimeout(700);
   const y2 = await curY();
-  assert.ok(y2 != null && Math.abs(y2 - y0) <= 12, 'Ctrl+E 왕복: y0=' + y0 + ' y2=' + y2);
+  assert.ok(y2 != null && Math.abs(y2 - y0) <= 2, 'Ctrl+E 왕복: y0=' + y0 + ' y2=' + y2);
   await p.evaluate(() => fluorite.runCommand('tab:close')); await p.waitForTimeout(150);
   ok('편집 위치 유지: 다른 탭에서 편집하고 돌아와도, Ctrl+E 로 읽기 보기에 다녀와도 커서 줄이 화면에서 같은 자리 (' + y0 + 'px → ' + y1 + ' · ' + y2 + ')');
+
+  // 보기를 오가거나 노트를 바꿨다 돌아와도 보던 글이 그대로: 맨 위에 걸린 글이 1px 안 (예전에는 오갈 때마다 12px 씩 밀리고, 긴 문단을 읽던 자리는 수백 px 튀었다)
+  {
+    const para = '긴 문단입니다. 줄이 여러 번 바뀌도록 길게 적습니다. '.repeat(24); let md = '---\ntags: 공부\n---\n\n# 첫 제목\n\n';
+    for (let i = 1; i <= 6; i++) md += '## 제목 ' + i + '\n\n' + i + '째 ' + para + '\n\n- 목록 ' + i + '\n- 둘째 ' + i + '\n\n| 시간 | 할 일 ' + i + ' |\n|---|---|\n| 9:00 | 수학 ' + i + ' |\n| ~10:00 | 영어 ' + i + ' |\n\n```js\n' + [1, 2, 3, 4, 5, 6].map((k) => 'let a' + i + k + ' = 1;').join('\n') + '\n```\n\n$$\nx_' + i + '^2\n$$\n\n짧은 글 ' + i + '\n\n';
+    await p.evaluate(async (t) => { await fluorite.createFile('자리.md', t); await fluorite.createFile('자리 짧은.md', '짧은 글\n'); fluorite.open('자리.md'); fluorite.runCommand('view:edit'); }, md); await p.waitForTimeout(250);
+    const go = async (c) => { await p.evaluate((c) => (c.endsWith('.md') ? fluorite.open(c) : fluorite.runCommand(c)), c); await p.waitForTimeout(120); };
+    const roll = async (sel, y) => { await p.evaluate(([s, y]) => { const e = document.querySelector(s); e.dispatchEvent(new WheelEvent('wheel', { bubbles: true })); e.scrollTop = y; }, [sel, y]); await p.waitForTimeout(70); };
+    const top = (sel) => p.evaluate((s) => { const t = document.querySelector(s).getBoundingClientRect().top; for (const e of document.querySelectorAll(s === '#preview-pane' ? '#preview > h1, #preview > h2, #preview > p, #preview li, #preview tr' : '#editor-pane .cm-line, #editor-pane tr')) { const r = e.getBoundingClientRect(), x = e.textContent.replace(/[\s•]+/g, ''); if (x && r.bottom > t + 4) return [x.slice(0, 14), r.top - t]; } return ['', 0]; }, sel);
+    const bad = [], same = (k, a, b, by = 1) => { if (a[0] !== b[0] || Math.abs(a[1] - b[1]) > by) bad.push(k + ' ' + JSON.stringify(a) + ' → ' + JSON.stringify(b)); };
+    for (const y of [40, 420, 1900]) {
+      await go('view:edit'); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 0 } })); await roll('#editor-pane', y); const a = await top('#editor-pane');
+      await go('view:read'); const r = await top('#preview-pane'); if (y === 420) same('편집 → 읽기, 긴 문단 가운데', a, r, 30);
+      await go('view:edit'); same('편집 → 읽기 → 편집 ' + y, a, await top('#editor-pane'));
+      await go('자리 짧은.md'); assert.strictEqual(await p.evaluate(() => document.querySelector('#editor-pane').scrollTop), 0, '짧은 노트는 맨 위부터'); await go('자리.md'); same('편집: 다른 노트에 갔다 옴 ' + y, a, await top('#editor-pane'));
+      await go('view:read'); await roll('#preview-pane', y); const b2 = await top('#preview-pane');
+      await go('view:edit'); const e2 = await top('#editor-pane'); if (y === 420) same('읽기 → 편집, 긴 문단 가운데', b2, e2, 30);
+      await go('view:read'); same('읽기 → 편집 → 읽기 ' + y, b2, await top('#preview-pane'));
+      await go('자리 짧은.md'); await go('자리.md'); same('읽기: 다른 노트에 갔다 옴 ' + y, b2, await top('#preview-pane'));
+      if (y === 420) { await go('자리 짧은.md'); await go('view:edit'); await go('자리.md'); same('읽던 노트를 편집 보기로 다시 엶', b2, await top('#editor-pane'), 30); }
+    }
+    // 나란히 보기에서는 굴리는 대로 긴 문단 안에서도 함께 움직인다
+    await go('view:split'); await roll('#editor-pane', 420); const l = await top('#editor-pane'); assert.ok(/^1째/.test(l[0]) && l[1] < -30, '긴 문단 가운데 ' + l); same('나란히 보기', l, await top('#preview-pane'), 30);
+    // 너비 · 글자 크기가 바뀌면 줄이 다시 나뉜다 – 긴 문단을 보던 자리(문단 안의 비율)가 그대로이고, 되돌리면 1px 안
+    const part = (sel, key) => p.evaluate(([s, key]) => { const t = document.querySelector(s).getBoundingClientRect().top, e = [...document.querySelectorAll(s === '#preview-pane' ? '#preview > p' : '#editor-pane .cm-line')].find((x) => x.textContent.startsWith(key)), r = e && e.getBoundingClientRect(); return r ? Math.round(100 * (t - r.top) / r.height) : null; }, [sel, key]);
+    const vp = p.viewportSize(), font = async (c) => { for (let i = 0; i < 4; i++) await p.evaluate((c) => fluorite.runCommand(c), c); };
+    for (const [pane, mode] of [['#editor-pane', 'view:edit'], ['#preview-pane', 'view:read']]) {
+      await go(mode); await roll(pane, 500); await p.waitForTimeout(250);            // 굴리기를 멈추고 0.15초 뒤에 자리를 적는다
+      const a = await top(pane), pa = await part(pane, '1째');
+      for (const [name, there, back] of [['창 좁게', () => p.setViewportSize({ width: 760, height: vp.height }), () => p.setViewportSize(vp)], ['글자 크게', () => font('app:font-up'), () => font('app:font-down')]]) {
+        await there(); await p.waitForTimeout(300); const m = await part(pane, '1째'); if (m == null || Math.abs(m - pa) > 9) bad.push(name + ' ' + mode + ': 문단의 ' + pa + '% → ' + m + '%');
+        await back(); await p.waitForTimeout(300); same(name + ' → 되돌림 ' + mode, a, await top(pane));
+      }
+    }
+    // 그 뒤 손대지 않고 옮겨 간 자리(휴대폰의 뒤로 · 다른 창에서 연 결과)도 새로 적어 둔다 – 예전 자리로 끌려가지 않는다
+    {
+      const turn = async () => { await p.setViewportSize({ width: 760, height: vp.height }); await p.waitForTimeout(250); await p.setViewportSize(vp); await p.waitForTimeout(250); };
+      await go('view:edit'); await roll('#editor-pane', 500); await p.waitForTimeout(250); await turn(); await p.waitForTimeout(1000);
+      await p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 1900; }); await p.waitForTimeout(250); const far = await top('#editor-pane'); await turn(); same('손대지 않고 옮긴 자리', far, await top('#editor-pane'));
+    }
+    // 앱을 다시 켜면 보던 자리와 커서에서 이어진다
+    for (const [pane, mode, y] of [['#preview-pane', 'view:read', 1500], ['#editor-pane', 'view:edit', 1900]]) {
+      await go(mode); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 900 } })); await roll(pane, y); const a = await top(pane);
+      await p.reload(); await p.waitForFunction(() => window.fluorite && window.fluorite.current === '자리.md'); await p.waitForTimeout(500);
+      same('다시 켬 ' + mode, a, await top(pane)); assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.selection.main.head), 900, '다시 켠 뒤의 커서');
+    }
+    await go('view:edit'); assert.deepStrictEqual(bad, [], '보던 자리');
+    ok('보던 자리: 편집 ↔ 읽기를 오가거나 다른 노트에 갔다 와도, 창 너비 · 글자 크기를 바꾸거나 앱을 다시 켜도 맨 위의 글이 그대로, 나란히 보기는 긴 문단 안에서도 함께');
+  }
+
+  // ---------- 굴리기 · 누르기: 편집기가 아는 줄의 자리 = 화면에 그려진 자리 ----------
+  {
+    const guide = require('fs').readFileSync(path.join(__dirname, '..', 'Fluorite 문법 정리.md'), 'utf8'), bad = [];
+    const show = async (name, text) => { await p.evaluate(async ([n, t]) => { await fluorite.createFile(n, t); fluorite.open(n); fluorite.runCommand('view:edit'); document.querySelector('#editor-pane').scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }, [name, text]); await p.waitForTimeout(200); };
+    // 줄마다 견준다. keep 이면 앞서 본 가운데 줄이 지금 어디 있는지도
+    const look = (keep) => p.evaluate((keep) => {
+      const v = fluorite.editor.view, pane = document.querySelector('#editor-pane'), r = pane.getBoundingClientRect(), mid = r.top + r.height / 2, rows = [...v.contentDOM.children].filter((e) => !e.classList.contains('cm-gap'));
+      const off = rows.filter((e) => e.classList.contains('cm-line')).map((e) => { const pos = v.posAtDOM(e), l = v.lineBlockAt(pos), t = Array.isArray(l.type) ? l.type.find((x) => x.type === 0) || l : l; return [v.state.doc.lineAt(pos).number + '줄', Math.round(e.getBoundingClientRect().top - v.documentTop - t.top)]; }).filter((x) => Math.abs(x[1]) > 1);
+      if (!keep) { const e = rows.find((x) => { const q = x.getBoundingClientRect(); return q.top <= mid && q.bottom > mid; }); window.__at = e ? v.posAtDOM(e) : null; }
+      const e = window.__at == null ? null : rows.find((x) => v.posAtDOM(x) === window.__at);
+      return { y: e ? e.getBoundingClientRect().top : null, s: pane.scrollTop, left: pane.scrollHeight - pane.clientHeight - pane.scrollTop, off: off.slice(0, 3).join(' ') };
+    }, keep);
+    await show('굴리기.md', guide); const mid = await p.$eval('#editor-pane', (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }); await p.mouse.move(mid[0], mid[1]);
+    for (const dir of [1, -1]) for (let i = 0; i < 90; i++) {
+      const a = await look(false); if (dir > 0 ? a.left < 420 : a.s < 420) break;
+      await p.mouse.wheel(0, dir * 400); await p.waitForTimeout(60); const z = await look(true);
+      if (a.y != null && z.y != null && Math.abs(z.y - a.y + dir * 400) > 4) bad.push((dir > 0 ? '↓' : '↑') + i + ' 글이 ' + Math.round(z.y - a.y) + 'px 움직임');
+      if (z.off) bad.push((dir > 0 ? '↓' : '↑') + i + ' 어긋난 줄 ' + z.off);
+    }
+    assert.deepStrictEqual(bad, [], '휠을 굴리면 글은 그만큼만 움직인다');
+    // 속성 · 그림 · 수식 · 표 아래의 줄을 누르면 그 줄에 커서 (예전에는 한두 줄 아래에 놓였다)
+    const png = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 160; c.height = 70; c.getContext('2d').fillRect(0, 0, 160, 70); return c.toDataURL(); });
+    await show('누르기.md', '---\n태그: 수학\n날짜: 2026-01-02\n---\n\n글 1\n\n![](' + png + ')\n\n글 2\n\n$$\n\\frac{a}{b}\n$$\n\n글 3\n\n```js\n1\n```\n\n글 4\n\n> [!note] 제목\n> 속\n\n글 5\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n글 6\n\n# 큰 제목\n\n글 7');
+    for (let n = 1; n <= 7; n++) {
+      const at = await p.evaluate((k) => { const e = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent === k), t = document.createRange(); t.selectNodeContents(e); const q = t.getClientRects()[0]; return [q.left + 8, (q.top + q.bottom) / 2]; }, '글 ' + n);
+      await p.mouse.click(at[0], at[1]); await p.waitForTimeout(40);
+      assert.strictEqual(await p.evaluate(() => { const s = fluorite.editor.view.state; return s.doc.lineAt(s.selection.main.head).text; }), '글 ' + n, '누른 줄에 커서');
+    }
+    // 줄 번호와 접기 화살표는 그 줄의 첫 글줄 높이에 (여러 줄로 나뉜 긴 줄 · 큰 제목 · 콜아웃 · 코드 블록도)
+    await p.evaluate(() => fluorite.editor.setOptions({ lineNumbers: true }));
+    await show('번호.md', '# 큰 제목\n\n## 둘째\n\n- ' + '아주 긴 목록입니다. '.repeat(30) + '\n\t- 안쪽\n\n> [!tip] 콜아웃\n> 글\n\n```js\nlet a = 1;\n```\n\n' + '긴 문단입니다. '.repeat(40) + '\n');
+    const rows = await p.evaluate(() => {
+      const v = fluorite.editor.view, out = [];
+      for (const e of v.contentDOM.querySelectorAll('.cm-line')) {
+        const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let t = w.nextNode(); while (t && t.parentElement.closest('.cm-fl-code-lang')) t = w.nextNode(); if (!t || !t.data.trim()) continue;      // 코드 이름표는 글줄이 아니다
+        const g = document.createRange(); g.setStart(t, 0); g.setEnd(t, 1); const q = g.getClientRects()[0], n = v.state.doc.lineAt(v.posAtDOM(e)).number, c = (q.top + q.bottom) / 2, line = e.getBoundingClientRect();
+        const num = [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((x) => x.textContent === String(n) && x.offsetHeight), m = document.createRange(); m.selectNodeContents(num); const r = m.getBoundingClientRect(); out.push([n + ' 번호', Math.round(Math.abs((r.top + r.bottom) / 2 - c))]);
+        const fold = [...document.querySelectorAll('.cm-foldGutter .cm-gutterElement')].find((x) => { const b = x.getBoundingClientRect(); return b.height && Math.abs(b.top - line.top) < 12 && x.firstElementChild; }); if (fold) { const b = (fold.querySelector('svg') || fold.firstElementChild).getBoundingClientRect(); out.push([n + ' 화살표', Math.round(Math.abs((b.top + b.bottom) / 2 - c))]); }
+      }
+      return out;
+    });
+    assert.ok(rows.length > 9 && rows.some((x) => /화살표/.test(x[0])), JSON.stringify(rows)); assert.deepStrictEqual(rows.filter((x) => x[1] > 5), [], '번호 · 화살표가 첫 글줄에');
+    await p.evaluate(() => fluorite.editor.setOptions({ lineNumbers: false }));
+    ok('편집 화면: 긴 노트를 휠로 굴려도 글이 튀지 않고, 속성 · 그림 · 수식 · 표 아래를 눌러도 누른 줄에 커서, 줄 번호 · 접기 화살표는 첫 글줄에');
+  }
 
   // ---------- LaTeX Suite ----------
   await p.evaluate(async () => { await fluorite.createFile('수식 입력.md', ''); fluorite.open('수식 입력.md'); fluorite.runCommand('view:edit'); });
@@ -933,11 +1042,11 @@ const url = require('url');
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   ok('설정 추가: 읽기 폭, 줄 바꿈, 현재 줄 강조, 제목 숨기기, 코드 언어 이름, 수식 크기, 자동 저장 간격이 바로 적용');
 
-  // 콜아웃: 안쪽 콜아웃이 마지막 줄이면 바깥 아래 여백(22px)이 남고, 아이콘은 종류마다 다르며 Obsidian 연필·불꽃이 아님
+  // 콜아웃: 안쪽 콜아웃이 마지막 줄이면 바깥 아래 여백까지(24px) 남고, 아이콘은 종류마다 다르며 Obsidian 연필·불꽃이 아님
   await p.evaluate(async () => { await fluorite.createFile('콜아웃 여백.md', '> [!example] 바깥\n> > [!bug] 안쪽\n> > 내용\n\n끝\n'); fluorite.open('콜아웃 여백.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
   await p.waitForTimeout(300);
   const pad = await p.evaluate(() => { const l = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n-end.cm-fl-callout-end'))[0]; return l && [getComputedStyle(l).paddingBottom, getComputedStyle(l).backgroundSize]; });
-  assert.ok(pad && pad[0] === '22px' && /calc|px/.test(pad[1]), '바깥 아래 여백: ' + JSON.stringify(pad));
+  assert.ok(pad && pad[0] === '24px' && /calc|px/.test(pad[1]), '바깥 아래 여백: ' + JSON.stringify(pad));
   const icons = await p.evaluate(() => ['note', 'abstract', 'info', 'todo', 'tip', 'success', 'question', 'warning', 'failure', 'danger', 'bug', 'example', 'quote'].map((t) => FluoriteSyntax.calloutIconSvg(t)));
   assert.strictEqual(new Set(icons).size, 13, '아이콘 13종이 모두 다름');
   assert.ok(!icons.some((i) => i.includes('M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5') || i.includes('M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38')), 'Obsidian(Lucide) 연필·불꽃 도안이 아님');
@@ -977,12 +1086,12 @@ const url = require('url');
   await p.evaluate(async () => { await fluorite.createFile('3단.md', '> [!example] 1단\n> > [!bug] 2단\n> > > [!warning] 3단\n> > > 안쪽 글\n\n끝\n'); fluorite.open('3단.md'); fluorite.runCommand('view:edit'); const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); });
   await p.waitForTimeout(300);
   const nest3 = await p.evaluate(() => {
-    const lines = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n2'));
+    const lines = Array.from(document.querySelectorAll('.cm-line.cm-fl-callout-n')), count = (l) => getComputedStyle(l).backgroundImage.split('linear-gradient').length - 1;
     const last = lines[lines.length - 1];
-    return { n: lines.length, pad: last && getComputedStyle(last).paddingBottom, layers: last && getComputedStyle(last).backgroundImage.split('linear-gradient').length - 1, title: !!document.querySelector('.cm-fl-callout-n2-title') };
+    return { layers: lines.map(count), pad: last && getComputedStyle(last).paddingBottom, titles: document.querySelectorAll('.cm-fl-callout-n-title').length };
   });
-  assert.ok(nest3.n >= 2 && nest3.pad === '32px' && nest3.layers === 2, JSON.stringify(nest3));
-  ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 32px');
+  assert.deepStrictEqual(nest3, { layers: [1, 2, 2], pad: '36px', titles: 2 }, JSON.stringify(nest3));
+  ok('3단 중첩 콜아웃: 세 겹 상자, 한 줄에서 모두 끝나면 아래 여백 36px');
 
   // 새 설정들: 집중 모드 · 타자기 스크롤 · 주소 붙여넣기 · 줄바꿈 · 제목 번호 · 문단 간격 · 상태 표시줄 · 내 CSS · 새 노트 이름 · 제외 폴더
   const setS = (k, v) => p.evaluate(([k, v]) => { const s = JSON.parse(localStorage.getItem('fluorite.settings')); s[k] = v; localStorage.setItem('fluorite.settings', JSON.stringify(s)); }, [k, v]);
@@ -1278,7 +1387,7 @@ const url = require('url');
   await setDoc('앞 글\n'); await p.keyboard.type('/표', { delay: 30 }); await p.waitForTimeout(300);
   assert.strictEqual(await p.$eval('.cm-tooltip-autocomplete li', (l) => l.querySelector('.cm-completionLabel').textContent), '표 넣기');
   await p.keyboard.press('Enter'); await p.waitForTimeout(150); await p.keyboard.type('이름');
-  assert.strictEqual(await docNow(), '앞 글\n| 이름 | 열 2 |\n| --- | --- |\n|  |  |\n', '/표 → 표 넣기');
+  assert.strictEqual(await docNow(), '앞 글\n\n| 이름 | 열 2 |\n| --- | --- |\n|  |  |\n', '/표 → 윗글과 빈 줄을 두고 표 넣기');
   await setDoc('https://a.com/b'); await p.keyboard.type('c'); await p.waitForTimeout(200);
   assert.strictEqual(await p.$('.cm-tooltip-autocomplete'), null, '주소 안의 / 는 명령이 아님');
   await setDoc('하나\n둘', 0); await p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); fluorite.runCommand('fmt:numbered'); });
@@ -1339,7 +1448,7 @@ const url = require('url');
 
   // 빈 목록 항목에서 Enter: 목록을 끝냄 (빈 줄과 새 글머리를 또 만들지 않음), 들여쓴 항목은 한 단계 내어쓰기
   await p.evaluate(() => { fluorite.runCommand('view:edit'); });
-  for (const [start, want] of [['- [x] 표본', '- [x] 표본\n'], ['- 하나', '- 하나\n'], ['> - a', '> - a\n> ']]) {
+  for (const [start, want] of [['- [x] 표본', '- [x] 표본\n\n'], ['- 하나', '- 하나\n\n'], ['> - a', '> - a\n>\n> ']]) {
     await setDoc(start); await p.keyboard.press('Enter'); await p.keyboard.press('Enter');
     assert.strictEqual(await docNow(), want, start);
   }
@@ -1414,13 +1523,13 @@ const url = require('url');
     FluoriteHwp.latexToHwp('\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}'), FluoriteHwp.latexToHwp('\\sum_{k=1}^{n} \\Gamma \\pm \\text{속도}'),
     (() => { try { FluoriteHwp.latexToHwp('\\mathring{x}'); return 'no'; } catch (e) { return 'throws'; } })(),
     FluoriteHwp.measure('{a} over {b}', 1100)
-  ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도"}', 'throws',
+  ]), ['{{ a } over { b }}', 'x ^{2} leq {root {3} of { y }}', 'pmatrix { 1 & 2 # 3 & 4 }', 'sum _{ k = 1} ^{ n } GAMMA +- {rm "속도" it}', 'throws',
     { width: 1133, height: 2552, baseLine: 66 }], 'LaTeX → 한글 수식, 상자 크기');
   assert.deepStrictEqual(await p.evaluate(() => ['\\lfloor x \\rfloor', '\\overbrace{a+b}^{n}', '\\boxed{E}', '\\begin{array}{cc}1&2\\\\3&4\\end{array}', '\\xrightarrow{\\Delta}', '\\stackrel{?}{=}', '\\color{red}{x}', 'x \\label{a} \\tag{1}']
     .map((t) => FluoriteHwp.latexToHwp(t))),
-  ['⌊ x ⌋', '{ a + b } ^{ n }', '{ E }', 'matrix { 1 & 2 # 3 & 4 }', '{->} ^{ DELTA }', '{ = } ^{?}', '{ x }', 'x ~~ ( {rm "1"} )'], '한글 수식에 없는 명령은 가까운 꼴로');
+  ['LEFT lfloor x RIGHT rfloor', '{ a + b } ^{ n }', 'box { E }', 'matrix { 1 & 2 # 3 & 4 }', '{->} ^{ DELTA }', '{ = } ^{?}', '{ x }', 'x ~~ ( {rm "1" it} )'], '한글 수식에 없는 명령은 가까운 꼴로');
   await p.evaluate(async () => {
-    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n못 바꿈 $\\mathring{x}$\n');
+    await fluorite.createFile('한글 내보내기.md', '# 근의 공식\n\n$ax^2+bx+c=0$ 의 근:\n\n$$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$\n\n- **굵게** 항목\n\n| 기호 | 수식 |\n| --- | --- |\n| 합 | $\\sum_{i=1}^n i$ |\n\n규칙에 없는 명령 $\\mathring{x}$, 못 바꿈 $\\frac{a$\n');
     fluorite.open('한글 내보내기.md');
   });
   await p.waitForTimeout(300);
@@ -1430,7 +1539,7 @@ const url = require('url');
   assert.strictEqual(hwpx.slice(30, 38).toString(), 'mimetype', 'mimetype 이 맨 앞');
   const hx = hwpx.toString('utf8');
   for (const want of ['application/hwp+zip', '<hp:script>x = {{ - b +- sqrt { b ^{2} - 4 a c }} over {2 a }}</hp:script>', '<hp:script>a x ^{2} + b x + c = 0</hp:script>',
-    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '• ', 'font="HancomEQN"', '$\\mathring{x}$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
+    '<hp:tbl ', '<hp:t>근의 공식</hp:t>', '<hh:bold/>', '<hh:bullet id="1" char="•"', 'font="HancomEQN"', '$\\frac{a$']) assert.ok(hx.includes(want), '한글 문서 안: ' + want);
   await p.waitForTimeout(100);
   assert.ok(/수식 1개는 한글 수식으로 바꾸지 못해/.test(await p.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).join(' '))), '못 바꾼 수식 알림');
   await p.evaluate(() => { fluorite.runCommand('view:edit'); navigator.clipboard.writeText = (t) => { window.__clip = t; return Promise.resolve(); }; });
@@ -1875,7 +1984,11 @@ const url = require('url');
     assert.strictEqual(await p.$$eval('.cm-fl-tgrid tr.is-done', (x) => x.length), 1, '취소선 행 = 끝낸 일');
     const answer = async (v) => { await p.waitForTimeout(200); await p.keyboard.press('Control+a'); await p.keyboard.type(v); await p.keyboard.press('Enter'); await p.waitForTimeout(350); };
     await p.click('.cm-fl-planner-chip'); await p.waitForTimeout(200);
-    await p.click('#menu .menu-item:has-text("모든 시간 밀기")'); await answer('30');
+    await p.click('#menu .menu-item:has-text("모든 시간 밀기")'); await p.waitForTimeout(200);
+    const asked = () => p.evaluate(() => { const see = (s) => { const n = document.querySelector(s); return n.getClientRects().length ? n.textContent : ''; }; return [see('#modal-question'), see('#modal-hint'), document.querySelector('#modal-hint').classList.contains('is-bad')]; });
+    assert.deepStrictEqual(await asked(), ['모든 시각을 몇 분 밀까요?', '당기려면 앞에 - 를 붙입니다. 예: 10 · -15 · 1:30 · 1.5시간', false], '무엇을 적는 칸인지 처음 값이 있어도 보임');
+    await answer('조금'); assert.ok(/알아보지 못했습니다/.test((await asked())[1]) && (await asked())[2], '잘못 적으면 창을 닫지 않고 그 자리에서 알림');
+    await p.keyboard.type('3'); assert.ok(!(await asked())[2], '다시 적기 시작하면 쓰는 법으로'); await answer('30'); assert.ok(!(await p.isVisible('#modal')));
     assert.strictEqual(await times(), '10:30~10:45 ~11:55 ~1:00 ~2:30 ~5:30 ~9:30 ~1:10', '모두 30분 밀기 (12시 넘김)');
     await p.click('.cm-fl-tcell[data-r="4"][data-c="1"]', { button: 'right' }); await p.waitForTimeout(200);
     assert.strictEqual((await p.$$eval('#menu .menu-label, #menu .menu-item', (x) => x.map((n) => n.textContent.trim())))[0], '계획표', '칸 메뉴 맨 위에 계획표');
@@ -1905,6 +2018,121 @@ const url = require('url');
     await p.evaluate(() => fluorite.runCommand('planner:shift')); await answer('15');
     assert.deepStrictEqual((await p.evaluate(() => fluorite.editor.view.state.doc.toString().split('\n'))).slice(4).filter((l) => l.startsWith('|')).map((l) => l.split('|')[1].trim()), ['10:15~11:15', '~12:15', '~1:15'], '원문 표에서도 명령');
     ok('계획표: 알아보기 · 모두 밀기 · 이 행부터 당기기 · 끝낸 일 · 다음 시간 행 · 요약 · 읽기 보기 · 틀 넣기(자정 넘김) · 원문 표 명령');
+  }
+  // 입력 창 · 빈 노트 기록 · 공부 기록의 달 이름 · 찾기 막대
+  {
+    const ask = async (v) => { await p.waitForTimeout(150); await p.keyboard.press('Control+a'); await p.keyboard.type(v); await p.keyboard.press('Enter'); await p.waitForTimeout(300); };
+    const hint = () => p.evaluate(() => (document.querySelector('#modal').hidden ? '닫힘' : document.querySelector('#modal-hint').textContent));
+    await p.evaluate(() => fluorite.runCommand('folder:new')); await ask('물음/둘째'); assert.strictEqual(await hint(), '닫힘');
+    assert.ok(await p.$('.tree-item.is-folder[data-folder="물음/둘째"]'), '/ 로 하위 폴더까지');
+    await p.evaluate(() => fluorite.runCommand('folder:new')); await ask('물음'); assert.strictEqual(await hint(), '같은 이름의 폴더가 이미 있습니다.');
+    await ask('???'); assert.ok(/쓸 수 있는 글자/.test(await hint())); await ask('물음 2'); assert.strictEqual(await hint(), '닫힘'); assert.ok(await p.$('.tree-item.is-folder[data-folder="물음 2"]'));
+    await p.evaluate(async () => { await fluorite.createFile('처음 쓴 글.md', '글'); fluorite.open('처음 쓴 글.md'); fluorite.runCommand('view:edit'); }); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.openHistory('처음 쓴 글.md')); await p.waitForSelector('.history-empty'); await p.waitForTimeout(150);
+    assert.ok(await p.isVisible('.history-empty') && !(await p.isVisible('.history-restore')) && !(await p.isVisible('.history-seg')), '남은 판이 없으면 되돌리기 단추도 없음');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.runCommand('study:open')); await p.waitForTimeout(250);
+    const months = await p.$$eval('.study-months span', (x) => x.map((n) => { const r = n.getBoundingClientRect(); return [r.left, r.right]; }));
+    assert.ok(months.length >= 11 && months.every(([l], i) => !i || l >= months[i - 1][1]), '달 이름이 겹치지 않음'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.evaluate(() => fluorite.runCommand('editor:find')); await p.waitForSelector('.cm-search');
+    const rows = () => p.$$eval('.cm-search > :is(input, button, label)', (x) => { const b = x[0].parentElement.getBoundingClientRect(), m = new Map(); let out = 0; for (const n of x) { const r = n.getBoundingClientRect(); if (r.left < b.left || r.right > b.right + 1) out++; if (n.name !== 'close') { const y = Math.round((r.top + r.bottom) / 2 / 6); m.set(y, (m.get(y) || '') + ' ' + (n.name || n.firstElementChild.name)); } } return { out, rows: [...m.values()].map((t) => t.trim()) }; });
+    assert.deepStrictEqual(await rows(), { out: 0, rows: ['search next prev', 'select case re word', 'replace replace replaceAll'] }, '찾기 막대: 찾기 / 바꾸기 / 고르는 것');
+    await p.keyboard.press('Escape');
+    ok('입력 창: 무엇을 적는지 늘 보이고 틀리면 그 자리에서 알림 · 빈 노트 기록 · 달 이름 · 찾기 막대');
+  }
+  // 떠 있는 창과 글쇠: 친 글자 · 단축키가 뒤에 가려진 노트를 바꾸지 않음, Tab 은 창 안에서, 닫으면 쓰던 자리로, 팔레트는 고치던 표 칸에
+  {
+    const text = '# 글\n\n본문 줄입니다.\n\n| 가 | 나 |\n|---|---|\n| 사과 | 배 |\n';
+    const doc = () => p.evaluate(() => fluorite.editor.view.state.doc.toString()), inEditor = () => p.evaluate(() => fluorite.editor.hasFocus());
+    await p.evaluate(async (t) => { await fluorite.createFile('글쇠/글.md', t); fluorite.open('글쇠/글.md'); fluorite.runCommand('view:edit'); if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); fluorite.runCommand('explorer:reveal'); }, text);
+    await p.waitForTimeout(300);
+    const row = '#tree .tree-item[data-path="글쇠/글.md"]', cmd = (id) => () => p.evaluate((c) => fluorite.runCommand(c), id);
+    const layers = { '.graph-view': cmd('graph:open'), '.study-backdrop': cmd('study:open'), '.history-backdrop': cmd('note:history'), '#settings': cmd('app:settings'), '.quick-wrap': cmd('note:quick'), '.lock-dialog-wrap': cmd('note:lock'), '#modal': cmd('note:delete'), '.ts-pop': cmd('note:style') };
+    for (const [sel, show] of Object.entries(layers)) {
+      await p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: 8 } }); }); await p.keyboard.type('끝'); await p.evaluate(() => fluorite.editor.view.dispatch({ selection: { anchor: 6, head: 9 } })); await p.waitForTimeout(40);
+      const before = await doc(); await show(); await p.waitForTimeout(200);
+      assert.ok(await p.isVisible(sel), sel); assert.ok(await p.evaluate((s) => !!document.activeElement.closest(s), sel), sel + ': 초점이 창으로');
+      await p.keyboard.type('zq'); for (const k of ['Control+z', 'Control+b', 'Control+Shift+KeyH', 'Delete', 'Control+x']) await p.keyboard.press(k); await p.keyboard.insertText('한');
+      assert.strictEqual(await doc(), before, sel + ': 뒤의 노트가 그대로');
+      if (sel !== '.graph-view') {                     // 그래프는 창이 아니라 보기라 옆의 목록으로 나갈 수 있다
+        const n = await p.$$eval(sel + ' :is(button, input, select, textarea, [tabindex="0"])', (l) => l.length);
+        for (let i = 0; i < Math.min(n + 2, 14); i++) { await p.keyboard.press(i % 3 === 2 && n < 4 ? 'Shift+Tab' : 'Tab'); assert.ok(await p.evaluate((s) => !!document.activeElement.closest(s), sel), sel + ': Tab ' + (i + 1)); }
+        await p.evaluate(() => document.activeElement.blur());      // 창의 빈 곳을 누른 것처럼 초점을 잃어도 Esc 로 닫힌다
+      }
+      await p.keyboard.press('Escape'); await p.waitForTimeout(170);
+      assert.ok(!(await p.isVisible(sel)), sel + ': Esc 로 닫힘'); assert.ok(await inEditor(), sel + ': 쓰던 자리로 ' + await p.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+      await p.waitForTimeout(40); assert.deepStrictEqual(await p.evaluate(() => { const r = fluorite.editor.view.state.selection.main; return [r.anchor, r.head]; }), [6, 9], sel + ': 고른 자리도 그대로');
+    }
+    // 설정 위에 뜬 물음은 그것만 닫힌다, 그래프 위의 설정도
+    await p.evaluate(() => { fluorite.runCommand('graph:open'); fluorite.runCommand('app:settings'); }); await p.waitForTimeout(150);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(170); assert.deepStrictEqual([await p.isVisible('#settings'), await p.isVisible('.graph-view')], [false, true], '위의 것부터 하나씩');
+    await p.keyboard.press('F2'); await p.waitForTimeout(100); assert.deepStrictEqual([await p.isVisible('.graph-view'), await p.evaluate(() => document.activeElement.id)], [false, 'title'], '이름 바꾸기는 그래프를 걷고'); await p.keyboard.press('Escape');
+    // 메뉴: 화살표로 고르고 Enter, 글자를 치면 닫힘
+    await p.click(row, { button: 'right' }); await p.waitForTimeout(120); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowUp');
+    assert.strictEqual(await p.evaluate(() => document.activeElement.textContent), '열기'); await p.keyboard.press('End'); assert.strictEqual(await p.evaluate(() => document.activeElement.textContent), '삭제');
+    await p.keyboard.press('Tab'); await p.keyboard.press('Escape'); await p.waitForTimeout(120); assert.ok(!(await p.isVisible('#menu')) && await p.evaluate(() => document.activeElement.id === 'tree'), '메뉴를 닫으면 목록으로');
+    await p.click(row, { button: 'right' }); await p.waitForTimeout(120); for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter']) await p.keyboard.press(k); await p.waitForTimeout(250);
+    assert.ok(await p.isVisible('.pane-side'), '↓ ↓ ↓ Enter → 옆에 열기'); await p.evaluate(() => fluorite.runCommand('pane:side-close'));
+    // 팔레트에서 고른 명령은 고치던 표 칸에 (예전에는 편집기 커서가 있던 엉뚱한 줄에 들어갔다)
+    const cell = async (q) => {
+      await p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t } }); v.dispatch({ selection: { anchor: 8 } }); v.focus(); }, text); await p.waitForTimeout(120);
+      await p.click('.cm-fl-tcell[data-r="1"][data-c="0"]'); await p.keyboard.press('Control+a'); await p.keyboard.press('Control+p'); await p.waitForTimeout(100); await p.keyboard.type(q); await p.waitForTimeout(80); await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+      return (await doc()).replace(text.slice(0, text.indexOf('|')), '');
+    };
+    assert.strictEqual(await cell('굵게'), '| 가 | 나 |\n|---|---|\n| **사과** | 배 |\n'); assert.ok(await p.evaluate(() => document.activeElement.matches('.cm-fl-tcell.is-editing')), '칸으로 돌아옴');
+    assert.strictEqual(await cell('표: 아래에 행'), '| 가   | 나  |\n| ---- | --- |\n| 사과 | 배  |\n|      |     |\n');
+    assert.strictEqual(await cell('표: 오른쪽에 열'), '| 가   |     | 나  |\n| ---- | --- | --- |\n| 사과 |     | 배  |\n');
+    await p.keyboard.press('Escape');
+    ok('떠 있는 창: 뒤의 노트를 바꾸지 않음(글자 · Ctrl+Z · 서식), Tab 은 창 안에서, Esc 로 위에서부터, 닫으면 쓰던 자리로 · 메뉴 화살표 · 팔레트는 고치던 표 칸에');
+  }
+  // 옆 창에서 쓰는 동안: 단축키 · 팔레트 · / 메뉴 · 템플릿은 옆 창의 노트에 먹고 주 창의 노트는 그대로 (예전에는 모두 왼쪽 노트를 바꿨다)
+  {
+    const A = '옆/왼쪽.md', B = '옆/오른쪽.md', left = '왼쪽 글\n', right = '오른쪽 글\n\n- [ ] 할 일\n\n[[#끝 절]]\n\n' + '채움 글\n\n'.repeat(60) + '## 끝 절\n\n끝\n';
+    await p.evaluate(async ([A, B, l, r]) => { await fluorite.createFile(A, l); await fluorite.createFile(B, r); await fluorite.createFile('템플릿/옆 틀.md', '틀 {{title}}'); fluorite.open(A); fluorite.runCommand('view:edit'); fluorite.runCommand('pane:side-open'); }, [A, B, left, right]);
+    await p.waitForTimeout(150); await p.keyboard.type('오른쪽'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    if (await p.evaluate(() => document.querySelector('.side-editor').hidden)) { await p.click('[data-side="mode"]'); await p.waitForTimeout(200); }
+    const get = (k) => p.evaluate((k) => fluorite.files().get(k).content, k), at = () => p.evaluate(() => { const a = document.activeElement; return a.closest('.side-editor') ? '옆 편집' : a.closest('.pane-side') ? '옆 창' : a.closest('#editor-pane') ? '주 창' : a.tagName; });
+    const step = async (what, want) => { await p.waitForTimeout(120); assert.strictEqual((await get(B)).split('\n')[0], want, what); assert.strictEqual(await get(A), left, what + ': 주 창의 노트는 그대로'); assert.strictEqual(await at(), '옆 편집', what + ': 초점'); };
+    const pal = async (q) => { await p.keyboard.press('Control+p'); await p.waitForTimeout(100); await p.keyboard.type(q); await p.waitForTimeout(80); await p.keyboard.press('Enter'); await p.waitForTimeout(150); };
+    await p.click('.side-editor .cm-line >> nth=0'); await p.keyboard.press('Home'); for (let i = 0; i < 3; i++) await p.keyboard.press('Shift+ArrowRight');
+    await p.keyboard.press('Control+b'); await step('Ctrl+B', '**오른쪽** 글'); await p.keyboard.press('Control+z'); await step('Ctrl+Z', '오른쪽 글'); await p.keyboard.press('Control+Shift+KeyH'); await step('형광펜', '==오른쪽== 글'); await p.keyboard.press('Control+z');
+    await pal('제목 2'); await step('팔레트', '## 오른쪽 글'); await p.keyboard.press('Control+z'); await p.keyboard.press('End'); await pal('템플릿 넣기'); await p.keyboard.type('옆 틀'); await p.keyboard.press('Enter'); await step('템플릿', '오른쪽 글틀 오른쪽'); await p.keyboard.press('Control+z');
+    await p.keyboard.type(' /취소선'); await p.waitForTimeout(350); await p.keyboard.press('Enter'); await step('/ 메뉴', '오른쪽 글 ~~~~'); await p.keyboard.press('Control+z'); while ((await get(B)).split('\n')[0] !== '오른쪽 글') { await p.keyboard.press('Control+z'); await p.waitForTimeout(60); }
+    const count = await p.textContent('#status');
+    // 단추를 눌러도 커서는 그대로
+    await p.click('.ribbon [data-cmd="app:toggle-left-sidebar"]'); await p.keyboard.type('!'); await step('단추를 누른 뒤 이어 쓰기', '오른쪽 글!'); await p.click('.ribbon [data-cmd="app:toggle-left-sidebar"]'); await p.keyboard.press('Backspace');
+    // Ctrl+E 는 쓰고 있는 창을 – 읽기 보기의 할 일 · [[#제목]] 도 그 노트에서
+    await p.keyboard.press('Control+e'); await p.waitForTimeout(200); assert.deepStrictEqual([await at(), await p.evaluate(() => document.querySelector('#view').dataset.mode)], ['옆 창', 'edit'], 'Ctrl+E 는 옆 창만');
+    await p.click('.side-preview .task-list-item-checkbox'); await p.waitForTimeout(150); assert.ok((await get(B)).includes('- [x] 할 일') && await p.isChecked('.side-preview .task-list-item-checkbox'), '옆 창 읽기 보기의 할 일');
+    await p.click('.side-preview a.internal-link'); await p.waitForTimeout(900); assert.ok(await p.evaluate(() => document.querySelector('.side-body').scrollTop > 400 && fluorite.current === '옆/왼쪽.md'), '[[#끝 절]] 은 그 노트 안에서');
+    await p.keyboard.press('Control+e'); await p.waitForTimeout(300); assert.ok(await at() === '옆 편집' && await p.evaluate(() => document.querySelector('.side-body').scrollTop > 400), '보던 줄 그대로 편집 보기로');
+    // 주 창을 누르면 주 창의 것, 옆 창을 닫으면 주 창에서 이어 쓴다
+    await p.click('#editor .cm-line >> nth=0'); await p.keyboard.press('End'); await p.keyboard.press('Shift+ArrowLeft'); await p.keyboard.press('Control+b'); await p.waitForTimeout(120); assert.strictEqual(await get(A), '왼쪽 **글**\n'); assert.notStrictEqual(await p.textContent('#status'), count, '상태 표시줄은 쓰는 창의 노트를'); await p.keyboard.press('Control+z');
+    await p.click('.side-editor .cm-line >> nth=3'); await p.click('[data-side="close"]'); await p.waitForTimeout(150); assert.strictEqual(await at(), '주 창', '닫으면 주 창으로');
+    // 찾기 칸에서 누른 Ctrl+Z 는 그 칸의 것
+    await p.keyboard.press('Control+End'); await p.keyboard.type('더'); await p.keyboard.press('Control+f'); await p.waitForTimeout(150); await p.keyboard.type('왼쪽'); await p.keyboard.press('Control+z'); await p.waitForTimeout(120);
+    assert.strictEqual(await get(A), left + '더', '찾기 칸의 Ctrl+Z 가 노트를 되돌리지 않는다'); await p.keyboard.press('Escape');
+    ok('옆 창: 단축키 · 팔레트 · / 메뉴 · 템플릿 · Ctrl+E 가 커서 있는 창에, 읽기 보기의 할 일 · 제목 링크, 단추를 눌러도 커서 그대로, 찾기 칸의 Ctrl+Z');
+  }
+  // 인쇄 · 내보내기: 다이어그램까지 그린 뒤 밝은 색으로, 옆 창은 빼고, 이름과 같은 첫 제목은 한 번만. 테마를 바꿔도 다이어그램이 남는다
+  {
+    await p.evaluate(async () => {
+      window.__print = window.print; window.__prints = [];
+      window.print = () => { dispatchEvent(new Event('beforeprint')); window.__prints.push([document.querySelectorAll('#preview .fl-mermaid.is-drawn svg').length, document.querySelector('#view').dataset.mode, document.documentElement.dataset.theme]); setTimeout(() => dispatchEvent(new Event('afterprint')), 30); };
+      await fluorite.createFile('인쇄/옆.md', '옆 창의 글\n'); await fluorite.createFile('인쇄/보고서.md', '---\n쪽: 1\n---\n\n# **보고서**\n\n본문입니다.\n\n```mermaid\ngraph LR\n가 --> 나\n```\n');
+      fluorite.open('인쇄/보고서.md'); fluorite.runCommand('view:edit'); if (document.documentElement.dataset.theme === 'light') fluorite.runCommand('app:toggle-theme'); fluorite.runCommand('pane:side-open');
+    });
+    await p.waitForTimeout(150); await p.keyboard.type('인쇄 옆'); await p.keyboard.press('Enter'); await p.waitForTimeout(250);
+    await p.evaluate(() => fluorite.runCommand('export:print')); await p.waitForFunction(() => window.__prints.length, null, { timeout: 15000 }); await p.waitForTimeout(150);
+    assert.deepStrictEqual(await p.evaluate(() => [window.__prints, document.querySelector('#view').dataset.mode, document.documentElement.dataset.theme]), [[[1, 'read', 'light']], 'edit', 'dark'], '인쇄할 때의 모습과 그 뒤');
+    await p.evaluate(() => { fluorite.runCommand('view:read'); dispatchEvent(new Event('beforeprint')); }); await p.waitForSelector('#preview .fl-mermaid.is-drawn'); await p.emulateMedia({ media: 'print' });
+    const paper = await p.evaluate(() => document.body.innerText); await p.emulateMedia({ media: 'screen' });
+    assert.ok(paper.split('보고서').length === 2 && /본문입니다/.test(paper) && !/옆 창의 글/.test(paper), '종이에 찍히는 글: ' + JSON.stringify(paper.slice(0, 200)));
+    for (const theme of ['light', 'dark']) { await p.evaluate(() => fluorite.runCommand('app:toggle-theme')); await p.waitForTimeout(400); assert.deepStrictEqual(await p.evaluate(() => [document.documentElement.dataset.theme, document.querySelectorAll('#preview .fl-mermaid.is-drawn svg').length]), [theme, 1], '테마를 바꾼 뒤의 다이어그램'); }
+    const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => fluorite.runCommand('export:html'))]);
+    assert.deepStrictEqual(require('fs').readFileSync(await d.path(), 'utf8').match(/<h1[^>]*>.*?<\/h1>/g), ['<h1 class="fl-title">보고서</h1>'], '내보낸 HTML 의 제목');
+    await p.evaluate(() => { window.print = window.__print; fluorite.runCommand('pane:side-close'); fluorite.runCommand('view:edit'); });
+    ok('인쇄 · 내보내기: 다이어그램 · 밝은 테마 · 옆 창 빼고 · 제목 한 번, 끝나면 보던 대로 · 테마를 바꿔도 다이어그램이 남음');
   }
   // 명령 팔레트 “현재 노트를 다른 폴더로 옮기기…” · 파일 목록 메뉴 · 열린 폴더 이름은 스크롤해도 위에
   {
@@ -2003,6 +2231,196 @@ const url = require('url');
     assert.deepStrictEqual(shown, [true, true], '접힌 제목 · 콜아웃 속이면 펼쳐서 간다');
     await p.keyboard.press('Escape'); await p.evaluate(() => fluorite.runCommand('view:edit'));
     ok('읽기 보기 찾기: 서식이 섞인 글 · 루비 · NFD · 줄 나눔, 접힌 제목과 콜아웃은 펼쳐서');
+  }
+  // 글 쓰는 글쇠: 표 · 속성 · 코드 블록의 가장자리, 블록 넣기, 목록, 서식
+  {
+    await p.evaluate(async () => { await fluorite.createFile('글쇠 시험.md', ''); fluorite.open('글쇠 시험.md'); fluorite.runCommand('view:edit'); });
+    await p.waitForTimeout(200);
+    // 글▮ 로 커서를, «글» 로 고른 글을 적어 시작하고 차례로 누른 뒤의 글 (@글쇠 · !명령 · … 은 잠깐 기다리기). 표 칸을 고치는 중이면 끝에 [행,열]
+    const keys = async (start, ...steps) => {
+      const pick = /^([^]*?)«([^]*?)»/.exec(start), at = pick ? pick[1].length : start.indexOf('▮'), text = start.replace(/[▮«»]/g, '');
+      await p.evaluate(([t, a, h]) => { document.activeElement.blur(); const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: a, head: h } }); v.focus(); }, [text, at < 0 ? text.length : at, pick ? at + pick[2].length : at < 0 ? text.length : at]);
+      await p.waitForTimeout(30);
+      for (const x of steps) {
+        if (x === '…') await p.waitForTimeout(450);
+        else if (x === '!제목') { await p.click('#title'); await p.keyboard.press('Enter'); }
+        else if (x[0] === '!') { await p.evaluate((c) => fluorite.runCommand(c), x.slice(1)); await p.waitForTimeout(60); if (await p.isVisible('#modal')) await p.keyboard.press('Enter'); }
+        else if (x[0] === '@') await p.keyboard.press(x.slice(1));
+        else if (x[0] === '=') await p.evaluate((t) => { const d = new DataTransfer(); d.setData('text/plain', t); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, x.slice(1));
+        else await p.keyboard.type(x);
+        await p.waitForTimeout(25);
+      }
+      return p.evaluate(() => {
+        const s = fluorite.editor.view.state, m = s.selection.main, t = s.doc.toString(), c = document.activeElement.closest('.cm-fl-tcell');
+        return c ? t + ' [' + c.dataset.r + ',' + c.dataset.c + ']' : m.empty ? t.slice(0, m.head) + '▮' + t.slice(m.head) : t.slice(0, m.from) + '«' + t.slice(m.from, m.to) + '»' + t.slice(m.to);
+      });
+    };
+    const all = async (list) => { for (const [start, steps, want, why] of list) assert.strictEqual(await keys(start, ...steps), want, why || JSON.stringify([start, steps])); };
+    const T = '| a | b |\n|---|---|\n| 1 | 2 |', Y = '---\ntags: a\n---';
+    await all([
+      [T + '\n\n뒤▮', ['!제목', '글'], '| 글a | b |\n|---|---|\n| 1 | 2 |\n\n뒤 [0,0]', '표로 시작하는 노트: 제목에서 Enter → 첫 칸'],
+      [T + '\n\n뒤▮', ['@Control+Home', '글'], '| 글a | b |\n|---|---|\n| 1 | 2 |\n\n뒤 [0,0]', 'Ctrl+Home → 첫 칸'],
+      ['앞\n\n' + T, ['@Escape', '@Control+Home', '@Control+End', '글'], '앞\n\n| a | b |\n|---|---|\n| 1 | 2글 | [1,1]', 'Ctrl+End → 마지막 칸'],
+      [T + '\n▮', ['글'], T + '\n\n글▮', '표 바로 아래에 친 글은 행이 되지 않게 빈 줄을 두고'],
+      [T + '\n▮', ['=붙인 글'], T + '\n\n붙인 글▮', '붙여 넣은 글도'],
+      [T + '\n▮', ['| 3 | 4 |'], T + '\n| 3 | 4 |▮', '| 로 시작하면 행을 이어 치는 것'],
+      [T + '\n\n▮뒤', ['@Backspace', '@Backspace', '글'], '| a | b |\n|---|---|\n| 1 | 2글 |\n\n뒤 [1,1]', '아래 글 앞에서 Backspace → 빈 줄 → 마지막 칸 (글이 표에 끌려 들지 않음)'],
+      [T + '\n▮\n뒤', ['@Delete', '글'], T + '\n\n글▮뒤', '표 아래 빈 줄에서 Delete'],
+      ['앞\n▮\n' + T, ['@Delete', '글'], '앞\n\n| 글a | b |\n|---|---|\n| 1 | 2 | [0,0]', '표 위 빈 줄에서 Delete → 첫 칸'],
+      ['앞\n▮\n' + T, ['@ArrowRight', '글'], '앞\n\n| 글a | b |\n|---|---|\n| 1 | 2 | [0,0]', '→ 로 표 안으로'],
+      [Y + '\n본문▮', ['!제목', '글'], Y + '\n글▮본문', '속성이 있는 노트: 제목에서 Enter → 속성 아래'],
+      [Y + '▮', ['!제목', '글'], Y + '\n글▮', '속성뿐인 노트'],
+      [Y + '\n▮본문', ['@Backspace'], Y + '\n▮본문', '속성 바로 아래에서 Backspace'],
+      ['```py\nx = 1\n```\n▮아래', ['@Backspace'], '```py\nx = 1\n```▮\n아래', '닫는 ``` 에 아래 글이 들러붙지 않게'],
+      ['위▮\n$$\nx\n$$', ['@Delete'], '위\n▮$$\nx\n$$', '여는 $$ 를 윗글에 잇지 않게']
+    ]);
+    // 표가 글 맨 앞 · 맨 끝이면 ↑ · ↓ 로 줄을 만들어 나가고, 표 옆을 누르면 그 줄의 칸으로
+    await keys(T + '\n\n뒤▮');
+    await p.click('.cm-fl-tcell[data-r="0"][data-c="0"]'); await p.keyboard.press('ArrowUp'); await p.keyboard.type('위');
+    assert.strictEqual(await src(), '위\n' + T + '\n\n뒤', '첫 행에서 ↑');
+    await keys(T + '\n\n뒤▮');
+    const side = await p.evaluate(() => { const r = document.querySelectorAll('.cm-fl-tgrid tr')[1].getBoundingClientRect(), g = document.querySelector('.cm-fl-tgrid table').getBoundingClientRect(), c = document.querySelector('.cm-content').getBoundingClientRect(); return [Math.min(g.right + 60, c.right - 8), r.top + r.height / 2]; });
+    await p.mouse.click(side[0], side[1]); await p.waitForTimeout(80); await p.keyboard.type('글');
+    assert.strictEqual(await src(), '| a | b |\n|---|---|\n| 1 | 2글 |\n\n뒤', '표 오른쪽 빈 곳을 누르고 치기');
+    await p.evaluate(async (t) => { await fluorite.createFile('속성 커서.md', t); fluorite.open('속성 커서.md'); }, Y + '\n본문'); await p.waitForTimeout(150);
+    assert.strictEqual(await p.evaluate(() => fluorite.editor.view.state.selection.main.head), Y.length + 1, '처음 연 노트의 커서는 속성 아래');
+    await p.evaluate(() => fluorite.open('글쇠 시험.md')); await p.waitForTimeout(150);
+    ok('표 · 속성 · 코드 블록의 가장자리: 첫 칸 · 마지막 칸으로 들어가고, 표 아래 글은 빈 줄을 두고, 지워도 블록이 깨지지 않음');
+
+    await all([
+      ['', ['```js', '@Escape', '@Enter', 'a', '@Enter', '```', '@Escape', '@Enter', '끝'], '```js\na\n```\n끝▮', '여는 줄에서 Enter → 닫는 줄도, 닫는 줄을 또 치면 넘어감'],
+      ['> [!note]\n> ```py▮', ['@Enter', 'def f():', '@Enter', 'x'], '> [!note]\n> ```py\n> def f():\n>     x▮\n> ```', '콜아웃 안의 코드: > 와 Python 공백 4칸'],
+      ['- $$▮', ['@Enter', 'x', '@Enter', 'y'], '- $$\n  x\n  y▮\n  $$', '목록 안의 수식 블록'],
+      ['> [!note] 제목\n> ▮', ['!fmt:codeblock'], '> [!note] 제목\n> ```▮\n> ```\n> ', '콜아웃 안에 코드 블록 넣기'],
+      ['- 하나\n- ▮\n- 셋', ['!fmt:mathblock'], '- 하나\n- $$\n  ▮\n  $$\n- 셋', '목록 안에 수식 블록 넣기'],
+      ['> [!note] 제목\n> 글▮뒤\n> 다음', ['!fmt:callout'], '> [!note] 제목\n> 글\n> > [!note]\n> > ▮\n>\n> 뒤\n> 다음', '콜아웃 안의 콜아웃'],
+      ['> [!note] 제목\n> «한 줄\n> 두 줄»\n> 끝', ['!fmt:codeblock'], '> [!note] 제목\n> ```▮\n> 한 줄\n> 두 줄\n> ```\n> 끝', '고른 줄을 블록 안으로'],
+      ['«- 하나\n- 둘\n»끝', ['!fmt:hr'], '- 하나\n- 둘\n\n---\n▮\n끝', '가로줄은 고른 글을 지우지 않고 뒤에'],
+      ['앞 글▮', ['!fmt:hr'], '앞 글\n\n---\n▮', '글 바로 아래의 --- 가 윗글을 제목으로 만들지 않게'],
+      ['▮', ['/할 일', '…', '@Enter', '글'], '- [ ] 글▮', '/ 메뉴: 띄어 쓴 이름']
+    ]);
+    ok('블록: ``` · $$ 는 닫는 줄까지, 콜아웃 · 목록 안에서도 이어지고 그 안에 들어감, / 메뉴의 띄어 쓴 이름');
+
+    await all([
+      ['- 하나\n  - 안\n- 둘▮\n  - 딸린', ['@Tab'], '- 하나\n  - 안\n  - 둘▮\n    - 딸린', 'Tab: 딸린 항목도 함께'],
+      ['- 하나\n\t- 둘▮', ['@Tab'], '- 하나\n\t- 둘▮', 'Tab: 더 들어갈 수 없으면 그대로'],
+      ['1. 가\n2. 나▮\n3. 다', ['@Tab'], '1. 가\n\t1. 나▮\n2. 다', 'Tab: 번호를 다시'],
+      ['1. 가▮\n   - 딸린\n2. 나\n3. 다', ['@Alt+ArrowDown'], '1. 나\n2. 가▮\n   - 딸린\n3. 다', 'Alt+↓: 딸린 항목째, 번호는 차례대로'],
+      ['1. 가\n2. 나▮\n3. 다', ['@Control+Shift+k'], '1. 가\n2. 다▮', '줄 지우기: 번호를 당김'],
+      ['- 하나▮', ['@Shift+Enter', '이어서'], '- 하나\n  이어서▮', 'Shift+Enter: 항목 안에서 줄만'],
+      ['- 하나▮\n- 둘', ['@Delete'], '- 하나▮둘', 'Delete: 아랫줄의 표시는 떼고'],
+      ['- ▮하나', ['@Enter'], '- \n- ▮하나', '항목 맨 앞에서 Enter']
+    ]);
+    ok('목록: Tab · Alt+↑↓ 는 딸린 항목째, 번호는 차례대로, Shift+Enter · Delete 로 잇기');
+
+    // 목록 · 인용 바로 아랫줄의 글은 윗글에 이어 붙는다(CommonMark) → 나오거나 쓰기 시작할 때 빈 줄을 둔다
+    await all([
+      ['- 가\n- 나▮', ['@Enter', '@Enter', '밖'], '- 가\n- 나\n\n밖▮', '빈 항목에서 Enter → 빈 줄을 두고 목록 밖'],
+      ['1. 가\n2. ▮\n3. 다', ['@Enter', '밖'], '1. 가\n\n밖▮\n\n2. 다', '번호 목록 가운데에서 나오면 아래에도 빈 줄'],
+      ['> 글▮', ['@Enter', '@Enter', '@Enter', '밖'], '> 글\n\n밖▮', '인용에서 Enter 세 번 → 밖'],
+      ['- 가\n▮', ['글'], '- 가\n\n글▮', '목록 바로 아래에 쓰기'],
+      ['- 가\n▮', ['=붙임'], '- 가\n\n붙임▮', '목록 바로 아래에 붙여 넣기'],
+      ['- 가\n▮', ['- 나'], '- 가\n- 나▮', '- 는 다음 항목'],
+      ['1. 가\n▮', ['2. 나'], '1. 가\n2. 나▮', '번호도'],
+      ['> 글\n▮', ['밖'], '> 글\n\n밖▮', '인용 바로 아래에 쓰기'],
+      ['> 글\n▮', ['> 안'], '> 글\n> 안▮', '> 는 이어 쓰기'],
+      ['> - 가\n> ▮', ['글'], '> - 가\n> \n> 글▮', '인용 안 목록의 아래'],
+      ['- 가\n  ▮', ['이어'], '- 가\n  이어▮', '들여쓴 줄은 항목 안에서 이어 쓰는 것'],
+      ['- 가\n▮', ['글', '@Control+z', '@Control+y'], '- 가\n\n글▮', '되돌리고 다시']
+    ]);
+    ok('목록 · 인용을 끝내고 쓴 글은 빈 줄을 두어 윗글에 붙지 않음, 이어 치는 - 1. > 는 그대로');
+
+    await all([
+      ['앞 ▮', ['@Control+b', '굵게', '@Control+b', ' 뒤'], '앞 **굵게** 뒤▮', 'Ctrl+B 로 켜고 끄며 치기'],
+      ['수▮학을 좋아', ['@Control+b'], '**수▮학을** 좋아', '낱말 안에서'],
+      ['**수▮학을** 좋아', ['@Control+b'], '수▮학을 좋아', '다시 누르면 벗김'],
+      ['«- 하나\n- 둘»', ['@Control+b'], '- **«하나**\n- **둘»**', '여러 줄: 목록 표시 뒤부터'],
+      ['**▮**', ['@Backspace'], '▮', '빈 짝은 한 번에'],
+      ['«하나\n둘»', ['!fmt:bullet', '@Backspace'], '- ▮', '줄 명령 뒤에 고른 글이 그대로라 바로 지워짐'],
+      ['하▮나', ['!fmt:h2', '글'], '## 하글▮나', '줄 명령 뒤에 커서는 글자를 따라감']
+    ]);
+    ok('서식: 켜고 끄며 치기 · 낱말 · 여러 줄, 줄 명령 뒤의 커서와 고른 글');
+
+    // 표 칸에 한 글자씩 친 ` · $ 는 옆 칸의 것과 짝이 되어 칸을 합치지 않는다, 서식 단축키는 칸 안에서도
+    const cell = async (doc, r, c, ...steps) => {
+      await keys(doc + '\n\n끝▮'); await p.click('.cm-fl-tcell[data-r="' + r + '"][data-c="' + c + '"]'); await p.keyboard.press('End');
+      for (const x of steps) { if (x[0] === '@') await p.keyboard.press(x.slice(1)); else await p.keyboard.type(x, { delay: 15 }); } await p.waitForTimeout(40);
+      return (await src()).replace(/\n\n끝$/, '');
+    };
+    const row = (x) => '| a | b |\n|---|---|\n' + x;
+    await p.keyboard.press('Escape');
+    for (const [from, c, steps, want, why] of [
+      ['| 1 | `b` |', 0, ['`'], '| 1\\` | `b` |', '짝 없는 `'], ['| 1 | `b` |', 0, [' `c`'], '| 1 `c` | `b` |', '짝을 마저 치면 \\ 는 사라짐'],
+      ['| 값 | $10 |', 0, [' $5'], '| 값 $5 | $10 |', '값 두 개는 수식이 아니므로 그대로'], ['| 값 | x$ |', 0, [' $a'], '| 값 \\$a | x$ |', '짝이 될 $ 는 못 박기'], ['| 1 | 2 |', 1, [' | 3'], '| 1 | 2 \\| 3 |', '|'], ['| 글 | 2 |', 0, ['@Shift+Home', '@Control+b'], '| **글** | 2 |', 'Ctrl+B']
+    ]) assert.strictEqual(await cell(row(from), 1, c, ...steps), row(want), '칸: ' + why);
+    await p.keyboard.press('Escape');
+    ok('표 칸: 짝 없는 ` · $ · | 는 \\ 를 붙여 옆 칸과 합쳐지지 않음, 짝을 마저 치면 원래대로, Ctrl+B');
+
+    // 글을 고른 채 고친 것을 되돌리고 다시 실행한 뒤에도 바로 치고 붙여 넣을 수 있다 (뒤집힌 선택 범위가 남으면 아무것도 들어가지 않았다)
+    await all([['«하나\n둘\n셋»', ['!fmt:bullet', '@Control+z', '@Control+y', '글'], '- 글▮', '목록으로 → 되돌리기 → 다시 → 치기']]);
+    const again = await keys('> | 가 | 나 |\n> | --- | --- |\n> | «1» | 2 |\n\n끝', '!table:colRight', '@Control+z', '@Control+y', '=붙임');
+    assert.ok(again.includes('붙임'), '되돌리기 → 다시 실행 → 붙여 넣기: ' + again);
+    ok('되돌리기 · 다시 실행 뒤의 선택: 이어서 치고 붙여 넣어도 들어감');
+  }
+
+  // 편집 화면의 목록 · 인용 · 콜아웃: 읽기 보기와 같은 자리, 커서가 들어와도 글이 옆으로 밀리지 않음
+  {
+    const put = async (t, at = 0) => { await p.evaluate(([t, a]) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: a } }); }, [t, at]); await p.waitForTimeout(180); };
+    // 그 글자가 화면 어디에 있는가
+    const at = (text, where = '.cm-content') => p.evaluate(([text, where]) => {
+      const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT); let n; while ((n = walk.nextNode())) { const i = n.data.indexOf(text); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); if (b.width) return { x: Math.round(b.left * 10) / 10, y: Math.round(b.top) }; } return null;
+    }, [text, where]);
+    const MD = '끝줄\n\n- 가나다 ' + '긴 항목 글 '.repeat(40) + '꼬리\n  - 안쪽 항목\n- [ ] 할일 글\n\n1. 번호 글\n\n> 인용 글\n> > 겹친 글\n\n> [!note] 머리\n> 콜아웃 글\n> - 콜아웃 목록\n>\n> ```js\n> let code = 1;\n> ```\n\n- 항목\n  > [!tip] 목록 안 상자\n  > 상자 글\n';
+    await put(MD); const words = ['가나다', '안쪽 항목', '할일 글', '번호 글', '인용 글', '겹친 글', '콜아웃 글', '콜아웃 목록', 'let', '상자 글'], before = {}; for (const w of words) { const r = await at(w); assert.ok(r, '보여야 할 글: ' + w); before[w] = r.x; }
+    for (const w of words) { await p.evaluate(([w]) => { const v = fluorite.editor.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf(w) + 1 } }); }, [w]); await p.waitForTimeout(90); assert.ok(Math.abs((await at(w)).x - before[w]) < 1, '커서가 들어와도 그대로: ' + w + ' ' + before[w] + ' → ' + (await at(w)).x); }
+    const lines = await p.evaluate(() => {
+      const l = [...document.querySelectorAll('.cm-line')].find((e) => e.textContent.includes('가나다')), walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT), rows = {}; let n;
+      while ((n = walk.nextNode())) for (let i = 0; i < n.data.length; i++) { const g = document.createRange(); g.setStart(n, i); g.setEnd(n, i + 1); const b = g.getBoundingClientRect(); if (b.width && /[가-힣]/.test(n.data[i])) { const y = Math.round(b.top); rows[y] = Math.min(rows[y] || 1e9, b.left); } }
+      return Object.values(rows).map((x) => Math.round(x * 10) / 10);
+    });
+    assert.ok(lines.length > 1 && Math.max(...lines) - Math.min(...lines) < 1, '넘어간 줄도 글이 시작하는 자리에서: ' + lines);
+    await p.evaluate(() => fluorite.runCommand('view:read')); await p.waitForTimeout(250);
+    const base = (await at('끝줄', '#preview')).x, read = {}; for (const w of ['인용 글', '겹친 글', '콜아웃 글']) read[w] = (await at(w, '#preview')).x - base;
+    await p.evaluate(() => fluorite.runCommand('view:edit')); await p.waitForTimeout(250); const base2 = (await at('끝줄')).x;
+    for (const w of Object.keys(read)) assert.ok(Math.abs(before[w] - base2 - read[w]) < 3, '읽기 보기와 같은 자리: ' + w + ' ' + (before[w] - base2) + ' / ' + read[w]);
+    ok('목록 · 인용 · 콜아웃: 커서가 들어와도 글이 밀리지 않음, 넘어간 줄은 글 자리에서, 읽기 보기와 같은 들여쓰기');
+
+    // 콜아웃 안의 표 · 수식 · 코드 · HTML 은 상자 안에 그려지고, 누르면 그 자리에서 원문
+    await put('위\n\n> [!note] 머리\n> 글\n>\n> | 가 | 나 |\n> |---|---|\n> | 1 | 2 |\n>\n> $$\n> x^2\n> $$\n>\n> <details><summary>접기</summary>속</details>\n>\n> 끝\n\n아래', 0);
+    const inside = await p.evaluate(() => { const bar = [...document.querySelectorAll('.cm-line')].find((e) => e.textContent.includes('머리')).getBoundingClientRect(), fit = (q) => { const e = document.querySelector('.cm-content ' + q); if (!e) return q + ' 없음'; const r = e.getBoundingClientRect(); return r.left > bar.left + 12 && r.right <= bar.right - 8; }; return [fit('table'), fit('.katex-display > .katex'), fit('details')]; });
+    assert.deepStrictEqual(inside, [true, true, true], '콜아웃 안 표 · 수식 · details');
+    await p.click('.cm-content table td'); await p.waitForTimeout(150);
+    assert.ok(await p.evaluate(() => !document.querySelector('.cm-content table') && !!document.querySelector('.cm-fl-table-tools') && /^> \| /.test(fluorite.editor.view.state.doc.lineAt(fluorite.editor.view.state.selection.main.head).text)), '표를 누르면 원문과 도구 막대');
+    // 목록 안의 콜아웃 · 인용에서도 제목 바로 아래의 표 · 수식 위에 빈 줄이 끼지 않는다
+    for (const block of ['| 가 | 나 |\n    > |---|---|\n    > | 1 | 2 |', '$$\n    > x^2\n    > $$']) {
+      await put('위\n\n- 항목\n    > [!note] 머리\n    > ' + block + '\n\n아래', 0);
+      assert.ok(await p.evaluate(() => /cm-fl-boxed/.test([...document.querySelectorAll('.cm-line')].find((e) => e.textContent.includes('머리')).nextElementSibling.className)), '목록 안 콜아웃: ' + block);
+    }
+    ok('콜아웃 안의 표 · 수식 · <details> 는 상자 안에 그려지고(목록 안 콜아웃도), 표를 누르면 원문');
+
+    // 고른 글은 코드 · 수식 원문의 바탕에 가려지지 않는다
+    await put('글\n\n```js\nlet a = 1;\n```\n\n끝', 0); await p.keyboard.press('Control+a'); await p.waitForTimeout(80);
+    assert.ok(await p.evaluate(() => { const l = document.querySelector('.cm-selectionLayer'), s = getComputedStyle(l); return l.children.length > 0 && +s.zIndex >= 1 && s.pointerEvents === 'none' && s.mixBlendMode !== 'normal'; }), '선택 표시가 코드 바탕 위에');
+    ok('고른 글의 표시가 코드 블록 바탕에 가려지지 않음');
+
+    // 클립보드 기능이 막힌 브라우저에서도 코드를 복사한다. 읽기 보기에는 커서가 없으니 제목 북마크는 화면 맨 위의 제목으로
+    await put('# 하나\n\n```js\nlet 복사 = 1;\n```\n\n## 둘\n\n' + '글\n\n'.repeat(80), 0);
+    await p.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException('막힘', 'NotAllowedError')); fluorite.runCommand('view:read'); }); await p.waitForTimeout(200);
+    await p.hover('#preview .fl-code'); await p.click('#preview .fl-code-copy'); await p.waitForFunction(() => document.querySelector('#preview .fl-code-copy').textContent === '복사됨', null, { timeout: 2000 });
+    const marks = await p.evaluate(async () => {
+      delete navigator.clipboard.writeText; const said = () => [...document.querySelectorAll('.notice')].map((n) => n.textContent).pop(), out = [];
+      fluorite.runCommand('bookmark:heading'); out.push(said());
+      const pane = document.querySelector('#preview-pane'), h2 = document.querySelector('#preview h2'); pane.scrollTop += h2.getBoundingClientRect().top - pane.getBoundingClientRect().top; await new Promise((r) => setTimeout(r, 60));
+      fluorite.runCommand('bookmark:heading'); out.push(said()); fluorite.runCommand('view:edit'); return out.map((t) => t.replace(/.*› /, ''));
+    });
+    assert.deepStrictEqual(marks, ['하나', '둘'], '읽기 보기의 제목 북마크');
+    ok('클립보드가 막혀도 코드 복사, 읽기 보기에서 지금 보는 제목 북마크');
+
+    // 글 옆 여백을 눌러도 그 줄에 커서가 오고 바로 칠 수 있다
+    await put('첫 줄\n\n둘째 문단\n\n셋째', 0); await p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 0; }); await p.waitForTimeout(60);
+    const gap = await p.evaluate(() => { const pane = document.querySelector('#editor-pane').getBoundingClientRect(), c = document.querySelector('#editor-pane .cm-content').getBoundingClientRect(), l = [...document.querySelectorAll('#editor-pane .cm-line')].find((e) => e.textContent === '둘째 문단').getBoundingClientRect(); return [pane.left + 5, c.left, l.top + l.height / 2]; });
+    if (gap[1] - gap[0] > 12) { await p.mouse.click(gap[0], gap[2]); await p.waitForTimeout(60); await p.keyboard.type('앞 '); assert.strictEqual(await src(), '첫 줄\n\n앞 둘째 문단\n\n셋째', '왼쪽 여백을 누르고 치기'); ok('글 옆 여백을 누르면 그 줄에 커서'); }
+
   }
   console.log(errs.length ? 'PAGE ERRORS: ' + errs.join('\n') : '  페이지 오류 없음');
   await b.close();

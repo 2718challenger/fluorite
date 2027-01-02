@@ -95,6 +95,18 @@ const path = require('path');
   assert.ok(docXml.includes('xmlns:m=') && (docXml.match(/<m:oMath>/g) || []).length >= 2 && docXml.includes('<m:oMathPara>') && docXml.includes('<m:f>') && !docXml.includes('⟦M'), 'Word 수식(OMML)');
   ok('PDF 로 저장 (' + Math.round(pdf.length / 1024) + ' KB) · Word(.docx) 로 저장 – 표·형광펜·콜아웃, 수식은 Word 수식(OMML)');
 
+  // 인터넷 그림(다른 사이트의 파일은 화면에서 읽을 수 없어 메인 프로세스가 받는다)도 문서에 들어간다
+  const webPng = fs.readFileSync(path.join(__dirname, '..', 'build', 'icon.png'));
+  const web = require('http').createServer((q, r) => { const ok = q.url === '/web.png'; r.writeHead(ok ? 200 : 404, { 'content-type': ok ? 'image/png' : 'text/plain' }); r.end(ok ? webPng : ''); });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  const webAt = 'http://127.0.0.1:' + web.address().port + '/';
+  await win.evaluate(async (u) => { document.querySelectorAll('.notice').forEach((n) => n.remove()); await window.fluorite.createFile('인터넷 그림.md', `![가|80](${u}web.png)\n\n![없는 것](${u}no.png)\n`); window.fluorite.open('인터넷 그림.md'); window.fluorite.runCommand('export:docx'); }, webAt);
+  await win.waitForFunction(() => /Word 문서로 저장했습니다.*그림 1개는 읽지 못해/.test(document.body.textContent), null, { timeout: 30000 });
+  web.close(); web.closeAllConnections();
+  assert.ok(require('child_process').execFileSync('unzip', ['-p', path.join(saveDir, '인터넷 그림.docx'), 'word/media/image1.png'], { maxBuffer: 1e8 }).equals(webPng), '받은 그림 그대로');
+  await win.evaluate(() => window.fluorite.open('앱 테스트2.md'));
+  ok('인터넷 그림도 Word 문서에 들어가고, 없는 그림은 알림');
+
   // PDF 보기: 보관함 폴더의 PDF 를 열어 글자 층까지
   await win.evaluate(async (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -112,6 +124,24 @@ const path = require('path');
   const secXml = require('child_process').execFileSync('unzip', ['-p', hwpxPath, 'Contents/section0.xml']).toString();
   assert.ok(secXml.includes('<hp:script>x ^{2}</hp:script>') && secXml.includes('<hp:tbl ') && secXml.includes('콜아웃'), secXml.slice(0, 300));
   ok('한글(.hwpx) 로 저장 – 바이트 그대로 파일에, 표·수식(한글 수식)·콜아웃 포함');
+
+  // 보관함 백업(.zip) → 지운 노트를 가져오기로 되돌린다
+  await win.evaluate(() => { document.querySelectorAll('.notice').forEach((n) => n.remove()); window.fluorite.runCommand('vault:backup'); });
+  await win.waitForFunction(() => [...document.querySelectorAll('.notice')].some((n) => /백업했습니다/.test(n.textContent)), null, { timeout: 30000 });
+  const zips = fs.readdirSync(saveDir).filter((n) => /^Fluorite 백업 \d{8}-\d{4}\.zip$/.test(n)), zipAt = path.join(saveDir, zips[0]);
+  const listing = require('child_process').execFileSync('unzip', ['-l', zipAt]).toString();
+  assert.ok(zips.length === 1 && /앱 테스트2\.md/.test(listing) && /교재\.pdf/.test(listing), listing.slice(0, 600));
+  const backed = await win.evaluate(async (b64) => {
+    const f = window.fluorite, keep = f.files().get('앱 테스트2.md').content, click = HTMLInputElement.prototype.click;
+    await f.createFile('가져오기 전.md', '그대로'); let input = null;
+    HTMLInputElement.prototype.click = function () { input = this; }; f.runCommand('vault:import'); HTMLInputElement.prototype.click = click;
+    await f.rename('앱 테스트2.md', '이름 바꾼 것.md'); const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], '백업.zip', { type: 'application/zip' }));
+    input.files = dt.files; input.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 100 && !f.files().has('앱 테스트2.md'); i++) await new Promise((r) => setTimeout(r, 50));
+    await f.flushAll(); const same = f.files().get('앱 테스트2.md').content === keep; await f.deletePath('이름 바꾼 것.md', { confirm: false }); f.open('앱 테스트2.md'); return same;
+  }, fs.readFileSync(zipAt).toString('base64'));
+  assert.ok(backed, '백업에서 되돌린 노트');
+  ok('보관함 백업(.zip) 저장 → 백업 · 노트 가져오기');
 
   // 자동 업데이트: 개발 실행에서는 확인하지 않고 이유를 알려 준다, 토큰은 화면으로 돌아오지 않는다
   const up = await win.evaluate(async () => {

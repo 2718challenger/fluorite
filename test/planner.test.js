@@ -36,9 +36,22 @@ const fs = require('fs');
     assert.strictEqual(col(m), '09:45~10:45 ~11:45 ~00:15 ~01:15', '24시간 표기는 그대로 (0 채움)');
   });
   t('밀 분 읽기', () => {
-    const got = ['10', '-15', '+1:30', '90분', '1시간', '1시간 30분', '-0:20', 'abc'].map((s) => P.parseMinutes(s));
-    assert.deepStrictEqual(got, [10, -15, 90, 90, 60, 90, -20, null]);
+    const got = ['10', '-15', '+1:30', '90분', '1시간', '1시간 30분', '-0:20', 'abc', '1.5시간', '-0.5h', '1시간 반', '반시간', '1.5', '시간', '반'].map((s) => P.parseMinutes(s));
+    assert.deepStrictEqual(got, [10, -15, 90, 90, 60, 90, -20, null, 90, -30, 90, 30, null, null, null]);
   });
+  t('오전 · 오후 · AM · PM 을 적은 시각', () => {
+    let m = mk(['오전 9:00~10:30', '~오후 12:30', '오후 2:00 ~ 3:00', '~11:30']);
+    assert.strictEqual(P.isPlanner(m), true);
+    assert.strictEqual(P.readTimes(m).rows.map((r) => hm(r.start) + '-' + hm(r.end)).join(' '), '9:00-10:30 10:30-12:30 14:00-15:00 15:00-23:30');
+    P.shiftTimes(m, 90);
+    assert.strictEqual(m.body.map((r) => r[0]).join(' | '), '오전 10:30~12:00 | ~오후 2:00 | 오후 3:30 ~ 4:30 | ~1:00');
+    m = mk(['10:00 AM - 11:45 AM', '- 1:00 PM'].map((x) => x.replace(/^- /, '~'))); P.shiftTimes(m, 30);
+    assert.strictEqual(m.body.map((r) => r[0]).join(' | '), '10:30 AM - 12:15 PM | ~1:30 PM');
+    m = mk(['오후 10:00~오후 11:00', '~오전 12:30']); P.addRow(m);
+    assert.strictEqual(m.body.map((r) => r[0]).join(' | '), '오후 10:00~오후 11:00 | ~오전 12:30 | ~오전 2:00');
+    assert.strictEqual(P.isPlanner({ header: ['a', 'b'], body: [['오전 회의', '1'], ['오후 회의', '2']], cols: 2 }), false);
+  });
+  t('빈 칸은 끝낸 일로 표시하지 않는다', () => { const m = mk(['9:00~10:00', '~11:00']); m.body[0][1] = ' '; assert.strictEqual(P.toggleDone(m, 0), false); assert.strictEqual(m.body[0][1], ' '); });
   t('전각 물결 ～ 〜 · 빼기 기호 − · 전각 숫자', () => {
     for (const w of ['～', '〜']) { const m = mk(['9:00' + w + '10:00', w + '11:00']); assert.strictEqual(P.isPlanner(m), true, w); P.shiftTimes(m, 30); assert.strictEqual(col(m), '9:30' + w + '10:30 ' + w + '11:30'); assert.strictEqual(P.readTimes(m).rows[1].start, 630, w + ' 는 앞 행 끝부터'); }
     assert.deepStrictEqual(['−30', '２０', '−1:30'].map((s) => P.parseMinutes(s)), [-30, 20, -90]);

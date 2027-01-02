@@ -4,7 +4,7 @@
  *   그린 것은 PNG 그림으로 저장한다 → 읽기 보기 · Word · 한글 · LaTeX 어디서나 그대로 보인다.
  *   PNG 안의 글 조각(tEXt, 이름 "fluorite-ink")에 획 정보를 담아 두어 나중에 다시 고칠 수 있다.
  *
- *   FluoriteInk.open({ ink, title, onSave(pngBytes, ink), onCancel })   그리기 창
+ *   FluoriteInk.open({ ink, title, onSave(pngBytes, ink), onCancel, onClose })   그리기 창 (onClose: 창이 사라진 바로 뒤, 넣든 말든)
  *   FluoriteInk.read(pngBytes) → ink | null                              PNG 에 담긴 획 정보
  *   FluoriteInk.render(ink, scale, bg, crop) → canvas                    그림으로 (crop: 빈 곳 잘라내기)
  *   ink = { w, h, bg?, strokes: [{ c: 색, s: 굵기, p: [[x, y, 압력], …], t?: 'hl'(형광펜), k?: 1(도형 – 곧은 선), a?: 1(끝에 화살촉) }] }
@@ -681,6 +681,7 @@
       if (!save && dirty && ink.strokes.length && !window.confirm('그린 것을 버릴까요?')) return;
       document.removeEventListener('keydown', onKey, true);
       wrap.remove();
+      if (opts.onClose) opts.onClose();
       if (!save) { if (opts.onCancel) opts.onCancel(); return; }
       if (!ink.strokes.length) { if (opts.onCancel) opts.onCancel(); return; }
       var data = { w: ink.w, h: ink.h, strokes: ink.strokes };

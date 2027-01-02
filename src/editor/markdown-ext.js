@@ -233,7 +233,8 @@ export const FluoriteMarkdown = {
   parseBlock: [
     frontmatterBlock(),
     fencedBlock('MathBlock', '$$'),
-    fencedBlock('FlCommentBlock', '%%')
+    fencedBlock('FlCommentBlock', '%%'),
+    { name: 'HTMLBlock', parse: htmlBlock }
   ]
 };
 
@@ -324,6 +325,28 @@ function frontmatterBlock() {
   };
 }
 
+// HTML 블록 – @lezer/markdown 의 것과 같되, 인용 · 콜아웃 안에서는 “>” 만 있는 줄도 빈 줄이므로 거기서 끝낸다
+//  (그것은 줄 전체가 비었는지를 보아, <br> 이나 <details> 하나 뒤의 콜아웃이 통째로 HTML 이 되었다)
+const HTML_BLOCKS = [
+  [/^<(?:script|pre|style|textarea)(?:\s|>|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^<!--/, /-->/, 'CommentBlock'], [/^<\?/, /\?>/, 'ProcessingInstructionBlock'], [/^<![A-Z]/, />/], [/^<!\[CDATA\[/, /\]\]>/],
+  [/^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i],
+  [/^(?:<\/[a-z][\w-]*\s*>|<[a-z][\w-]*(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)\s*$/i]
+];
+function htmlBlock(cx, line) {
+  if (line.next !== 60) return false;
+  const rest = () => line.text.slice(line.pos), kind = HTML_BLOCKS.find(([open]) => open.test(rest())); if (!kind) return false;
+  const from = cx.lineStart + line.pos, shut = kind[1], over = () => (shut ? shut.test(rest()) : !rest().trim()), marks = [];
+  let inside = true;
+  while (!over() && cx.nextLine()) {
+    if (line.depth < cx.depth) { inside = false; break; }
+    marks.push(...line.markers);
+  }
+  if (shut && inside) cx.nextLine();
+  cx.addElement(cx.elt(kind[2] || 'HTMLBlock', from, cx.prevLineEnd(), marks));
+  return true;
+}
+
 // $$ … $$ / %% … %% 처럼 같은 기호로 열고 닫는 여러 줄 블록
 function fencedBlock(name, fence) {
   const code = fence.charCodeAt(0);
@@ -334,7 +357,7 @@ function fencedBlock(name, fence) {
     parse(cx, line) {
       if (line.next != code || line.text.charCodeAt(line.pos + 1) != code || line.indent - line.baseIndent >= 4) return false;
       const from = cx.lineStart + line.pos;
-      const first = line.text.slice(line.pos + 2);
+      const first = line.text.slice(line.pos + 2), marks = [];          // marks: 인용 · 콜아웃 안이면 줄마다의 >
       if (first.includes(fence)) {
         if (!closeRe.test(first) || !first.replace(closeRe, '').trim()) return false;
         cx.nextLine();
@@ -342,12 +365,13 @@ function fencedBlock(name, fence) {
         let closed = false;
         while (cx.nextLine() && line.depth >= cx.depth) {
           const rest = line.text.slice(line.pos);
+          marks.push(...line.markers);
           // $$ 블록은 “$$.” · “$$ 뒤 글” 처럼 $$ 로 시작하는 줄에서도 닫힌다
           if (closeRe.test(rest) || (code == 36 && rest.startsWith(fence))) { cx.nextLine(); closed = true; break; }
         }
         void closed;
       }
-      cx.addElement(cx.elt(name, from, cx.prevLineEnd()));
+      cx.addElement(cx.elt(name, from, cx.prevLineEnd(), marks));
       return true;
     },
     // 바로 위 문단을 끊는다 (“첫 줄\n$$” 의 $$ 가 문단의 일부가 되면 닫는 $$ 가 새 블록을 열어 아래 글이 모두 수식이 된다)

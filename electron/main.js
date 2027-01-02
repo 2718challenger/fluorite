@@ -4,6 +4,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut,
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const disk = require('./disk.js');
+const { retryAfter, patience } = require('../js/sync.js');
 
 const ICON = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const CONFIG = () => path.join(app.getPath('userData'), 'fluorite.json');
@@ -15,10 +17,7 @@ function readConfig() {
 }
 function writeConfig(patch) {
   const next = Object.assign(readConfig(), patch);
-  try {
-    fs.mkdirSync(path.dirname(CONFIG()), { recursive: true });
-    fs.writeFileSync(CONFIG(), JSON.stringify(next, null, 2));
-  } catch (e) { /* 설정 저장 실패는 앱 동작을 막지 않는다 */ }
+  try { disk.writeSync(CONFIG(), JSON.stringify(next, null, 2)); } catch (e) { /* 설정 저장 실패는 앱 동작을 막지 않는다 */ }
   return next;
 }
 
@@ -38,7 +37,18 @@ function resolveInVault(root, rel) {
   return full;
 }
 function checkNote(rel) {
-  if (!/\.(md|markdown)$/i.test(rel)) throw new Error('마크다운 파일만 다룰 수 있습니다.');
+  if (!disk.NOTE_RE.test(rel)) throw new Error('마크다운 파일만 다룰 수 있습니다.');
+}
+// Windows 에서 쓸 수 없는 이름 – “a:b.md” 를 그대로 쓰면 오류 없이 a 라는 파일의 숨은 흐름(ADS)으로 들어가 노트가 사라진다
+//   앱이 만드는 이름은 화면에서 이미 고쳐 오지만, 동기화로 다른 곳의 이름이 올 수 있다
+//   이미 디스크에 있는 이름은 그대로 둔다
+function noteFile(root, rel) {
+  const full = resolveInVault(root, rel);
+  if (process.platform === 'win32') {
+    const bad = String(rel).split(/[\\/]/).find((x) => /[. ]$/.test(x) || ((/[<>:"|?*\u0000-\u001f]/.test(x) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(x)) && !fs.existsSync(full)));
+    if (bad) throw new Error('Windows 에서 쓸 수 없는 이름입니다: ' + bad);
+  }
+  return full;
 }
 function rememberVault(root) {
   const cfg = readConfig();
@@ -46,40 +56,9 @@ function rememberVault(root) {
   writeConfig({ lastVault: root, recentVaults: recent });
 }
 
-const ASSET_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i;
-async function loadVault(root, assets, folders) {
-  const out = [];
-  async function walk(dir, prefix) {
-    let entries;
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
-    for (const ent of entries) {
-      if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) { if (folders) folders.push(prefix + ent.name); await walk(full, prefix + ent.name + '/'); }
-      else if (assets && ent.isFile() && ASSET_RE.test(ent.name)) assets.push(prefix + ent.name);
-      else if (ent.isFile() && /\.(md|markdown)$/i.test(ent.name)) {
-        const [content, st] = await Promise.all([fsp.readFile(full, 'utf8'), fsp.stat(full)]);
-        out.push({ path: prefix + ent.name, content, mtime: st.mtimeMs });
-      }
-    }
-  }
-  await walk(root, '');
-  return out;
-}
-
-// 이름 바꾸기. Windows 처럼 대소문자를 가리지 않는 디스크에서 “abc → ABC” 만 바꾸는 경우도 처리한다
-async function renameSafe(a, b, existsMsg) {
-  const sameFile = a.toLowerCase() === b.toLowerCase();
-  if (!sameFile && fs.existsSync(b)) throw new Error(existsMsg);
-  await fsp.mkdir(path.dirname(b), { recursive: true });
-  if (sameFile && a !== b) {
-    const tmp = a + '.fluorite-rename';
-    await fsp.rename(a, tmp);
-    await fsp.rename(tmp, b);
-  } else {
-    await fsp.rename(a, b);
-  }
-}
+const ASSET_RE = disk.ASSET_RE;
+const AUTO_RE = /^(desktop\.ini|thumbs\.db|\.ds_store)$/i;      // 탐색기 · Finder 가 저절로 만드는 파일 – 이것만 남은 폴더는 빈 폴더다
+const EXISTS_NOTE = '같은 이름의 파일이 이미 있습니다.', EXISTS_DIR = '같은 이름의 폴더가 이미 있습니다.';
 
 // 저장할 곳 묻기 (자동 테스트에서는 FLUORITE_TEST_SAVE_DIR 에 바로 저장)
 async function askSavePath(win, name) {
@@ -91,32 +70,17 @@ async function askSavePath(win, name) {
   });
   return res.canceled || !res.filePath ? null : res.filePath;
 }
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp' };
-async function inlineFileImages(html) {
-  const jobs = [];
-  html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => { jobs.push(url); return m; });
-  const map = new Map();
-  for (const url of jobs) {
-    try {
-      const file = require('url').fileURLToPath(url);
-      const ext = path.extname(file).slice(1).toLowerCase();
-      if (!MIME[ext]) continue;
-      map.set(url, 'data:' + MIME[ext] + ';base64,' + (await fsp.readFile(file)).toString('base64'));
-    } catch (err) { /* 못 읽은 그림은 그대로 */ }
-  }
-  return html.replace(/src="(file:\/\/[^"]+)"/g, (m, url) => (map.has(url) ? 'src="' + map.get(url) + '"' : m));
-}
-
 /* ---------------- IPC ---------------- */
 function registerIpc() {
   ipcMain.handle('vault:initial', async () => {
     const cfg = readConfig();
-    (cfg.recentVaults || []).forEach((p) => { if (fs.existsSync(p)) allowRoot(p); });
+    (cfg.recentVaults || []).forEach((p) => allowRoot(p));      // 지금 없는 것도 – USB 를 나중에 꽂고 고를 수 있다
     if (cfg.lastVault && fs.existsSync(cfg.lastVault)) return { root: allowRoot(cfg.lastVault), created: false };
     const def = path.join(app.getPath('documents'), 'Fluorite');
     const created = !fs.existsSync(def);
     await fsp.mkdir(def, { recursive: true });
-    return { root: allowRoot(def), created };
+    // 지난번 보관함이 없어졌으면(USB 를 빼거나 폴더를 옮김) 화면에서 알린다
+    return { root: allowRoot(def), created, missing: cfg.lastVault && cfg.lastVault !== def ? cfg.lastVault : null };
   });
 
   ipcMain.handle('vault:pick', async (e) => {
@@ -129,22 +93,18 @@ function registerIpc() {
     return allowRoot(res.filePaths[0]);
   });
 
-  ipcMain.handle('vault:load', async (e, root) => {
+  // known: 앱이 이미 읽은 노트의 지문 – 그대로인 노트는 글을 다시 보내지 않는다.  remember: 다음에 켤 때 이 보관함으로
+  ipcMain.handle('vault:load', async (e, root, { known, remember = true } = {}) => {
     const r = resolveInVault(root, '');
-    const assets = [], folders = [];
-    const notes = await loadVault(r, assets, folders);
-    rememberVault(r);
-    return { notes, assets, folders };
+    const res = await disk.scan(r, known);
+    if (remember) rememberVault(r);
+    return res;
   });
 
-  ipcMain.handle('vault:write', async (e, root, rel, content) => {
+  // was: 앱이 마지막으로 본 판의 지문 (새 노트면 null) – 그사이 바깥에서 바뀌었으면 쓰지 않고 그 판을 돌려준다
+  ipcMain.handle('vault:write', (e, root, rel, content, was) => {
     checkNote(rel);
-    const full = resolveInVault(root, rel);
-    await fsp.mkdir(path.dirname(full), { recursive: true });
-    // 임시 파일에 쓴 뒤 바꿔치기해서, 쓰는 도중 꺼져도 원래 파일이 깨지지 않게 한다
-    const tmp = full + '.fluorite-tmp';
-    await fsp.writeFile(tmp, content, 'utf8');
-    await fsp.rename(tmp, full);
+    return disk.write(noteFile(root, rel), String(content), was);
   });
 
   // 그림 등 첨부 파일 (붙여넣기·끌어다 놓기)
@@ -153,47 +113,42 @@ function registerIpc() {
     if (!ASSET_RE.test(rel)) throw new Error('첨부 파일만 읽을 수 있습니다.');
     return fsp.readFile(resolveInVault(root, rel));
   });
-  ipcMain.handle('vault:writeBinary', async (e, root, rel, data) => {
+  ipcMain.handle('vault:writeBinary', (e, root, rel, data) => {
     if (!ASSET_RE.test(rel)) throw new Error('그림·PDF·소리·영상 파일만 넣을 수 있습니다.');
-    const full = resolveInVault(root, rel);
-    await fsp.mkdir(path.dirname(full), { recursive: true });
-    await fsp.writeFile(full, Buffer.from(data));
+    return disk.write(noteFile(root, rel), Buffer.from(data));
+  });
+  ipcMain.handle('vault:removeAsset', (e, root, rel) => {
+    if (!ASSET_RE.test(rel)) throw new Error('첨부 파일만 지울 수 있습니다.');
+    return disk.toTrash(resolveInVault(root, rel), (f) => shell.trashItem(f));
   });
 
-  ipcMain.on('vault:writeSync', (e, root, rel, content) => {
+  ipcMain.on('vault:writeSync', (e, root, rel, content, was) => {
     try {
       checkNote(rel);
-      const full = resolveInVault(root, rel);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, content, 'utf8');
-      e.returnValue = true;
-    } catch (err) { e.returnValue = false; }
+      e.returnValue = disk.writeSync(noteFile(root, rel), String(content), was);
+    } catch (err) { e.returnValue = { error: err.message }; }
   });
 
-  ipcMain.handle('vault:remove', async (e, root, rel) => {
+  // 영구 삭제 대신 Windows 휴지통으로 보낸다
+  ipcMain.handle('vault:remove', (e, root, rel) => {
     checkNote(rel);
-    const full = resolveInVault(root, rel);
-    // 영구 삭제 대신 휴지통으로 보낸다
-    try { await shell.trashItem(full); } catch (err) { await fsp.rm(full, { force: true }); }
+    return disk.toTrash(resolveInVault(root, rel), (f) => shell.trashItem(f));
   });
 
   ipcMain.handle('vault:rename', async (e, root, from, to) => {
     checkNote(from); checkNote(to);
-    const a = resolveInVault(root, from);
-    const b = resolveInVault(root, to);
-    await renameSafe(a, b, '같은 이름의 파일이 이미 있습니다.');
+    await disk.rename(resolveInVault(root, from), noteFile(root, to), EXISTS_NOTE);
   });
 
   ipcMain.handle('vault:renameDir', async (e, root, from, to) => {
     const a = resolveInVault(root, from);
-    const b = resolveInVault(root, to);
     if (a === path.resolve(root)) throw new Error('보관함 폴더 자체는 옮길 수 없습니다.');
-    await renameSafe(a, b, '같은 이름의 폴더가 이미 있습니다.');   // 그림 등 다른 파일도 함께 옮겨진다
+    await disk.rename(a, noteFile(root, to), EXISTS_DIR);   // 그림 등 다른 파일도 함께 옮겨진다
   });
 
   // 빈 폴더 만들기 (빈 폴더의 이름을 바꿀 때)
   ipcMain.handle('vault:makeDir', async (e, root, rel) => {
-    const full = resolveInVault(root, rel);
+    const full = noteFile(root, rel);
     if (full === path.resolve(root)) return;
     await fsp.mkdir(full, { recursive: true });
   });
@@ -209,12 +164,13 @@ function registerIpc() {
       for (const ent of await fsp.readdir(dir, { withFileTypes: true })) {
         const p = path.join(dir, ent.name);
         if (ent.isDirectory()) await scan(p);
+        else if (AUTO_RE.test(ent.name)) continue;
         else if (ASSET_RE.test(ent.name) || /\.(md|markdown)$/i.test(ent.name)) assets.push(p);
         else others.push(p);
       }
     }
     await scan(full);
-    const trash = async (p, dir) => { try { await shell.trashItem(p); } catch (err) { await fsp.rm(p, { recursive: !!dir, force: true }); } };
+    const trash = (p, dir) => disk.toTrash(p, (f) => shell.trashItem(f), { dir });
     if (!others.length) { await trash(full, true); return { removed: true, others: 0 }; }
     for (const a of assets) await trash(a, false);
     return { removed: false, others: others.length };
@@ -227,7 +183,7 @@ function registerIpc() {
     // 파일이 하나도 남지 않은 빈 폴더일 때만 지운다 (그림 같은 다른 파일은 절대 지우지 않는다)
     async function onlyDirs(dir) {
       for (const ent of await fsp.readdir(dir, { withFileTypes: true })) {
-        if (!ent.isDirectory() || !(await onlyDirs(path.join(dir, ent.name)))) return false;
+        if (!ent.isDirectory() ? !AUTO_RE.test(ent.name) : !(await onlyDirs(path.join(dir, ent.name)))) return false;
       }
       return true;
     }
@@ -255,19 +211,20 @@ function registerIpc() {
   });
   // 동기화: GitHub API 요청 – 토큰은 메인 프로세스에만 두고 화면에는 주지 않는다. 저장소(/repos/…) 요청만 받는다
   ipcMain.handle('sync:request', async (e, method, apiPath, body) => {
-    if (!/^\/repos\/[\w.-]+\/[\w.-]+(\/|$|\?)/.test(String(apiPath)) || !/^(GET|POST|PUT|PATCH)$/.test(method)) return { status: 400, data: { message: '허용하지 않는 요청' } };
+    if (!/^\/repos\/[\w.-]+\/[\w.-]+(\/|$|\?)/.test(String(apiPath)) || /(^|\/)\.\.?(\/|$|\?)/.test(apiPath) || !/^(GET|POST|PUT|PATCH)$/.test(method)) return { status: 400, data: { message: '허용하지 않는 요청' } };
     const token = readConfig().syncToken;
     if (!token) return { status: 401, data: { message: '토큰이 없습니다' } };
+    const json = body ? JSON.stringify(body) : undefined;
     try {
       const res = await fetch('https://api.github.com' + apiPath, {
         method,
         headers: Object.assign({ Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'Fluorite' },
           body ? { 'Content-Type': 'application/json' } : {}),
-        body: body ? JSON.stringify(body) : undefined
+        body: json, signal: AbortSignal.timeout(patience(apiPath, json))
       });
       let data = null;
-      try { data = await res.json(); } catch (err) { /* 빈 응답 */ }
-      return { status: res.status, data };
+      try { data = await res.json(); } catch (err) { /* 받다가 끊김 */ }
+      return { status: res.status, data, retryAfter: retryAfter(res.status, (h) => res.headers.get(h), data) };
     } catch (err) { return { status: 0, data: { message: err.message } }; }
   });
   ipcMain.handle('update:state', () => updateState);
@@ -306,29 +263,16 @@ function registerIpc() {
     return target;
   });
 
-  // Word(.docx) 로 저장
-  ipcMain.handle('export-docx', async (e, html, name, math) => {
-    const target = await askSavePath(BrowserWindow.fromWebContents(e.sender), name);
-    if (!target) return null;
-    // 보관함 그림(file://)은 문서 안에 넣을 수 있게 data URI 로
-    const inlined = await inlineFileImages(html);
-    const htmlToDocx = require('html-to-docx');
-    const make = (h) => htmlToDocx(h, null, {
-      title: path.basename(name, '.docx'), creator: 'Fluorite', lang: 'ko-KR',
-      font: 'Malgun Gothic', fontSize: 22, table: { row: { cantSplit: true } }, footer: false, pageNumber: false
-    });
-    let buf = await make(inlined);
-    // 수식: 자리표시 ⟦M번호⟧ 를 Word 수식(OMML)으로. 실패하면 LaTeX 글자로 다시 만든다
-    if (Array.isArray(math) && math.length) {
-      try {
-        buf = require('./docx-math').injectMath(buf, math.map((m) => m.omml));
-      } catch (err) {
-        const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        buf = await make(inlined.replace(/⟦M(\d+)⟧/g, (m0, n) => (math[+n] ? '<code>' + esc(math[+n].tex) + '</code>' : m0)));
-      }
-    }
-    await fsp.writeFile(target, buf);
-    return target;
+  // 내보낼 문서에 넣을 인터넷 그림 – 화면에서는 다른 사이트의 파일을 읽을 수 없다
+  ipcMain.handle('picture:fetch', async (e, url) => {
+    if (!/^https?:\/\//i.test(String(url))) return null;
+    try {
+      const res = await require('electron').net.fetch(String(url), { signal: AbortSignal.timeout(8000) });
+      const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!res.ok || !/^image\//.test(type) || +res.headers.get('content-length') > 40e6) return null;
+      const data = Buffer.from(await res.arrayBuffer());
+      return data.length && data.length < 40e6 ? { data: new Uint8Array(data), type } : null;
+    } catch (err) { return null; }          // 인터넷이 끊겼거나 없는 그림
   });
 
   ipcMain.on('titlebar', (e, colors) => {

@@ -19,7 +19,7 @@
     </div>
   </div>
 
-  <div class="app" id="app">
+  <div class="app is-opening" id="app">
     <!-- 왼쪽 리본 -->
     <nav class="ribbon" aria-label="리본">
       <button class="ribbon-btn" data-cmd="app:toggle-left-sidebar" data-icon="panel-left" title="왼쪽 사이드바"></button>
@@ -82,6 +82,7 @@
             <article class="markdown-preview" id="preview"></article>
           </div>
         </section>
+        <div class="opening-state" role="status">보관함을 여는 중…</div>
         <div class="empty-state" id="empty">
           <p class="empty-title">열린 파일이 없습니다</p>
           <button class="link-btn" data-cmd="note:new">새 노트 만들기 <span class="hk" data-hk="note:new"></span></button>
@@ -103,6 +104,7 @@
         <button data-cmd="fmt:math" data-icon="sigma" title="수식 $ $"></button>
         <button data-cmd="latex:expand" data-icon="wand" title="수식 스니펫 펼치기 (sum, @a …)"></button>
         <button data-cmd="latex:symbols" data-icon="hash" title="수식 기호 넣기"></button>
+        <button data-cmd="file:attach" data-icon="image" title="그림 · 파일 넣기"></button>
         <button data-cmd="ink:new" data-icon="pencil" title="손글씨 넣기"></button>
         <button data-cmd="fmt:code" data-icon="code" title="인라인 코드"></button>
         <button data-cmd="fmt:callout" data-icon="callout" title="콜아웃"></button>
@@ -130,7 +132,9 @@
   <div class="modal-backdrop" id="modal" hidden>
     <div class="prompt" role="dialog" aria-modal="true">
       <div class="prompt-input-wrap">
+        <div class="prompt-question" id="modal-question" hidden></div>
         <input class="prompt-input" id="modal-input" autocomplete="off" spellcheck="false">
+        <div class="prompt-hint" id="modal-hint" aria-live="polite" hidden></div>
       </div>
       <div class="prompt-results" id="modal-list" role="listbox"></div>
       <div class="prompt-instructions" id="modal-help"></div>
@@ -145,7 +149,7 @@
       </button>
     </div>
   </div>
-  <div class="menu" id="menu" hidden></div>
+  <div class="menu" id="menu" role="menu" hidden></div>
   <div class="notices" id="notices" aria-live="polite"></div>
 
   <script src="js/vendor/markdown-it.min.js"></script>
@@ -159,12 +163,15 @@
   <script src="js/syntax.js"></script>
   <script src="js/tex.js"></script>
   <script src="js/ink.js"></script>
+  <script src="js/text.js"></script>
   <script src="js/sync.js"></script>
   <script src="js/lock.js"></script>
   <script src="js/vendor/hwpx-skeleton.js"></script>
+  <script src="js/docbuild.js"></script>
   <script src="js/hwp.js"></script>
   <script src="js/hwpx-import.js"></script>
   <script src="js/omml.js"></script>
+  <script src="js/docx.js"></script>
   <script src="js/icons.js"></script>
   <script src="js/doc-style.js"></script>
   <script src="js/welcome.js"></script>

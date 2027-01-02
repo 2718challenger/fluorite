@@ -6,7 +6,9 @@
 //  입력은 글자마다 마크다운 원문의 그 칸만 바꾼다 (되돌리기 Ctrl+Z 는 편집기 기록을 쓴다)
 import { WidgetType, EditorView } from '@codemirror/view';
 import { undo, redo } from '@codemirror/commands';
-import { splitRow, editTable } from './table-edit.js';
+import { editTable } from './table-edit.js';
+import { splitRow, setCell, escapeCell, cellText } from './table-row.js';
+import { toggleInline } from './inline-mark.js';
 import * as P from './planner.js';
 
 // Obsidian 표 편집기의 손잡이 · + 막대 아이콘 (Lucide grip · plus)
@@ -30,23 +32,6 @@ export function parseTable(src) {
   const fit = (r) => { const o = r.slice(0, cols); while (o.length < cols) o.push(''); return o; };
   const align = fit((rows[1] || []).map((c) => (/^\s*:-+:\s*$/.test(c) ? 'center' : /^\s*-+:\s*$/.test(c) ? 'right' : /^\s*:-+\s*$/.test(c) ? 'left' : '')));
   return { header: fit(rows[0] || []), align, body: rows.slice(2).map(fit), cols };
-}
-
-/** 칸에 쓴 글 → 마크다운 칸 원문: 줄바꿈은 <br>, 칸을 나누는 | 는 \| (코드·수식 안은 그대로) */
-export function escapeCell(raw) {
-  const s = raw.replace(/\r/g, '').replace(/\n/g, '<br>');
-  let out = '', code = false, math = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '\\') { out += c + (s[i + 1] || ''); i++; continue; }
-    if (c === '`' && !math) code = !code;
-    else if (c === '$' && !code) {
-      if (!math && s[i + 1] && !/[\s$]/.test(s[i + 1]) && s.indexOf('$', i + 1) > 0) math = true;
-      else if (math && !/\s/.test(s[i - 1])) math = false;
-    } else if (c === '|' && !code && !math) { out += '\\|'; continue; }
-    out += c;
-  }
-  return out.trim();
 }
 
 // 칸 글자 비교 (숫자는 크기대로, 빈 칸은 끝으로)
@@ -124,7 +109,7 @@ class GridState {
     const tc = this.opts.planner === false ? -1 : P.timeColumn(this.model);
     this.planner = tc >= 0;
     this.dom.classList.toggle('is-planner', this.planner);
-    const html = (s) => (s ? this.opts.renderInline(s) : '');
+    const html = (s) => (s ? this.opts.renderInline(cellText(s)) : '');
     const cell = (tag, r, c, s) => '<' + tag + (align[c] ? ' style="text-align:' + align[c] + '"' : '') + (c === tc ? ' class="fl-planner-time"' : '') + '><div class="cm-fl-tcell" data-r="' + r + '" data-c="' + c + '">' + html(s) + '</div></' + tag + '>';
     let h = (this.planner && !this.readOnly && this.opts.plannerItems ? '<button type="button" class="cm-fl-planner-chip" title="계획표 도구: 시간 밀기 · 다음 행 · 끝낸 일 · 요약">' + CLOCK + '<span>계획표</span></button>' : '') + '<div class="cm-fl-tscroll"><table' + (this.planner ? ' class="fl-planner"' : '') + '><thead><tr>';
     for (let c = 0; c < cols; c++) h += cell('th', 0, c, header[c]);
@@ -151,6 +136,10 @@ class GridState {
     if (p) this.startEdit(p.r, p.c, p.caret);
     else if (this.hover) this.placeGrips(this.hover.r, this.hover.c);
     requestAnimationFrame(() => this.placeAdds());
+    // 칸 안의 그림이 늦게 열리거나 글꼴 · 창 크기가 바뀌면 손잡이와 + 도 따라간다
+    if (this.sizes) this.sizes.disconnect();
+    else if (window.ResizeObserver) this.sizes = new ResizeObserver(() => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => { if (this.hover && !this.drag) this.placeGrips(this.hover.r, this.hover.c); else this.placeAdds(); }); });
+    if (this.sizes && !this.readOnly) this.sizes.observe(this.dom.querySelector('table'));
   }
   // 표 오른쪽(열 더하기)·아래(행 더하기) 의 + 자리
   placeAdds() {
@@ -169,7 +158,7 @@ class GridState {
   }
   renderCell(el) {
     const s = this.raw(+el.dataset.r, +el.dataset.c);
-    el.innerHTML = s ? this.opts.renderInline(s) : '';
+    el.innerHTML = s ? this.opts.renderInline(cellText(s)) : '';
   }
 
   /* ---------- 칸 편집 ---------- */
@@ -232,22 +221,14 @@ class GridState {
     if (from == null) return;
     const doc = this.view.state.doc;
     const line = doc.line(doc.lineAt(from).number + (r === 0 ? 0 : r + 1));
-    const row = splitRow(line.text, line.from);
-    let change;
-    if (c + 1 < row.cuts.length) change = { from: row.cuts[c] + 1, to: row.cuts[c + 1], insert: ' ' + text + ' ' };
-    else {
-      // 칸이 모자란 행: 끝에 칸을 이어 붙인다
-      const trail = /\|\s*$/.test(line.text.slice(row.prefix.length));
-      let add = trail ? '' : ' |';
-      for (let k = row.cells.length; k < c; k++) add += '  |';
-      change = { from: line.to, to: line.to, insert: add + ' ' + text + ' |' };
-    }
-    const a = change.from - from, b = change.to - from;
-    const next = this.src.slice(0, a) + change.insert + this.src.slice(b);
-    (r === 0 ? this.model.header : this.model.body[r - 1])[c] = text;
+    const put = setCell(line.text, c, text);
+    if (put.text === line.text) return;
+    const at = line.from - from, next = this.src.slice(0, at) + put.text + this.src.slice(at + line.length);
+    const cells = r === 0 ? this.model.header : this.model.body[r - 1];
+    put.cells.forEach((x, k) => { cells[k] = x; });
     this.expect = next;
     this.src = next;
-    this.view.dispatch({ changes: change, userEvent: 'input.type' });
+    this.view.dispatch({ changes: put.changes.map((x) => ({ from: line.from + x.from, to: line.from + x.to, insert: x.insert })), userEvent: 'input.type' });
     if (this.expect === next) { this.expect = null; }   // 위젯을 다시 만들지 않았으면 (편집기가 감춘 경우 등) 기대값을 지운다
   }
 
@@ -334,7 +315,13 @@ class GridState {
     if (from == null) return;
     const view = this.view, end = from + this.src.length;
     let pos;
-    if (dir < 0) pos = from > 0 ? from - 1 : from;
+    if (dir < 0 && !from) {
+      // 표가 글 맨 앞이면 위에 빈 줄을 만든다 – 표 앞에는 글을 쓸 자리가 없다
+      view.dispatch({ changes: { from: 0, insert: '\n' }, selection: { anchor: 0 }, scrollIntoView: true, userEvent: 'input' });
+      view.focus();
+      return;
+    }
+    if (dir < 0) pos = from - 1;
     else if (end >= view.state.doc.length) {
       // 표가 글 끝이면 아래에 빈 줄을 만든다
       view.dispatch({ changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 }, userEvent: 'input' });
@@ -343,6 +330,12 @@ class GridState {
     } else pos = end + 1;
     view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
     view.focus();
+  }
+  // 표 옆 · 둘레의 빈 곳을 눌렀을 때: 그 줄에서 가장 가까운 칸으로 (왼쪽이면 글 앞, 오른쪽이면 글 뒤)
+  editNear(x, y) {
+    const far = (v, a, b) => (v < a ? a - v : v > b ? v - b : 0), best = (list, fn) => list.reduce((m, e) => { const d = fn(e.getBoundingClientRect()); return !m || d < m.d ? { e, d } : m; }, null);
+    const tr = best(Array.from(this.dom.querySelectorAll('tr')), (r) => far(y, r.top, r.bottom)), td = tr && best(Array.from(tr.e.children), (r) => far(x, r.left, r.right)), el = td && td.e.querySelector('.cm-fl-tcell');
+    return !!el && this.startEdit(+el.dataset.r, +el.dataset.c, x < td.e.getBoundingClientRect().left ? 'start' : 'end');
   }
   // 편집기에서 ↑ ↓ 로 들어올 때: x 위치에 맞는 열
   enter(fromTop, x) {
@@ -463,10 +456,16 @@ class GridState {
     const on = (type, fn, opt) => dom.addEventListener(type, fn, opt);
 
     on('mousedown', (e) => {
-      if (e.target.closest('.cm-fl-tgrip, .cm-fl-tadd')) { e.preventDefault(); return; }
+      if (e.target.closest('.cm-fl-tgrip, .cm-fl-tadd, .cm-fl-planner-chip')) { e.preventDefault(); return; }
       if (this.widget.ignoreEvent(e) === false) return;           // 링크·태그는 편집기가 연다
       const el = cellOf(e.target) || (e.target.closest('th,td') && e.target.closest('th,td').querySelector('.cm-fl-tcell'));
-      if (!el || e.button !== 0) return;
+      if (e.button !== 0) return;
+      if (!el) {
+        const sc = e.target.closest('.cm-fl-tscroll');
+        if (sc && e.clientY > sc.getBoundingClientRect().top + sc.clientHeight) return;      // 가로 스크롤 막대
+        e.preventDefault(); this.editNear(e.clientX, e.clientY);
+        return;
+      }
       if (el.classList.contains('is-editing')) return;           // 편집 중인 칸은 브라우저가 커서를 놓는다
       e.preventDefault();
       // 글자 그대로인 칸이면 누른 자리에 커서
@@ -519,7 +518,8 @@ class GridState {
       const el = cellOf(e.target);
       if (!el || !el.classList.contains('is-editing')) return;
       e.preventDefault();
-      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '', files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+      if (!text && files.length && this.opts.onFiles) { this.opts.onFiles(files, null, true); return; }          // 화면 갈무리 → 첨부하고 이 칸에
       const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
       if (lines.length > 1 && lines.some((l) => l.includes('\t')) || (lines.length === 1 && lines[0].includes('\t'))) {
         this.pasteGrid(+el.dataset.r, +el.dataset.c, lines.map((l) => l.split('\t')));
@@ -540,23 +540,18 @@ class GridState {
     on('keydown', (e) => this.onKey(e));
     // 넓은 표를 옆으로 넘기면 + 자리를 다시 (끝까지 넘기면 열 + 가 다시 보인다)
     on('scroll', () => { cancelAnimationFrame(this.addRaf); this.addRaf = requestAnimationFrame(() => this.placeAdds()); }, true);
-    // 손잡이: 누르면 메뉴, 끌면 옮기기
-    on('pointerdown', (e) => {
-      const chip = e.target.closest && e.target.closest('.cm-fl-planner-chip');
+    // 행 · 열 더하기(+)와 계획표 단추: 눌렀다 뗐을 때만. 닿자마자 움직이면, 휴대폰에서 굴리려고 댄 손에 빈 행 · 열이 생긴다
+    on('click', (e) => {
+      const chip = e.target.closest && e.target.closest('.cm-fl-planner-chip'), add = e.target.closest && e.target.closest('.cm-fl-tadd');
       if (chip) {
-        e.preventDefault();
         const rc = chip.getBoundingClientRect();
         this.menu(rc.left, rc.bottom + 4, this.cleanMenu(this.plannerItems(this.editing ? this.editing.r : null)));
-        return;
-      }
+      } else if (add && add.classList.contains('is-col')) this.insertCol(this.model.cols);
+      else if (add) this.insertRow(this.rows());
+    });
+    // 손잡이: 누르면 메뉴, 끌면 옮기기
+    on('pointerdown', (e) => {
       const grip = e.target.closest && e.target.closest('.cm-fl-tgrip');
-      const add = e.target.closest && e.target.closest('.cm-fl-tadd');
-      if (add) {
-        e.preventDefault();
-        if (add.classList.contains('is-col')) this.insertCol(this.model.cols);
-        else this.insertRow(this.rows());
-        return;
-      }
       if (!grip || e.button !== 0) return;
       e.preventDefault();
       const isRow = grip.classList.contains('is-row');
@@ -656,7 +651,7 @@ class GridState {
     if (k === 'ArrowDown') { stop(); if (r + 1 < rows) this.startEdit(r + 1, c, 'end'); else this.leave(1); return; }
     if (k === 'ArrowLeft' && cr.start === 0 && cr.end === 0) {
       stop();
-      if (c > 0) this.startEdit(r, c - 1, 'end'); else if (r > 0) this.startEdit(r - 1, cols - 1, 'end'); else this.leave(-1);
+      if (c > 0) this.startEdit(r, c - 1, 'end'); else if (r > 0) this.startEdit(r - 1, cols - 1, 'end'); else if (this.from()) this.leave(-1);        // 글 맨 앞의 표: 첫 칸에서 더 왼쪽은 없다 (위로 나가는 것은 ↑)
       return;
     }
     if (k === 'ArrowRight' && cr.start === len && cr.end === len) {
@@ -664,34 +659,17 @@ class GridState {
       if (c + 1 < cols) this.startEdit(r, c + 1, 'start'); else if (r + 1 < rows) this.startEdit(r + 1, 0, 'start'); else this.leave(1);
     }
   }
-  // 고른 글을 open … close 로 감싼다 (이미 감싸져 있으면 벗긴다). 형광펜 색처럼 여는 · 닫는 기호가 다를 수 있다 (=={red} … ==)
+  // 고른 글을 open … close 로 감싸거나 벗긴다 (편집기와 같은 규칙 – inline-mark.js). 형광펜 색처럼 여는 · 닫는 기호가 다를 수 있다 (=={red} … ==)
   //  range: 칸 밖(색 고르기 창 등)에 다녀오느라 잃은 고른 범위
   wrap(el, open, close = open, range = null) {
     const cr = range || this.caret(el) || { start: el.textContent.length, end: el.textContent.length };
-    const s = el.textContent;
-    const inner = s.slice(cr.start, cr.end);
-    if (s.slice(cr.start - open.length, cr.start) === open && s.slice(cr.end, cr.end + close.length) === close) {
-      el.textContent = s.slice(0, cr.start - open.length) + inner + s.slice(cr.end + close.length);
-      this.setCaret(el, cr.start - open.length, cr.end - open.length);
-    } else if (inner.startsWith(open) && inner.endsWith(close) && inner.length >= open.length + close.length) {
-      const bare = inner.slice(open.length, inner.length - close.length);
-      el.textContent = s.slice(0, cr.start) + bare + s.slice(cr.end);
-      this.setCaret(el, cr.start, cr.start + bare.length);
-    } else {
-      // 다른 색 형광펜이 이미 칠해져 있으면 색만 바꾼다 (=={blue}글== → =={red}글==)
-      const hl = /^==(\{[a-z]+\})?$/.test(open) && /(==(?:\{[a-z]+\})?)$/.exec(s.slice(0, cr.start));
-      if (hl && s.slice(cr.end, cr.end + 2) === '==') {
-        const was = hl[1];
-        el.textContent = s.slice(0, cr.start - was.length) + open + inner + s.slice(cr.end);
-        this.setCaret(el, cr.start - was.length + open.length, cr.end - was.length + open.length);
-      } else {
-        el.textContent = s.slice(0, cr.start) + open + inner + close + s.slice(cr.end);
-        this.setCaret(el, cr.start + open.length, cr.end + open.length);
-      }
-    }
+    const s = el.textContent, r = toggleInline(s, cr.start, cr.end, open, close, { expand: /^(\*\*?|==.*|\+\+|~~|`)$/.test(open) });
+    if (!r) return;
+    el.textContent = s.slice(0, r.from) + r.insert + s.slice(r.to);
+    this.setCaret(el, r.sel[0], r.sel[1]);
     this.commit(el);
   }
-  destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); }
+  destroy() { this.drag = null; this.closeSuggest(); this.closeMathTip(); if (this.sizes) this.sizes.disconnect(); }
 
   /* ---------- 칸 안 수식 미리보기 (편집기의 줄 안 수식 말풍선과 같게) ---------- */
   mathTip(el) {
@@ -803,6 +781,16 @@ class GridState {
 }
 
 /** 편집기에서 ↑ ↓ 로 표에 들어가기 – 바로 다음(앞) 줄이 격자 표이면 그 표의 칸을 연다 */
+/** 문서 자리 from 에서 시작하는 격자 */
+export function gridAt(view, from) {
+  for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) { const st = dom._flGrid; if (st && st.from() === from) return st; }
+  return null;
+}
+/** 화면의 그 높이에 걸친 격자에서 가장 가까운 칸을 고치기 시작한다 */
+export function gridNear(view, x, y) {
+  for (const dom of view.contentDOM.querySelectorAll('.cm-fl-tgrid')) { const r = dom.getBoundingClientRect(); if (y >= r.top && y <= r.bottom && dom._flGrid) return dom._flGrid.editNear(x, y); }
+  return false;
+}
 export function enterGrid(view, forward) {
   const sel = view.state.selection;
   if (sel.ranges.length > 1 || !sel.main.empty) return false;

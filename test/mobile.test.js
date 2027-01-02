@@ -4,8 +4,19 @@
 'use strict';
 const { chromium, devices } = require('playwright');
 const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
 const path = require('path');
-const url = require('url');
+
+// 앱 안에서처럼 http 로 띄운다. file:// 로 열면 맨 먼저 도는 스크립트(아래 가짜 플러그인)가 저장소를 건드릴 때
+// Chromium 이 localStorage 를 통째로 비우는 일이 가끔 있다 (새로고침 네 번에 한 번쯤 – 앱과는 상관없다)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const root = path.join(__dirname, '..'), full = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (!full.startsWith(root) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream' });
+  fs.createReadStream(full).pipe(res);
+});
 
 // 브라우저 안에서 실행될 가짜 Capacitor (localStorage 에 파일을 둔다 → 새로고침해도 남는다)
 function fakeCapacitor(opts) {
@@ -25,12 +36,17 @@ function fakeCapacitor(opts) {
   // foreign: 예전 설치(다른 서명)가 문서/Fluorite 에 남긴 파일 – 목록에 안 보이고 읽기·덮어쓰기는 EACCES, 새 파일 쓰기는 된다
   if (opts.seed && !localStorage.getItem(KEY)) save(opts.seed);
   const hidden = (e) => e && e.foreign && !window.__allowDocs;
+  // 휴대폰의 저장소처럼 대소문자를 가리지 않는다 – 있는 파일이면 그 이름으로
+  const real = (fs, k) => { if (fs[k]) return k; const low = k.toLowerCase(); return Object.keys(fs).find((x) => x.toLowerCase() === low) || k; };
+  const gone = (o, what) => fail("'" + what + "' failed because file at '" + o.path + "' does not exist.");
+  // window.__fsFail(일, 경로) → 오류 글이면 그 일을 실패시킨다. 'half' 면 반만 쓰고 앱이 꺼진 것처럼
+  const trip = (op, path) => window.__fsFail && window.__fsFail(op, path);
   const Filesystem = {
     async checkPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async requestPermissions() { return { publicStorage: opts.denyDocuments ? 'denied' : 'granted' }; },
     async readdir(o) {
       if (deny(o)) return fail('Permission denied');
-      const fs = load(), k = key(o);
+      const fs = load(), k = real(fs, key(o));
       if (!fs[k] || fs[k].type !== 'directory') return fail('Directory does not exist');
       const out = [];
       for (const [p, e] of Object.entries(fs)) {
@@ -41,42 +57,61 @@ function fakeCapacitor(opts) {
       }
       return { files: out };
     },
+    async stat(o) { const fs = load(), e = fs[real(fs, key(o))]; return !e || hidden(e) ? gone(o, 'stat') : { name: o.path.split('/').pop(), type: e.type, size: (e.data || '').length, mtime: e.mtime }; },
     async mkdir(o) {
       if (deny(o) || denyW(o)) return EACCES(o);
-      const fs = load(), k = key(o);
+      const fs = load(), k = real(fs, key(o));
       if (fs[k]) return fail('Directory exists');
       const parts = k.split('/');
-      for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!fs[d]) fs[d] = { type: 'directory', mtime: Date.now() }; }
+      for (let i = 1; i <= parts.length; i++) { const d = real(fs, parts.slice(0, i).join('/')); parts.splice(0, i, ...d.split('/')); if (!fs[d]) fs[d] = { type: 'directory', mtime: Date.now() }; }
       save(fs);
     },
     async readFile(o) {
-      const fs = load(), e = fs[key(o)];
+      const fs = load(), e = fs[real(fs, key(o))];
       if (hidden(e)) return EACCES(o);
-      if (!e || e.type !== 'file') return fail('File does not exist');
+      if (!e || e.type !== 'file') return gone(o, 'readFile');
       return { data: e.data };
     },
     async writeFile(o) {
       if (deny(o) || denyW(o)) return EACCES(o);
-      const fs = load(), k = key(o);
-      if (hidden(fs[k])) return EACCES(o);
-      const parts = k.split('/');
+      const why = trip('write', o.path);
+      if (why && why !== 'half') return fail(why);
+      const fs = load(), parts = key(o).split('/');
       for (let i = 1; i < parts.length; i++) {
-        const d = parts.slice(0, i).join('/');
+        const d = real(fs, parts.slice(0, i).join('/'));
+        parts.splice(0, i, ...d.split('/'));
         if (!fs[d]) { if (!o.recursive) return fail('Parent missing'); fs[d] = { type: 'directory', mtime: Date.now() }; }
       }
-      fs[k] = { type: 'file', data: o.data, binary: !o.encoding, mtime: Date.now() };
+      const k = real(fs, parts.join('/'));
+      if (hidden(fs[k])) return EACCES(o);
+      fs[k] = { type: 'file', data: why ? o.data.slice(0, o.data.length >> 1) : o.data, binary: !o.encoding, mtime: Date.now() };
       save(fs);
-      window.__fsLog.push('write ' + o.path);
+      if (why) return new Promise(() => {});
+      window.__fsLog.push('write ' + o.path.replace(/\.fluorite-tmp$/, ''));
       return { uri: 'file:///storage/' + k.replace(':', '/') };
     },
-    async deleteFile(o) { const fs = load(); if (!fs[key(o)]) return fail('missing'); delete fs[key(o)]; save(fs); },
-    async rmdir(o) { const fs = load(), k = key(o); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
+    async appendFile(o) {
+      if (deny(o) || denyW(o)) return EACCES(o);
+      const fs = load(), k = real(fs, key(o));
+      if (!fs[k]) return gone(o, 'appendFile');
+      fs[k].data = o.encoding ? fs[k].data + o.data : btoa(atob(fs[k].data) + atob(o.data));
+      save(fs);
+    },
+    async deleteFile(o) { const fs = load(), k = real(fs, key(o)); if (!fs[k]) return gone(o, 'deleteFile'); if (hidden(fs[k])) return EACCES(o); delete fs[k]; save(fs); },
+    async rmdir(o) { const fs = load(), k = real(fs, key(o)); for (const p of Object.keys(fs)) if (p === k || p.startsWith(k + '/')) delete fs[p]; save(fs); },
+    // 실제 플러그인(IONFILELocalFilesHelper)처럼: 폴더는 받는 쪽이 있으면 거절하고, 파일은 받는 쪽을 먼저 지우고 옮긴다
     async rename(o) {
-      const fs = load(), from = o.directory + ':' + o.from, to = o.toDirectory + ':' + o.to;
-      if (!fs[from]) return fail('missing');
+      if (trip('rename', o.from)) return fail(trip('rename', o.from));
+      const fs = load(), from = real(fs, o.directory + ':' + o.from), at = (o.toDirectory + ':' + o.to).split('/'), name = at.pop(), to = (at.length ? real(fs, at.join('/')) + '/' : '') + name, there = real(fs, to);
+      if (!fs[from]) return gone({ path: o.from }, 'rename');
+      if (at.length && !fs[real(fs, at.join('/'))]) return fail("Unable to copy/rename because the destination's parent directory does not exist");
+      if (fs[from].type === 'directory' && fs[there]) return fail("'rename' failed because '" + o.to + "' already exists, cannot be overwritten.");
+      if (hidden(fs[there])) return EACCES({ path: o.to });
+      if (fs[there]) { delete fs[there]; save(fs); }
+      if (!fs[from]) return fail("'rename' failed: unable to rename");
       for (const p of Object.keys(fs)) if (p === from || p.startsWith(from + '/')) { fs[to + p.slice(from.length)] = fs[p]; delete fs[p]; }
       save(fs);
-      window.__fsLog.push('rename ' + o.from + ' → ' + o.to);
+      if (!/\.fluorite-tmp$/.test(o.from)) window.__fsLog.push('rename ' + o.from + ' → ' + o.to);
     }
   };
   window.FluoriteMobile = {
@@ -112,6 +147,7 @@ function fakeCapacitor(opts) {
 }
 
 (async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const b = await chromium.launch();
   const ok = (m) => console.log('  ✓ ' + m);
   const page = async (opts = {}, setup) => {
@@ -123,7 +159,7 @@ function fakeCapacitor(opts) {
     p.on('pageerror', (e) => errs.push(e.message));
     await p.addInitScript(fakeCapacitor, opts);
     if (setup) await setup(p);
-    await p.goto(url.pathToFileURL(path.join(__dirname, '..', 'index.html')).href);
+    await p.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await p.waitForFunction(() => window.fluorite && window.fluorite.current, null, { timeout: 15000 });
     await p.waitForTimeout(200);
     return { p, ctx, errs };
@@ -318,7 +354,48 @@ function fakeCapacitor(opts) {
   assert.ok((await fsGet(p, 'DOCUMENTS:Fluorite/내보내기/Fluorite 문법 안내.md')).includes('Fluorite'));
   const cmds = await p.evaluate(() => fluorite.commands.filter((c) => !c.when || c.when()).map((c) => c.id));
   assert.ok(!cmds.includes('export:pdf') && !cmds.includes('export:print') && !cmds.includes('vault:open-folder'), JSON.stringify(cmds.filter((c) => /export|vault/.test(c))));
-  ok('내보내기 → 문서/Fluorite/내보내기, Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
+  // Word · 한글 문서도 휴대폰에서 만든다 (열어서 글 · 수식 · 표가 든 ZIP 인지), 두 번 저장하면 덮어쓴다
+  for (const [id, ext, part, said] of [['export:docx', 'docx', 'word/document.xml', 'Word 문서로 저장했습니다: '], ['export:hwpx', 'hwpx', 'Contents/section0.xml', '한글 문서로 저장했습니다: '], ['export:docx', 'docx', 'word/document.xml', 'Word 문서로 저장했습니다: ']]) {
+    await p.evaluate((x) => { document.querySelectorAll('.notice').forEach((n) => n.remove()); fluorite.runCommand(x); }, id);
+    await p.waitForFunction((t) => [...document.querySelectorAll('.notice')].some((n) => n.textContent.includes(t)), said + '문서/Fluorite/내보내기/Fluorite 문법 안내.' + ext, { timeout: 15000 });
+    const z = Buffer.from(await fsGet(p, 'DOCUMENTS:Fluorite/내보내기/Fluorite 문법 안내.' + ext), 'base64');
+    assert.ok(z.subarray(0, 4).toString('latin1') === 'PK\x03\x04' && z.includes(part) && z.length > 20000, id + ' ' + z.length);
+  }
+  ok('내보내기 → 문서/Fluorite/내보내기 (마크다운 · Word · 한글), Android 에서 안 되는 명령(PDF·인쇄·폴더 열기) 숨김');
+
+  // 9-1. 백업은 보관함 바깥(휴대폰의 문서 폴더)에 zip 으로, 새로 깐 앱에서 가져온다. 큰 것은 나누어 쓴다
+  {
+    const zipOf = (buf, args) => { const at = path.join(require('os').tmpdir(), 'fluorite-mobile-' + process.pid + '.zip'); fs.writeFileSync(at, buf); try { return [at, require('child_process').execFileSync('unzip', [...args, at]).toString()]; } catch (e) { return [at, '실패 ' + e.stdout + e.stderr]; } };
+    const said = (pg, re) => pg.waitForFunction((src) => [...document.querySelectorAll('.notice')].some((n) => new RegExp(src).test(n.textContent)), re.source, { timeout: 6000 });
+    await p.evaluate(async () => { await fluorite.vault().writeBinary('첨부/점.png', Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))); await fluorite.createFile('과제/백업 시험.md', '그림 ![[점.png]]\n'); });
+    await p.evaluate(() => fluorite.runCommand('vault:backup')); await said(p, /첨부 \d+개를 백업했습니다: 문서\/Fluorite 백업 \d{8}-\d{4}\.zip$/);
+    const at = await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).filter((k) => /\.zip$/.test(k)));
+    assert.ok(at.length === 1 && /^DOCUMENTS:Fluorite 백업 /.test(at[0]), '보관함 바깥에 하나: ' + at);
+    const [zipAt, list] = zipOf(Buffer.from(await fsGet(p, at[0]), 'base64'), ['-t']);
+    assert.ok(/No errors detected/.test(list), '성한 zip: ' + list.slice(-300));
+    const fresh = await page();
+    await fresh.p.evaluate(() => { fluorite.runCommand('app:settings'); }); await fresh.p.waitForTimeout(200);
+    const [pick] = await Promise.all([fresh.p.waitForEvent('filechooser'), fresh.p.click('.setting-item:has(.setting-name:text-is("백업")) button:has-text("가져오기")')]);
+    await pick.setFiles(zipAt); await said(fresh.p, /가져왔습니다/);
+    assert.deepStrictEqual([await fsGet(fresh.p, 'DOCUMENTS:Fluorite/과제/백업 시험.md'), (await fsGet(fresh.p, 'DOCUMENTS:Fluorite/첨부/점.png') || '').slice(0, 12), fresh.errs], ['그림 ![[점.png]]\n', 'iVBORw0KGgoA', []], '새로 깐 앱에서 되돌림');
+    await fresh.ctx.close();
+    await p.evaluate(() => {
+      const F = FluoriteMobile.Filesystem, w = F.writeFile, a = F.appendFile, v = fluorite.vault(), r = v.readBinary;
+      window.__zip = null; document.querySelectorAll('.notice').forEach((n) => n.remove());
+      v.assets.set('첨부/큰 책.pdf', ''); v.assets.set('첨부/없어진.pdf', ''); v.readBinary = (k) => (k === '첨부/큰 책.pdf' ? Promise.resolve(new Uint8Array(7 << 20).fill(65)) : k === '첨부/없어진.pdf' ? Promise.reject(new Error('없음')) : r.call(v, k));
+      F.writeFile = (o) => (/\.zip$/.test(o.path) ? (window.__zip = { at: o.path, parts: [o.data] }, Promise.resolve({})) : w(o));
+      F.appendFile = async (o) => { if (!window.__zip || window.__zip.at !== o.path) throw new Error('엉뚱한 파일에 이어 씀'); window.__zip.parts.push(o.data); };
+      window.__undo = () => { F.writeFile = w; F.appendFile = a; delete v.readBinary; v.assets.delete('첨부/큰 책.pdf'); v.assets.delete('첨부/없어진.pdf'); };
+      fluorite.runCommand('vault:backup');
+    });
+    await said(p, /읽지 못한 파일 1개는 빠졌습니다: 첨부\/없어진\.pdf/);
+    const parts = await p.evaluate(() => { window.__undo(); return window.__zip.parts; });
+    const big = zipOf(Buffer.concat(parts.map((x) => Buffer.from(x, 'base64'))), ['-t'])[1];
+    assert.ok(parts.length === 3 && /큰 책\.pdf|No errors detected/.test(big) && /No errors detected/.test(big), '나누어 쓴 zip: ' + parts.length + '조각 ' + big.slice(-300));
+    fs.rmSync(zipAt, { force: true });
+    await p.evaluate(async () => { await fluorite.deletePath('과제/백업 시험.md', { confirm: false }); }).catch(() => {});
+    ok('백업: 휴대폰의 문서 폴더에 zip 으로(큰 것은 나누어, 읽지 못한 것은 알림) → 새로 깐 앱의 설정에서 가져오기');
+  }
 
   // 10. 다른 앱이 바꾼 파일은 앱으로 돌아올 때(resume) 반영, 설정에 버전·위치
   await p.evaluate(() => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs['DOCUMENTS:Fluorite/동기화로 생긴 노트.md'] = { type: 'file', data: '다른 기기에서 씀', mtime: Date.now() }; localStorage.setItem('__fakefs', JSON.stringify(fs)); });
@@ -360,6 +437,17 @@ function fakeCapacitor(opts) {
   await w.p.evaluate(() => fluorite.runCommand('app:settings')); await w.p.waitForTimeout(150);
   const where = await w.p.$eval('.settings-body', (e) => e.textContent);
   assert.ok(/앱 전용 폴더/.test(where) && /모든 파일 접근/.test(where) && /문서\/Fluorite 로 옮기기/.test(where), where.slice(0, 300));
+  // 문서 폴더에 쓸 수 없으면 백업은 앱 전용 폴더에 두되, 앱과 함께 지워진다고 알린다
+  await w.p.evaluate(() => fluorite.runCommand('vault:backup')); await w.p.waitForFunction(() => [...document.querySelectorAll('.notice')].some((n) => /백업했습니다: 앱 전용 폴더.*내보내기\/Fluorite 백업.*앱을 지우면 이 파일도 지워지니/.test(n.textContent)), null, { timeout: 5000 });
+  assert.ok(await w.p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).some((k) => /^EXTERNAL:Fluorite\/내보내기\/Fluorite 백업 .*\.zip$/.test(k))), '백업 파일');
+  // 예전 설치가 문서/Fluorite 에 남긴 같은 이름의 다른 그림 – 옮길 때 덮지 않는다
+  await w.p.evaluate(async () => {
+    await fluorite.vault().writeBinary('첨부/점.png', new Uint8Array([1, 2, 3])); await fluorite.vault().writeBinary('첨부/같은.png', new Uint8Array([7]));
+    await fluorite.createFile('그림 노트.md', '![[점.png]] ![[같은.png]]');
+    const f = JSON.parse(localStorage.getItem('__fakefs')); for (const d of ['DOCUMENTS:Fluorite', 'DOCUMENTS:Fluorite/첨부']) f[d] = f[d] || { type: 'directory', mtime: 1 };
+    f['DOCUMENTS:Fluorite/첨부/점.png'] = { type: 'file', data: btoa('예전'.length + 'old'), binary: true, mtime: 1 }; f['DOCUMENTS:Fluorite/첨부/같은.png'] = { type: 'file', data: btoa('\x07'), binary: true, mtime: 1 };
+    localStorage.setItem('__fakefs', JSON.stringify(f));
+  });
   // 옮기기 → 권한이 없으면 설정 열기를 묻는다 → 허용 뒤 다시 누르면 옮겨짐
   await w.p.click('.settings-body button:has-text("문서/Fluorite 로 옮기기")'); await w.p.waitForTimeout(200);
   assert.ok(await w.p.evaluate(() => !document.querySelector('#modal').hidden), '모든 파일 접근 안내');
@@ -377,6 +465,8 @@ function fakeCapacitor(opts) {
   }
   assert.strictEqual(await fsGet(w.p, 'DOCUMENTS:Fluorite/폰 메모.md'), '쓰기 시험', '노트가 문서/Fluorite 로 옮겨짐');
   assert.ok(await fsGet(w.p, 'DOCUMENTS:Fluorite/광물 노트/형석.md'));
+  assert.deepStrictEqual(await w.p.evaluate(() => { const f = JSON.parse(localStorage.getItem('__fakefs')), at = (k) => (f['DOCUMENTS:Fluorite/' + k] || {}).data; return [atob(at('첨부/점.png')), at('첨부/점 (앱 보관함).png'), at('첨부/같은 (앱 보관함).png') || null, at('그림 노트.md')]; }),
+    ['2old', 'AQID', null, '![[점 (앱 보관함).png]] ![[같은.png]]'], '같은 이름의 다른 그림은 둘 다, 노트는 제 그림을');
   const after = await w.p.evaluate(() => ({ loc: JSON.parse(localStorage.getItem('fluorite.settings')).mobileLocation, count: fluorite.files().size }));
   assert.strictEqual(after.loc, 'documents');
   assert.ok(after.count >= 4, JSON.stringify(after));
@@ -448,11 +538,11 @@ function fakeCapacitor(opts) {
     await pp.addInitScript(() => { if (!sessionStorage.getItem('__seenVer')) { sessionStorage.setItem('__seenVer', '1'); localStorage.setItem('fl-last-version', '9.9.8'); } });
   });
   const notes = () => u.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent));
-  assert.ok((await notes()).some((t) => t.includes('Fluorite 9.9.9 로 업데이트했습니다.')), '새 버전으로 처음 켜면 알림 ' + JSON.stringify(await notes()));
+  assert.ok((await notes()).some((t) => t.includes('Fluorite 9.9.9로 업데이트했습니다.')), '새 버전으로 처음 켜면 알림 ' + JSON.stringify(await notes()));
   await u.p.waitForFunction(() => window.__dl && window.__dl.length, null, { timeout: 12000 });
   assert.deepStrictEqual(await u.p.evaluate(() => window.__dl), [{ url: 'https://github.com/2718challenger/fluorite/releases/download/v10.0.0/Fluorite-10.0.0.apk', name: 'Fluorite-10.0.0.apk' }], '켤 때 새 APK 를 내려받음');
   await u.p.waitForTimeout(200);
-  assert.ok((await notes()).some((t) => t.includes('새 버전 10.0.0 을 받았습니다.')), '받았다는 알림');
+  assert.ok((await notes()).some((t) => t.includes('새 버전 10.0.0을 받았습니다.')), '받았다는 알림');
   await u.p.tap('#notices .notice-action:has-text("설치")'); await u.p.waitForTimeout(300);
   assert.deepStrictEqual(await u.p.evaluate(() => window.__inst), ['Fluorite-10.0.0.apk 허용 필요'], '처음에는 설치 허용 설정으로');
   assert.ok((await notes()).some((t) => t.includes('이 출처의 앱 허용')), '허용 안내');
@@ -479,6 +569,17 @@ function fakeCapacitor(opts) {
   await u3.p.evaluate(() => fluorite.runCommand('app:update-check')); await u3.p.waitForTimeout(500);
   assert.ok((await u3.p.$$eval('#notices .notice', (ns) => ns.map((n) => n.textContent))).some((t) => t.includes('서명이 달라')), '서명이 다르면 알림');
   assert.strictEqual(await u3.p.evaluate(() => (window.__inst || []).length), 0, '서명이 다르면 설치 화면을 열지 않음');
+  // 앱을 지우라는 안내이므로 백업부터 – 백업하지 못했으면 내려받는 곳을 열지 않는다
+  const tryBackup = (fail) => u3.p.evaluate(async (bad) => {
+    window.__opened = []; window.open = (x) => { window.__opened.push(x); }; window.__fsFail = bad ? (op, at) => /\.zip/.test(at) && 'ENOSPC (No space left on device)' : null;
+    document.querySelectorAll('.notice').forEach((n) => n.remove()); fluorite.runCommand('app:update-check');
+    const until = async (f) => { for (let i = 0; i < 80 && !f(); i++) await new Promise((r) => setTimeout(r, 50)); return f(); };
+    const say = (re) => [...document.querySelectorAll('.notice')].find((n) => re.test(n.textContent));
+    (await until(() => { const n = say(/서명이 달라/); return n && n.querySelector('.notice-action'); })).click();
+    const done = (await until(() => say(/백업했습니다|백업하지 못했습니다/))).textContent; await new Promise((r) => setTimeout(r, 50));
+    return [/백업했습니다: 문서\/Fluorite 백업/.test(done), window.__opened.length, Object.keys(JSON.parse(localStorage.getItem('__fakefs'))).filter((k) => /^DOCUMENTS:Fluorite 백업.*\.zip$/.test(k)).length];
+  }, fail);
+  assert.deepStrictEqual([await tryBackup(true), await tryBackup(false)], [[false, 0, 0], [true, 1, 1]], '서명이 다를 때의 백업하기 [됨, 릴리스를 엶, 백업 파일]');
   assert.deepStrictEqual([...u.errs, ...u2.errs, ...u3.errs], []);
   await u3.ctx.close();
   await u.ctx.close();
@@ -575,6 +676,221 @@ function fakeCapacitor(opts) {
     ok('가로 휴대폰 · 8단 폴더: 붙은 폴더 이름이 지금 노트를 가리지 않음, 빈 곳 길게 누르기 메뉴');
   }
 
+  // 21. 저장이 어긋날 때: 대소문자만 바꾸기 · 저장 공간 부족 · 쓰는 도중에 앱이 꺼짐 · 옮기기가 안 되는 저장소
+  {
+    const m = await page(), R = 'DOCUMENTS:Fluorite/';
+    const disk = () => m.p.evaluate((R) => Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('__fakefs'))).filter(([k, e]) => k.startsWith(R) && e.type === 'file').map(([k, e]) => [k.slice(R.length), e.data])), R);
+    const mine = async () => { const d = await disk(); return Object.fromEntries(Object.entries(d).filter(([k]) => /글|note|study/i.test(k) && !/Fluorite|광물/.test(k))); };
+    const fail = (src) => m.p.evaluate((s) => { window.__fsWhy = s; window.__fsFail = s ? (op, path) => { const w = window.__fsWhy[op]; return w && /글/.test(path) ? w : ''; } : null; }, src);
+    const reopen = async () => { await m.p.reload(); await m.p.waitForFunction(() => window.fluorite && window.fluorite.current); await m.p.waitForTimeout(200); };
+    const put = (t) => m.p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: t } }); }, t);
+    const state = () => m.p.evaluate(() => ({ 못씀: fluorite.unsaved(), 알림: [...document.querySelectorAll('.notice')].map((n) => n.textContent) }));
+    await m.p.evaluate(async () => { await fluorite.createFile('note.md', '소중한 글'); await fluorite.createFile('study/글.md', '폴더 속 글 [[note]]'); await fluorite.rename('note.md', 'Note.md'); await fluorite.flushAll(); });
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'study/글.md': '폴더 속 글 [[Note]]' }, '대소문자만 바꿔도 노트가 남는다');
+    await m.p.evaluate(() => fluorite.runCommand('explorer:reveal')); await m.p.evaluate(() => { const r = document.querySelector('.is-folder[data-folder="study"]').getBoundingClientRect(); document.querySelector('.is-folder[data-folder="study"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 20, clientY: r.top + 5 })); });
+    await m.p.tap('#menu .menu-item:has-text("이름 바꾸기")'); await m.p.fill('#modal-input', 'Study'); await m.p.keyboard.press('Enter'); await m.p.waitForTimeout(500);
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'Study/글.md': '폴더 속 글 [[Note]]' }, '폴더도');
+
+    await m.p.evaluate(() => { fluorite.open('Study/글.md'); fluorite.runCommand('view:edit'); });
+    await fail({ write: 'ENOSPC (No space left on device)' }); await put('\n공간이 없을 때 쓴 줄'); await m.p.waitForTimeout(900);
+    let st = await state();
+    assert.ok(st.못씀.length === 1 && st.알림.some((n) => /“글” 노트를 저장하지 못했습니다: 남은 저장 공간이 없습니다/.test(n)), JSON.stringify(st));
+    assert.deepStrictEqual((await mine())['Study/글.md'], '폴더 속 글 [[Note]]', '원래 파일은 그대로 (빈 노트가 되지 않는다)');
+    await fail(null); await m.p.waitForFunction(() => !fluorite.unsaved().length, null, { timeout: 8000 });
+    const two = '폴더 속 글 [[Note]]\n공간이 없을 때 쓴 줄';
+    assert.deepStrictEqual(await mine(), { 'Note.md': '소중한 글', 'Study/글.md': two }, '공간이 생기면 저절로');
+
+    await fail({ write: 'half' }); await put('\n쓰는 도중에 꺼짐'); await m.p.waitForTimeout(700); await reopen();
+    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': two + '\n쓰는 도중에 꺼짐' }, two + '\n쓰는 도중에 꺼짐'], '반만 쓴 임시 파일은 버리고, 따로 적어 둔 글로 마저 쓴다');
+    // 다 쓴 임시 파일을 제자리로 옮기는 사이에 꺼짐 – 옛 파일은 이미 지워졌다
+    await m.p.evaluate((R) => { const fs = JSON.parse(localStorage.getItem('__fakefs')); fs[R + 'Study/글.md.fluorite-tmp'] = Object.assign({}, fs[R + 'Study/글.md'], { data: '새로 쓴 판' }); delete fs[R + 'Study/글.md']; localStorage.setItem('__fakefs', JSON.stringify(fs)); }, R); await reopen();
+    assert.deepStrictEqual([await mine(), await m.p.evaluate(() => fluorite.files().get('Study/글.md').content)], [{ 'Note.md': '소중한 글', 'Study/글.md': '새로 쓴 판' }, '새로 쓴 판'], '임시 파일에서 되살린다');
+
+    await m.p.evaluate(() => { fluorite.open('Study/글.md'); fluorite.runCommand('view:edit'); });
+    await fail({ rename: "'rename' failed: not supported" }); await put(' 더'); await m.p.waitForTimeout(700); await m.p.evaluate(() => fluorite.rename('Study/글.md', 'Study/다른 글.md'));
+    assert.deepStrictEqual([await mine(), (await state()).못씀], [{ 'Note.md': '소중한 글', 'Study/다른 글.md': '새로 쓴 판 더' }, []], '옮기기가 안 되는 저장소에서도 쓰고 이름을 바꾼다');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('저장이 어긋날 때: 대소문자만 바꾼 이름, 저장 공간 부족(원본 그대로 · 나중에 저절로), 쓰는 도중에 꺼짐, 옮기기가 안 되는 저장소');
+  }
+
+  // 22. 뒤로 단추는 떠 있는 것부터 하나씩 닫는다 (앱을 내리지 않는다) · 잠금 노트의 기록
+  {
+    const m = await page(), back = async () => { await fire(m.p, 'backButton'); await m.p.waitForTimeout(250); };
+    const open = async (cmd, sel) => { await m.p.evaluate((c) => { fluorite.runCommand(c); }, cmd); await m.p.waitForSelector(sel, { timeout: 5000 }); await m.p.waitForTimeout(200); };
+    await m.p.evaluate(async () => { await fluorite.createFile('비밀.md', '# 비밀\n첫째 판'); fluorite.open('비밀.md'); fluorite.runCommand('view:edit'); });
+    for (const [cmd, sel] of [['note:history', '.history-backdrop'], ['study:open', '.study-backdrop'], ['ink:new', '.ink-overlay'], ['note:quick', '.quick-text'], ['note:lock', '.lock-dialog'], ['app:settings', '#settings'], ['graph:open', '.graph-view'], ['editor:find', '.cm-search'], ['switcher:open', '#modal']]) {
+      await open(cmd, sel); await back();
+      assert.ok(!(await m.p.isVisible(sel)), cmd + ' 가 뒤로 단추로 닫힘');
+    }
+    assert.ok(!(await m.p.evaluate(() => window.__minimized)), '앱을 내리지 않음');
+
+    await open('note:lock', '.lock-dialog'); await m.p.fill('.lock-dialog [name=p1]', 'pass1234'); await m.p.fill('.lock-dialog [name=p2]', 'pass1234'); await m.p.tap('.lock-dialog .mod-cta');
+    await m.p.waitForFunction(() => /fluorite-lock/.test(fluorite.files().get('비밀.md').content), null, { timeout: 15000 });
+    for (const t of ['둘째 판', '셋째 판']) {
+      await m.p.evaluate((t) => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '# 비밀\n' + t } }); }, t);
+      await m.p.evaluate(async () => { await fluorite.flushAll(); await fluorite.noteHistory.add('비밀.md', fluorite.files().get('비밀.md').content, true); });
+    }
+    await m.p.evaluate(() => { const v = fluorite.editor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '# 비밀\n넷째 판' } }); });
+    await open('note:history', '.history-item');
+    const seen = await m.p.evaluate(() => ({ 판: document.querySelectorAll('.history-item').length, 글: document.querySelector('.history-body').textContent }));
+    assert.ok(/셋째 판/.test(seen.글) && /넷째 판/.test(seen.글) && !/fluorite-lock/.test(seen.글), JSON.stringify(seen));
+    await m.p.tap('.history-restore'); await m.p.waitForTimeout(700);
+    assert.strictEqual(await m.p.evaluate(() => fluorite.editor.getText()), '# 비밀\n셋째 판', '되돌리기');
+    await m.p.evaluate(() => fluorite.flushAll());
+    assert.ok(/fluorite-lock/.test(await fsGet(m.p, 'DOCUMENTS:Fluorite/비밀.md')) && !/셋째/.test(await fsGet(m.p, 'DOCUMENTS:Fluorite/비밀.md')), '되돌린 뒤에도 파일에는 암호문만');
+    await open('note:history', '.history-item'); await m.p.evaluate(() => fluorite.runCommand('note:relock')); await m.p.waitForTimeout(300);
+    assert.ok(!(await m.p.isVisible('.history-backdrop')), '다시 잠그면 풀어 보이던 기록도 닫힘');
+    assert.deepStrictEqual(await m.p.evaluate(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (/째 판/.test(w.currentNode.data)) { let e = w.currentNode.parentElement, at = []; for (; e && at.length < 5; e = e.parentElement) at.push(e.id ? '#' + e.id : '.' + e.className); out.push(at.join(' < ')); } return out; }), [], '풀린 글이 화면에 남지 않음');
+    await m.p.evaluate(() => fluorite.runCommand('note:history')); await m.p.waitForTimeout(400);
+    assert.ok(!(await m.p.isVisible('.history-backdrop')) && (await m.p.$$eval('.notice', (n) => n.map((x) => x.textContent))).some((t) => /잠긴 노트입니다/.test(t)), '잠긴 채로는 기록을 열지 않는다');
+    // 잠금 화면이 떠 있는 동안, 그리고 여는 동안 이름을 바꿔도 비밀번호를 넣으면 열린다
+    const unlock = async (during) => { await m.p.fill('.lock-input', 'pass1234'); await m.p.tap('.lock-card .mod-cta'); if (during) await during(); await m.p.waitForFunction(() => !document.querySelector('.lock-screen:not([hidden])') && /셋째 판/.test(fluorite.editor.getText()), null, { timeout: 15000 }); };
+    await m.p.evaluate(() => fluorite.rename('비밀.md', '숨긴 글.md')); assert.strictEqual(await m.p.textContent('.lock-name'), '숨긴 글'); await unlock();
+    await m.p.evaluate(() => fluorite.runCommand('note:relock')); await unlock(() => m.p.evaluate(() => fluorite.rename('숨긴 글.md', '비밀.md')));
+    await m.p.evaluate(() => fluorite.runCommand('note:relock'));
+    await m.p.evaluate(async () => { await fluorite.deletePath('비밀.md', { quiet: true }); fluorite.runCommand('file:trash'); }); await m.p.waitForSelector('#modal .suggestion'); await m.p.waitForTimeout(200);
+    const tr = await m.p.textContent('#modal .suggestion'); await m.p.tap('#modal .suggestion'); await m.p.waitForTimeout(300);
+    const q = await m.p.evaluate(() => document.querySelector('#modal-question').textContent || document.querySelector('#modal-input').value);
+    assert.ok(!/fluorite-lock|[A-Za-z0-9+/]{30}/.test(tr + q) && /잠긴 노트/.test(q), '휴지통에 암호문이 보이지 않음: ' + tr + ' | ' + q);
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('뒤로 단추: 기록 · 공부 기록 · 손글씨 · 빠른 메모 · 비밀번호 창 · 설정 · 그래프 · 찾기를 차례로 닫음 / 잠금 노트의 기록은 열어 둔 동안에만 풀어서 보이고 되돌린 뒤에도 암호문으로 저장, 잠금 화면에서 이름을 바꿔도 열림');
+  }
+
+  // 23. 알림이 누를 것을 가리지 않는다 – 메뉴는 알림 위에, 창을 열면 그 전의 알림은 비킴, 누르면 바로 치움, 쌓이지 않음
+  {
+    const m = await page(), shown = () => m.p.$$eval('#notices .notice:not(.is-leaving)', (l) => l.filter((n) => n.offsetParent).map((n) => n.textContent));
+    await m.p.evaluate(async () => { await fluorite.createFile('과목/수학.md', '가'); await fluorite.createFile('과목/물리.md', '[[수학]]'); fluorite.open('과목/물리.md'); });
+    await m.p.evaluate(async () => { fluorite.runCommand('pane:side-open'); await fluorite.rename('과목/수학.md', '과목/미적분.md'); fluorite.runCommand('note:save'); }); await m.p.waitForTimeout(400);
+    assert.ok((await shown()).length === 2, '휴대폰에서는 두 개까지: ' + JSON.stringify(await shown()));
+    await m.p.evaluate(() => { if (document.querySelector('.app').classList.contains('no-left')) fluorite.runCommand('app:toggle-left-sidebar'); }); await m.p.waitForTimeout(350);
+    await m.p.evaluate(() => { const r = document.querySelector('#tree .is-folder[data-folder="과목"]'), b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 4 })); }); await m.p.waitForTimeout(250);
+    const under = await m.p.$$eval('#menu .menu-item', (l) => l.filter((x) => { const b = x.getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !e || !e.closest('#menu'); }).map((x) => x.textContent));
+    assert.ok((await shown()).length && !under.length, '알림에 가린 메뉴: ' + JSON.stringify([under, await shown()]));
+    await fire(m.p, 'backButton'); await m.p.waitForTimeout(600);
+    await m.p.evaluate(() => fluorite.runCommand('switcher:open')); await m.p.waitForTimeout(200);
+    assert.deepStrictEqual(await shown(), [], '창을 열면 비킨다');
+    await fire(m.p, 'backButton'); await m.p.waitForTimeout(250);
+    await m.p.evaluate(() => fluorite.runCommand('pane:side-open')); await m.p.waitForTimeout(150); const n0 = (await shown()).length;
+    assert.ok(n0 >= 1, '닫으면 다시'); await m.p.tap('#notices .notice:last-child'); await m.p.waitForTimeout(300);
+    assert.strictEqual((await shown()).length, n0 - 1, '누르면 바로 치운다');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('알림: 메뉴를 가리지 않음, 창을 열면 비킴, 누르면 치움, 두 개까지만');
+  }
+
+  // 24. 좁은 화면의 설정 분류 줄 · 찾기 막대 · 그래프 이름
+  {
+    const m = await page(), back = async () => { await fire(m.p, 'backButton'); await m.p.waitForTimeout(250); };
+    await m.p.evaluate(async () => { await fluorite.createFile('아주 길고 긴 이름을 가진 노트 – 화면보다 넓어질 만큼 길게 적은 이름.md', '[[형석]]'); await fluorite.createFile('찾기.md', '가 나 가'); fluorite.open('찾기.md'); fluorite.runCommand('view:edit'); });
+    // 분류를 고르면 그 분류가 보이는 자리에 그대로 (맨 앞으로 튀지 않는다), 바로 열 때도 보인다
+    const on = () => m.p.evaluate(() => { const n = document.querySelector('.settings-nav-item.is-active'), r = n.getBoundingClientRect(), b = document.querySelector('#settings-nav').getBoundingClientRect(), c = document.querySelector('.settings-close').getBoundingClientRect(); return [n.dataset.section, r.left >= b.left && r.right <= c.left]; });
+    await m.p.evaluate(() => fluorite.runCommand('app:hotkeys')); await m.p.waitForTimeout(300); assert.deepStrictEqual(await on(), ['hotkeys', true], '단축키로 바로 열기');
+    await m.p.tap('.settings-nav-item[data-section="features"]'); await m.p.waitForTimeout(150); const at = await m.p.$eval('#settings-nav', (n) => n.scrollLeft);
+    assert.deepStrictEqual(await on(), ['features', true]); assert.ok(at > 300, '보던 자리 그대로: ' + at);
+    for (const id of ['general', 'about', 'latex']) { await m.p.evaluate((id) => document.querySelector('.settings-nav-item[data-section="' + id + '"]').click(), id); await m.p.waitForTimeout(80); assert.deepStrictEqual(await on(), [id, true]); }
+    await back();
+    await m.p.evaluate(() => fluorite.runCommand('editor:find')); await m.p.waitForSelector('.cm-search');
+    const bar = await m.p.$$eval('.cm-search > :is(input, button, label)', (x) => { const b = x[0].parentElement.getBoundingClientRect(), close = document.querySelector('.cm-search [name=close]').getBoundingClientRect(), hit = (r) => r.left < close.right && r.right > close.left && r.top < close.bottom && r.bottom > close.top, rs = x.filter((n) => n.name !== 'close').map((n) => n.getBoundingClientRect()); return { 높이: b.height, 밖: rs.filter((r) => r.left < b.left || r.right > b.right).length, 겹침: rs.filter(hit).length, 작음: rs.filter((r) => r.height < 34).length }; });
+    assert.ok(bar.높이 < 150 && !bar.밖 && !bar.겹침 && !bar.작음, '찾기 막대: ' + JSON.stringify(bar)); await back();
+    // 그래프: 이름까지 화면 안에, 다 자리 잡으면 더 그리지 않는다
+    await m.p.evaluate(() => { window.__draws = 0; const real = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function (...a) { window.__draws++; return real.apply(this, a); }; fluorite.runCommand('graph:open'); });
+    await m.p.waitForFunction(() => window.__draws > 50); await m.p.waitForFunction(() => { const n = window.__draws, same = n === window.__last; window.__last = n; return same; }, null, { polling: 400, timeout: 30000 });
+    const g = await m.p.evaluate(() => { const g = fluorite.graph, w = document.querySelector('.graph-view canvas').getBoundingClientRect().width; return { 밖: g.nodes.filter((n) => { const x = g.view.x + n.x * g.view.k; return x - n.half < 0 || x + n.half > w; }).map((n) => n.name), 폭: g.nodes.every((n) => n.half > 5), 줄임: g.nodes.filter((n) => /…$/.test(n.tag)).length }; });
+    assert.deepStrictEqual(g, { 밖: [], 폭: true, 줄임: 1 }, '그래프 이름'); await m.p.evaluate(() => { window.__draws = 0; }); await m.p.waitForTimeout(300); assert.strictEqual(await m.p.evaluate(() => window.__draws), 0, '가만히 있으면 그리지 않음');
+    await back(); await m.p.evaluate(() => fluorite.runCommand('note:quick')); await m.p.waitForSelector('.quick-text'); assert.strictEqual(await m.p.$('.quick-hint'), null, '손가락 화면에는 키 안내 없음');
+    assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('좁은 화면: 설정 분류 줄은 보던 자리에, 찾기 막대 세 줄, 그래프는 이름까지 화면 안 · 가만히 있으면 쉼');
+  }
+
+  // 25. 안드로이드의 글 넣기(EditContext): 노트를 바꾼 직후 화면을 짚지 않고 친 글자도 그 노트의 커서 자리에, 창을 열면 자판이 내려가고 닫아도 튀어 오르지 않음
+  {
+    const m = await page(), doc = () => m.p.evaluate(() => fluorite.editor.view.state.doc.toString());
+    const ime = () => m.p.evaluate(() => { const c = fluorite.editor.view.contentDOM.editContext; return c ? [c.text, c.selectionStart, c.selectionEnd] : null; });
+    await m.p.evaluate(async () => { await fluorite.createFile('긴 글.md', '하나 둘 셋 넷 다섯 여섯 일곱'); await fluorite.createFile('짧은 글.md', '가나'); fluorite.open('긴 글.md'); fluorite.runCommand('view:edit'); });
+    await m.p.evaluate(() => { const v = fluorite.editor.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }); }); await m.p.keyboard.type('끝'); await m.p.waitForTimeout(80);
+    assert.deepStrictEqual(await ime(), ['하나 둘 셋 넷 다섯 여섯 일곱끝', 18, 18]);
+    await m.p.evaluate(() => fluorite.open('짧은 글.md')); await m.p.waitForTimeout(150); assert.deepStrictEqual(await ime(), ['가나', 0, 0], '자판이 아는 글도 새 노트로');
+    await m.p.keyboard.type('다라'); await m.p.waitForTimeout(80); assert.strictEqual(await doc(), '다라가나', '바꾸자마자 친 글자');
+    await m.p.evaluate(() => fluorite.open('긴 글.md')); await m.p.waitForTimeout(150); await m.p.keyboard.type('!'); await m.p.waitForTimeout(80); assert.strictEqual(await doc(), '하나 둘 셋 넷 다섯 여섯 일곱끝!', '돌아오면 쓰던 자리에');
+    for (const id of ['ink:new', 'app:settings', 'study:open', 'graph:open']) {
+      await m.p.evaluate(() => fluorite.editor.view.focus()); await m.p.evaluate((c) => fluorite.runCommand(c), id); await m.p.waitForTimeout(200);
+      assert.ok(!(await m.p.evaluate(() => document.activeElement.isContentEditable)), id + ': 자판이 내려감'); await fire(m.p, 'backButton'); await m.p.waitForTimeout(200);
+      assert.ok(!(await m.p.evaluate(() => document.activeElement.isContentEditable)), id + ': 닫아도 자판이 튀어 오르지 않음');
+    }
+    assert.strictEqual(await doc(), '하나 둘 셋 넷 다섯 여섯 일곱끝!'); assert.deepStrictEqual(m.errs, []);
+    await m.ctx.close();
+    ok('안드로이드 글 넣기: 노트를 바꾼 직후 친 글자도 그 노트에, 창을 여닫아도 자판이 튀지 않음');
+  }
+
+  // 26. 휴대폰 자판으로 목록 · 인용 · 표 바로 아래에 쓰기: 글쇠 이름이 오지 않아도(keyCode 229) 빈 줄을 두고, 이어 치는 기호와 지우기에는 끼어들지 않음. 예전 WebView(EditContext 없음)도 같게
+  for (const old of [false, true]) {
+    const m = await page({}, old ? (p) => p.addInitScript(() => { delete window.EditContext; }) : null), cdp = await m.ctx.newCDPSession(m.p);
+    await m.p.evaluate(async () => { await fluorite.createFile('자판.md', ''); fluorite.open('자판.md'); fluorite.runCommand('view:edit'); }); await m.p.waitForTimeout(200);
+    const KEY = { windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229, key: 'Unidentified', code: '' }, press = async (run, more) => { await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...KEY, ...more }); if (run) await run(); await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...KEY }); await m.p.waitForTimeout(40); };
+    const T = '| 가 | 나 |\n|---|---|\n| 1 | 2 |\n';
+    for (const [doc, text, want] of [
+      ['- 가\n', ['ㄱ', '그', '글'], '- 가\n\n글▮'], ['> 글\n', ['ㅂ', '바', '밖'], '> 글\n\n밖▮'], [T, ['ㄱ', '그', '글'], T + '\n글▮'], ['> - 가\n> ', ['ㄱ', '글'], '> - 가\n> \n> 글▮'],
+      ['- 가\n', '-', '- 가\n-▮'], ['1. 가\n', '2', '1. 가\n2▮'], ['> 글\n', '>', '> 글\n>▮'], ['- 가\n', ' ', '- 가\n ▮'], [T, '|', T + '|▮'], ['- 가\n', 'hello', '- 가\n\nhello▮'], ['- 가\n', { do: 'deleteBackward' }, '- 가▮'], ['> 글\n', { do: 'deleteBackward' }, '> 글▮'], ['- 가\n', { do: 'insertNewline' }, '- 가\n\n▮'], ['가\n', { do: 'deleteBackward' }, '가▮']
+    ]) {
+      await m.p.evaluate((d) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: d }, selection: { anchor: d.length } }); }, doc); await m.p.waitForTimeout(60);
+      if (Array.isArray(text)) { for (const t of text) await press(() => cdp.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length })); await press(() => cdp.send('Input.insertText', { text: text[text.length - 1] })); }
+      else if (text.do) { await press(null, { commands: [text.do] }); await m.p.waitForTimeout(100); } else await press(() => cdp.send('Input.insertText', { text }));
+      await m.p.waitForTimeout(40);
+      assert.strictEqual(await m.p.evaluate(() => { const s = fluorite.editor.view.state, h = s.selection.main.head, d = s.doc.toString(); return d.slice(0, h) + '▮' + d.slice(h); }), want, (old ? '예전 WebView: ' : '') + JSON.stringify([doc, text]));
+    }
+    // 편집 도구: 굵게를 켜고 쓰다가 끄기, 빈 줄에서 할 일
+    const put = (d) => m.p.evaluate((d) => { const v = fluorite.editor.view; v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: d }, selection: { anchor: d.length } }); }, d), src = () => m.p.evaluate(() => fluorite.editor.getText());
+    await put('앞 '); await m.p.tap('#mobile-toolbar [data-cmd="fmt:bold"]'); await m.p.keyboard.type('굵게'); await m.p.tap('#mobile-toolbar [data-cmd="fmt:bold"]'); await m.p.keyboard.type(' 뒤'); assert.strictEqual(await src(), '앞 **굵게** 뒤', '굵게 켜고 끄기');
+    await put('앞\n\n'); await m.p.tap('#mobile-toolbar [data-cmd="fmt:task"]'); await m.p.keyboard.type('할 일'); assert.strictEqual(await src(), '앞\n\n- [ ] 할 일', '빈 줄에서 할 일 단추');
+    assert.deepStrictEqual(m.errs, []); await m.ctx.close();
+  }
+  ok('휴대폰 자판: 목록 · 인용 · 표 아래에 쓰면 빈 줄을 두고(한글 조합도), 이어 치는 기호 · 지우기는 그대로, 굵게 · 할 일 단추');
+
+  // 27. 손가락으로 굴리기: 튕겨 굴리는 동안 글이 튀지 않고, 표의 + 막대 · 그림 손잡이에서 굴리기를 시작해도 노트가 바뀌지 않음
+  {
+    const m = await page(), cdp = await m.ctx.newCDPSession(m.p), text = () => m.p.evaluate(() => fluorite.editor.getText()), top = () => m.p.evaluate(() => document.querySelector('#editor-pane').scrollTop);
+    const swipe = async (x, y, dx, dy) => { const at = (type, k) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx * k, y: y + dy * k }] }); await at('touchStart', 0); for (let k = 1; k <= 7; k++) { await m.p.waitForTimeout(9); await at('touchMove', k / 7); } await at('touchEnd', 1); };
+    const show = async (name, t) => { await m.p.evaluate(async ([n, t]) => { await fluorite.createFile(n, t); fluorite.open(n); fluorite.runCommand('view:edit'); document.querySelector('#editor-pane').scrollTop = 0; if (document.activeElement) document.activeElement.blur(); }, [name, t]); await m.p.waitForTimeout(500); };
+    // 다이어그램은 처음 그릴 때 높이가 바뀌므로 뺀다
+    await show('굴리기.md', fs.readFileSync(path.join(__dirname, '..', 'Fluorite 문법 정리.md'), 'utf8').replace(/```mermaid[\s\S]*?```/g, ''));
+    await m.p.evaluate(() => {
+      const v = fluorite.editor.view, pane = document.querySelector('#editor-pane'), P = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), get = () => P.get.call(pane);
+      let fixed = 0, ref = null, at = null, top = 0, s = 0, f = 0; window.__jumps = []; window.__frames = 0;
+      Object.defineProperty(pane, 'scrollTop', { configurable: true, get, set(x) { const b = get(); P.set.call(pane, x); fixed += get() - b; } });      // 편집기가 자리를 맞추려고 굴린 양은 따로 센다
+      const rows = () => [...v.contentDOM.children].filter((e) => !e.classList.contains('cm-gap'));
+      const pick = () => { const r = pane.getBoundingClientRect(); ref = rows().find((e) => { const q = e.getBoundingClientRect(); return q.top >= r.top && q.top < r.bottom; }); at = ref && v.posAtDOM(ref); top = ref && ref.getBoundingClientRect().top; s = get(); f = fixed; };
+      // 프레임마다: 글이 움직인 양 = 손가락이 굴린 양
+      const tick = () => { window.__frames++; const e = ref && (ref.isConnected ? ref : rows().find((x) => v.posAtDOM(x) === at)); if (e) { const d = e.getBoundingClientRect().top - top + (get() - s) - (fixed - f); if (Math.abs(d) > 4) window.__jumps.push(Math.round(d) + 'px ' + v.state.doc.lineAt(at).number + '줄'); } pick(); if (!window.__quit) requestAnimationFrame(tick); };
+      pick(); requestAnimationFrame(tick);
+    });
+    for (let i = 0; i < 12; i++) { await swipe(180, 600, 0, -440); await m.p.waitForTimeout(450); } const far = await top(); for (let i = 0; i < 12; i++) { await swipe(180, 180, 0, 440); await m.p.waitForTimeout(450); }
+    const rolled = await m.p.evaluate(() => { window.__quit = true; delete document.querySelector('#editor-pane').scrollTop; return [window.__frames, window.__jumps]; });
+    assert.ok(far > 6000 && rolled[0] > 300, '실제로 굴러감 ' + far); assert.ok(rolled[1].length <= 2, '튕겨 굴리는 동안 글이 튐: ' + rolled[1].join(', '));
+    // + 막대와 그림 손잡이는 휴대폰에서 늘 보인다 – 거기서 굴리기를 시작해도 그대로, 톡 누르거나 옆으로 끌면 제 일을 한다
+    await m.p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 220; c.height = 120; c.getContext('2d').fillRect(0, 0, 220, 120); await fluorite.vault().writeBinary('첨부/그림.png', Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) => x.charCodeAt(0))); await fluorite.rescan(); });
+    const P = '굴리기에 쓰는 문단입니다. 여러 줄로 이어집니다. '.repeat(4) + '\n\n', T = '| 가 | 나 |\n|---|---|\n| 1 | 2 |\n\n', doc = P + P + P + T + P + '![[그림.png]]\n\n' + P.repeat(12);
+    await show('손.md', doc); const spot = (sel) => m.p.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    for (const sel of ['.cm-fl-tadd.is-row', '.cm-fl-tadd.is-col', '.cm-fl-img-handle']) {
+      await m.p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 0; }); await m.p.waitForTimeout(120); const [x, y] = await spot(sel); await swipe(x, y, 4, -200); await m.p.waitForTimeout(400);
+      assert.strictEqual(await text(), doc, sel + ' 에서 굴리기 시작'); if (sel !== '.cm-fl-img-handle') assert.ok(await top() > 100, sel + ' 위에서도 굴러감');
+    }
+    await m.p.waitForTimeout(1200); await m.p.evaluate(() => { document.querySelector('#editor-pane').scrollTop = 0; }); await m.p.waitForTimeout(150);      // 튕긴 것이 멎은 뒤에 (구르는 동안의 톡은 멈추기다)
+    let at = await spot('.cm-fl-tadd.is-row'); await m.p.touchscreen.tap(at[0], at[1]); await m.p.waitForTimeout(200); assert.match(await text(), /\| 1 +\| 2 +\|\n\| +\| +\|\n\n/, '톡 누르면 행이 는다');
+    await m.p.evaluate(() => { document.activeElement.blur(); document.querySelector('.cm-fl-img-handle').scrollIntoView({ block: 'center' }); }); await m.p.waitForTimeout(300);
+    at = await spot('.cm-fl-img-handle'); await swipe(at[0], at[1], -70, 10); await m.p.waitForTimeout(200); assert.match(await text(), /!\[\[그림\.png\|\d+\]\]/, '옆으로 끌면 크기가 바뀐다');
+    // 설정의 슬라이더: 굴리려고 짚은 것으로는 값이 바뀌지 않고, 톡 누르기 · 옆으로 밀기는 된다 (짚은 자리로 값이 튀어 글자 크기가 바뀌었다)
+    await m.p.evaluate(() => { fluorite.runCommand('app:settings'); [...document.querySelectorAll('#settings [data-section]')].find((e) => e.dataset.section === 'fonts').click(); }); await m.p.waitForTimeout(400);
+    const size = () => m.p.evaluate(() => { const r = document.querySelector('input[type=range][data-key=fontSize]'); return [+r.value, parseInt(r.nextElementSibling.textContent, 10), JSON.parse(localStorage.getItem('fluorite.settings')).fontSize].join(' '); });
+    const slide = async (dx, dy) => { await m.p.$eval('input[type=range][data-key=fontSize]', (e) => e.scrollIntoView({ block: 'center' })); await m.p.waitForTimeout(150); const [x, y] = await spot('input[type=range][data-key=fontSize]'); if (dx || dy) await swipe(x + 30, y, dx, dy); else await m.p.touchscreen.tap(x + 30, y); await m.p.waitForTimeout(500); return size(); };
+    const was = await size(); for (const [dx, dy] of [[0, -160], [0, 160], [40, -130]]) assert.strictEqual(await slide(dx, dy), was, '슬라이더에서 굴리기 시작');
+    const tapped = await slide(0, 0), slid = await slide(-90, 4); assert.ok(tapped !== was && new Set(tapped.split(' ')).size === 1, '톡 누르기 ' + tapped); assert.ok(slid !== tapped && new Set(slid.split(' ')).size === 1, '옆으로 밀기 ' + slid);
+    assert.deepStrictEqual(m.errs, []); await m.ctx.close();
+    ok('손가락으로 굴리기: 튕겨 굴려도 글이 튀지 않고, 표의 + 막대 · 그림 손잡이 · 설정의 슬라이더에서 시작해도 노트와 설정이 그대로');
+  }
+
   console.log('  페이지 오류 없음');
-  await b.close();
+  await b.close(); server.close();
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

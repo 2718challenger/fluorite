@@ -81,7 +81,7 @@
     });
     var p = 0;
     function peek() { return withMul[p]; }
-    function take(t) { var tk = withMul[p]; if (!tk || (t && tk.t !== t)) throw new Error(t ? '“' + t + '” 이(가) 있어야 합니다' : '식이 끝났습니다'); p++; return tk; }
+    function take(t) { var tk = withMul[p]; if (!tk || (t && tk.t !== t)) throw new Error(t ? '“' + t + '” 기호가 있어야 합니다' : '식이 끝났습니다'); p++; return tk; }
     function expr() {
       var a = term();
       while (peek() && (peek().t === '+' || peek().t === '-')) {
@@ -143,7 +143,7 @@
         if (vars.indexOf(name) >= 0) return function (v) { return v[name]; };
         throw new Error('모르는 이름: ' + name);
       }
-      throw new Error('여기에 “' + tk.t + '” 이(가) 올 수 없습니다');
+      throw new Error('여기에는 “' + tk.t + '” 기호를 쓸 수 없습니다');
     }
     var f = expr();
     if (p < withMul.length) throw new Error('식 끝에 남은 것이 있습니다: ' + (withMul[p].v || withMul[p].t));

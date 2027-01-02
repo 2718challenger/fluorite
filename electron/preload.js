@@ -8,11 +8,12 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
   vault: {
     initial: () => ipcRenderer.invoke('vault:initial'),
     pick: () => ipcRenderer.invoke('vault:pick'),
-    load: (root) => ipcRenderer.invoke('vault:load', root),
-    write: (root, rel, content) => ipcRenderer.invoke('vault:write', root, rel, content),
-    writeSync: (root, rel, content) => ipcRenderer.sendSync('vault:writeSync', root, rel, content),
+    load: (root, opts) => ipcRenderer.invoke('vault:load', root, opts),
+    write: (root, rel, content, was) => ipcRenderer.invoke('vault:write', root, rel, content, was),
+    writeSync: (root, rel, content, was) => ipcRenderer.sendSync('vault:writeSync', root, rel, content, was),
     writeBinary: (root, rel, data) => ipcRenderer.invoke('vault:writeBinary', root, rel, data),
     readBinary: (root, rel) => ipcRenderer.invoke('vault:readBinary', root, rel),
+    removeAsset: (root, rel) => ipcRenderer.invoke('vault:removeAsset', root, rel),
     remove: (root, rel) => ipcRenderer.invoke('vault:remove', root, rel),
     rename: (root, from, to) => ipcRenderer.invoke('vault:rename', root, from, to),
     renameDir: (root, from, to) => ipcRenderer.invoke('vault:renameDir', root, from, to),
@@ -34,6 +35,6 @@ contextBridge.exposeInMainWorld('fluoriteNative', {
   reveal: (root, rel) => ipcRenderer.invoke('reveal', root, rel),
   saveFile: (name, content) => ipcRenderer.invoke('save-file', name, content),
   exportPdf: (html, name) => ipcRenderer.invoke('export-pdf', html, name),
-  exportDocx: (html, name, math) => ipcRenderer.invoke('export-docx', html, name, math),
+  fetchPicture: (url) => ipcRenderer.invoke('picture:fetch', url),
   setTitleBar: (colors) => ipcRenderer.send('titlebar', colors)
 });

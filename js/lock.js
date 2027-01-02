@@ -8,6 +8,7 @@
  *   FluoriteLock.lock(plain, password)          → Promise<{ text, ctx }>     새로 잠그기 (ctx: 다시 잠글 때 쓰는 열쇠)
  *   FluoriteLock.unlock(text, password)         → Promise<{ plain, ctx }>    틀리면 err.code === 'wrong'
  *   FluoriteLock.reseal(plain, ctx)             → Promise<text>              열어 둔 노트를 고친 뒤 다시 잠그기 (같은 비밀번호)
+ *   FluoriteLock.reopen(text, ctx)              → Promise<plain>             열어 둔 노트의 다른 판(다른 기기에서 고침 · 노트 기록)을 같은 열쇠로 풀기
  * ========================================================================== */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -44,19 +45,22 @@
     var ctx = { key: await derive(password, salt, ITER), salt: salt, iter: ITER };
     return { text: await seal(plain, ctx), ctx: ctx };
   }
-  async function unlock(text, password) {
+  function payloadOf(text) {
     var m = BLOCK_RE.exec(String(text || ''));
     if (!m) throw new Error('잠긴 노트가 아닙니다');
-    var p;
-    try { p = JSON.parse(m[1]); } catch (e) { throw Object.assign(new Error('잠금 정보가 깨졌습니다'), { code: 'broken' }); }
-    var salt = unb64(p.salt), iter = +p.iter || ITER;
-    var key = await derive(password, salt, iter);
-    var plain;
-    try { plain = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(p.iv) }, key, unb64(p.data))); }
+    try { return JSON.parse(m[1]); } catch (e) { throw Object.assign(new Error('잠금 정보가 깨졌습니다'), { code: 'broken' }); }
+  }
+  async function decrypt(p, key) {
+    try { return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(p.iv) }, key, unb64(p.data))); }
     catch (e) { throw Object.assign(new Error('비밀번호가 맞지 않습니다'), { code: 'wrong' }); }
-    return { plain: plain, ctx: { key: key, salt: salt, iter: iter } };
+  }
+  async function unlock(text, password) {
+    var p = payloadOf(text), salt = unb64(p.salt), iter = +p.iter || ITER;
+    var key = await derive(password, salt, iter);
+    return { plain: await decrypt(p, key), ctx: { key: key, salt: salt, iter: iter } };
   }
   function reseal(plain, ctx) { return seal(plain, ctx); }
+  async function reopen(text, ctx) { return decrypt(payloadOf(text), ctx.key); }
 
-  return { isLocked: isLocked, lock: lock, unlock: unlock, reseal: reseal };
+  return { isLocked: isLocked, lock: lock, unlock: unlock, reseal: reseal, reopen: reopen };
 });
