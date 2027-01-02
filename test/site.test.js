@@ -57,26 +57,32 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.$('.dl-table tr.is-mine[data-os="windows"]'), 'Windows 줄 강조');
   const links = await p.$$eval('.dl-table a', (l) => l.map((a) => a.getAttribute('href')));
   for (const f of ['Fluorite-Setup-' + version + '.exe', 'Fluorite-' + version + '-portable.exe', 'Fluorite-' + version + '.apk']) assert.ok(links.some((h) => h.endsWith('/v' + version + '/' + f)), '받기 링크: ' + f);
-  // HTML-in-Canvas: 첫 화면이 캔버스에 그려지고, 포인터가 지나가면 물결이 일었다가 원래대로 돌아오며, 단추는 그대로 눌린다
+  // HTML-in-Canvas: 첫 화면이 캔버스에 그려지고, 빛이 포인터 쪽으로 기울었다가 제자리로 돌아와 멈추며, 단추는 물들지 않고 그대로 눌린다
   if (await p.evaluate(() => 'content' in HTMLCanvasElement.prototype)) {
     await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await p.mouse.move(1, 1);
-    const shot = () => p.screenshot({ clip: { x: 300, y: 180, width: 680, height: 400 } });
+    const shot = () => p.screenshot({ clip: { x: 200, y: 62, width: 880, height: 620 } });
+    const inside = await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return { x: Math.ceil(r.left) + 5, y: Math.ceil(r.top) + 5, width: Math.floor(r.width) - 11, height: Math.floor(r.height) - 11 }; });
+    const button = () => p.screenshot({ clip: inside });
     assert.ok(await p.$('.landing > canvas.landing-canvas > .landing-sheet[drawable]'), '첫 화면이 캔버스 안에');
-    await p.waitForTimeout(5600);
-    const still = await shot();
-    for (let i = 0; i <= 12; i++) { await p.mouse.move(380 + i * 40, 300); await p.waitForTimeout(16); }
-    await p.waitForTimeout(80);
-    assert.ok(!(await shot()).equals(still), '포인터가 지나간 자리에 물결');
-    assert.strictEqual(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).id; }), 'cta-main', '캔버스 안의 단추가 보이는 자리에서 눌림');
-    await p.mouse.move(1, 1); await p.waitForTimeout(5200);
-    assert.ok((await shot()).equals(still), '잦아들면 처음 모습 그대로');
+    await p.waitForTimeout(4500);
+    const [still, face] = [await shot(), await button()];
+    await p.waitForTimeout(300);
+    assert.ok((await shot()).equals(still), '빛이 자리를 잡으면 멈춤');
+    await p.mouse.move(240, 560); await p.waitForTimeout(400);
+    const mid = await shot(); await p.waitForTimeout(3200);
+    const left = await shot();
+    assert.ok(!mid.equals(still) && !left.equals(still) && !mid.equals(left), '빛이 포인터 쪽으로 천천히 기욺');
+    assert.ok((await button()).equals(face), '받기 단추는 빛에 물들지 않음');
+    assert.strictEqual(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).id; }), 'cta-main', '단추가 보이는 자리에서 눌림');
+    await p.mouse.move(1, 1); await p.waitForTimeout(4000);
+    assert.ok((await shot()).equals(still), '포인터가 나가면 제자리로');
     await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(300);
     assert.ok(await p.evaluate(() => document.querySelector('.landing-canvas').width === innerWidth && document.querySelector('.landing-sheet').offsetWidth === innerWidth), '창 크기를 따라감');
     await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
     // 화면 밖으로 내리면 그리기를 멈춘다
     await p.evaluate(() => { const r = window.requestAnimationFrame; window.__raf = 0; window.requestAnimationFrame = (f) => { window.__raf++; return r(f); }; });
-    await p.mouse.move(500, 300); await p.mouse.move(640, 320, { steps: 5 });
+    await p.mouse.move(900, 300); await p.mouse.move(300, 600, { steps: 5 });
     await p.evaluate(() => window.scrollTo({ top: 2500, behavior: 'instant' })); await p.waitForTimeout(300);
     const spun = await p.evaluate(() => window.__raf); await p.waitForTimeout(300);
     assert.ok(spun > 0 && await p.evaluate(() => window.__raf) === spun, '화면 밖에서는 그리지 않음');
@@ -86,12 +92,29 @@ const ok = (m) => console.log('  ✓ ' + m);
     const calm = await open({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     assert.ok(!(await calm.p.$('.landing-canvas')) && await calm.p.isVisible('#cta-main'), '움직임 줄이기에서는 원래 HTML 그대로');
     await calm.ctx.close();
+    // 배율이 나누어떨어지지 않는 휴대폰에서도 가장자리에 선이 남지 않는다 (캔버스가 없을 때와 같은 모습)
+    const edge = async (reducedMotion) => {
+      const o = await open({ viewport: { width: 412, height: 839 }, deviceScaleFactor: 2.625, reducedMotion });
+      await o.p.waitForTimeout(600);
+      const [has, png] = [!!(await o.p.$('.landing-canvas')), await o.p.screenshot({ clip: { x: 392, y: 70, width: 20, height: 60 } })];
+      await o.ctx.close(); return { has, png };
+    };
+    const [drawnEdge, plainEdge] = [await edge('no-preference'), await edge('reduce')];
+    const gap = await p.evaluate(async (pngs) => {
+      const [a, b] = await Promise.all(pngs.map(async (d) => {
+        const im = new Image(); im.src = 'data:image/png;base64,' + d; await im.decode();
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+        const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data;
+      }));
+      return a.length === b.length ? a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0) : 999;
+    }, [drawnEdge.png.toString('base64'), plainEdge.png.toString('base64')]);
+    assert.ok(drawnEdge.has && !plainEdge.has && gap <= 2, '2.625 배 화면의 가장자리가 원래 HTML 과 같음 (색 차이 ' + gap + ')');
     const paper = await open({ viewport: { width: 1280, height: 800 } });
     assert.ok(await paper.p.$('.landing-canvas')); await paper.p.pdf();
     assert.ok(!(await paper.p.$('.landing-canvas')) && await paper.p.isVisible('#cta-main'), '인쇄할 때는 원래 HTML 로');
     await paper.ctx.close();
-    ok('HTML-in-Canvas 첫 화면: 물결이 일고 되돌아옴, 단추, 창 크기, 그래픽 장치를 잃었을 때, 움직임 줄이기');
-  } else console.log('  - HTML-in-Canvas 가 없는 브라우저라 첫 화면 물결 시험은 건너뜀');
+    ok('HTML-in-Canvas 첫 화면: 빛이 포인터 쪽으로 기울고 제자리로 돌아와 멈춤, 물들지 않는 단추, 창 크기, 그래픽 장치를 잃었을 때, 움직임 줄이기, 휴대폰 가장자리');
+  } else console.log('  - HTML-in-Canvas 가 없는 브라우저라 첫 화면 빛 시험은 건너뜀');
   // 첫 화면은 받기만: 받기 단추가 화면 안에 보이고, 안내서는 옆 메뉴를 열어야 나온다
   assert.ok(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), '첫 화면에 받기 단추');
   assert.ok(await p.$eval('.landing', (s) => s.getBoundingClientRect().height >= window.innerHeight - 70), '첫 화면은 받기 화면이 가득 채움');
