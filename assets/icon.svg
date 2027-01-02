@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Fluorite 아이콘: 형석이 쪼개질 때 생기는 정팔면체 결정 -->
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8f5d6"/><stop offset="1" stop-color="#7fe0b0"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5fd49c"/><stop offset="1" stop-color="#3dba80"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#33b077"/><stop offset="1" stop-color="#22915f"/>
+    </linearGradient>
+    <linearGradient id="g4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d8556"/><stop offset="1" stop-color="#11553a"/>
+    </linearGradient>
+    <linearGradient id="g5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16704a"/><stop offset="1" stop-color="#0b3d2a"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="M256 36 92 238 300 186Z" fill="url(#g1)"/>
+    <path d="M256 36 300 186 420 238Z" fill="#a6efcb"/>
+    <path d="M256 36 92 238 232 304Z" fill="url(#g2)"/>
+    <path d="M256 36 232 304 420 238Z" fill="url(#g3)"/>
+    <path d="M92 238 256 476 232 304Z" fill="url(#g4)"/>
+    <path d="M232 304 256 476 420 238Z" fill="url(#g5)"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 36 232 304 256 476" stroke-opacity=".28" stroke-width="3"/>
+    <path d="M92 238 232 304 420 238" stroke-opacity=".22" stroke-width="3"/>
+    <path d="M256 36 92 238" stroke-opacity=".5" stroke-width="3"/>
+  </g>
+</svg>
