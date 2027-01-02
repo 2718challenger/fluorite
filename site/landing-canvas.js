@@ -22,6 +22,7 @@
     '#define H(x, y) texelFetch(s, clamp(i + ivec2(x, y), ivec2(0), m), 0).r\n' +
     'float near = (H(1, 0) + H(-1, 0) + H(0, 1) + H(0, -1)) * .2 + (H(1, 1) + H(-1, 1) + H(1, -1) + H(-1, -1)) * .05;\n' +
     'float v = (c.g + (near - c.r) * 1.1) * .982, h = (c.r + v) * .996;\n' +
+    'vec2 w = min(gl_FragCoord.xy, vec2(m) + 1. - gl_FragCoord.xy); float edge = mix(.9, 1., smoothstep(0., 10., min(w.x, w.y))); v *= edge; h *= edge;\n' +
     'vec2 q = gl_FragCoord.xy - a, d = b - a; float t = clamp(dot(q, d) / max(dot(d, d), 1e-4), 0., 1.); float r = length(q - d * t) / size;\n' +
     'h -= push * exp(-r * r); o = vec4(h, v, 0., 1.); }';
   // 화면: 물결의 기울기만큼 HTML 을 비껴 읽고, 형석처럼 녹색 · 보라로 살짝 갈라지게 한다
@@ -30,7 +31,10 @@
     'vec2 n = vec2(texture(s, u + vec2(e.x, 0.)).r - texture(s, u - vec2(e.x, 0.)).r, texture(s, u + vec2(0., e.y)).r - texture(s, u - vec2(0., e.y)).r);\n' +
     'float k = length(n); n *= min(1., .7 / max(k, 1e-4)); vec2 f = n * 34. * dpr;\n' +
     'vec3 c = vec3(texture(page, (px + f * 1.14) / full).r, texture(page, (px + f) / full).g, texture(page, (px + f * .86) / full).b);\n' +
-    'float l = dot(n, vec2(-.55, -.83)); c += max(l, 0.) * vec3(.20, .42, .30) * .9 - max(-l, 0.) * vec3(.24, .34, .12) * .9; o = vec4(c, 1.); }';
+    // 빛이 모이는 마루는 녹색, 흩어지는 골은 보라. 밝은 바탕에서는 물들이고 어두운 바탕에서는 비춘다
+    'float here = texture(s, u).r, round = (texture(s, u + vec2(e.x, 0.) * 1.5).r + texture(s, u - vec2(e.x, 0.) * 1.5).r + texture(s, u + vec2(0., e.y) * 1.5).r + texture(s, u - vec2(0., e.y) * 1.5).r) * .25 - here;\n' +
+    'float l = clamp(dot(n, vec2(-.55, -.83)) * 1.5 - round * 6., -.9, .9), up = max(l, 0.), down = max(-l, 0.), lum = dot(c, vec3(.3, .6, .1));\n' +
+    'c += (up * vec3(.16, .52, .34) + down * vec3(.30, .18, .50)) * (1. - lum) * .8 - (up * vec3(.44, .10, .26) + down * vec3(.26, .36, .06)) * lum * .8; o = vec4(c, 1.); }';
   function program(frag) {
     var g = gl.createProgram();
     [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]].forEach(function (x) { var h = gl.createShader(x[0]); gl.shaderSource(h, x[1]); gl.compileShader(h); gl.attachShader(g, h); });
@@ -59,11 +63,12 @@
   /* ---------- 자리 잡기 ---------- */
   function size() {
     dpr = window.devicePixelRatio || 1;
-    var w = home.clientWidth;
+    var w = home.getBoundingClientRect().width;
     sheet.style.width = w + 'px';                 // 캔버스 안의 칸은 내용만큼 줄어드므로 너비를 정해 준다
-    var h = sheet.offsetHeight, W = Math.round(w * dpr), H = Math.round(h * dpr);
+    var h = sheet.getBoundingClientRect().height, W = Math.round(w * dpr), H = Math.round(h * dpr);
     if (!w || !h) return;
-    canvas.style.height = h + 'px';
+    // 캔버스 한 점이 화면 한 점과 꼭 맞아야 글자가 번지지 않는다 (Windows 의 125 · 150 % 배율)
+    canvas.style.width = W / dpr + 'px'; canvas.style.height = H / dpr + 'px';
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; drawn = false; }
     cols = Math.ceil(w / CELL); rows = Math.ceil(h / CELL);
     pool.forEach(function (x) {
@@ -96,7 +101,7 @@
     try {
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, page);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, canvas.width, canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sheet, { width: canvas.width, height: canvas.height });
+      gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sheet, { sx: 0, sy: 0, swidth: canvas.width / dpr, sheight: canvas.height / dpr, width: canvas.width, height: canvas.height });
       if (!drawn) canvas.updateElementGeometry(sheet, { canvasTransform: new DOMMatrix() });      // 보이는 자리에서 그대로 눌리게
       drawn = true; paint();
     } catch (e) { undo(); }
@@ -110,8 +115,14 @@
     if (!ready) return;
     rest += Math.min(50, now - last); last = now;
     for (; rest >= 8; rest -= 8) step(drops.shift());
-    if (now > until) { pool.forEach(function (x) { gl.bindFramebuffer(gl.FRAMEBUFFER, x.f); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }); paint(); return; }
+    if (now > until) { calm(); return; }
     paint(); frame = requestAnimationFrame(tick);
+  }
+  function calm() {
+    cancelAnimationFrame(frame); frame = 0; drops.length = 0;
+    if (!ready) return;
+    pool.forEach(function (x) { gl.bindFramebuffer(gl.FRAMEBUFFER, x.f); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); });
+    paint();
   }
   var px = null, py = 0;
   function at(e) { var r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
@@ -127,18 +138,30 @@
   home.addEventListener('pointerleave', leave); home.addEventListener('pointercancel', leave);
 
   /* ---------- 시작 · 되돌리기 ---------- */
-  var watch = new ResizeObserver(size);
-  function undo() {        // 그래픽 장치를 잃거나 그리기에 실패하면 원래 HTML 로
-    ready = false; cancelAnimationFrame(frame); frame = 1; watch.disconnect();
+  var watch = new ResizeObserver(size), less = matchMedia('(prefers-reduced-motion: reduce)'), zoom = null;
+  // 화면 밖으로 내려가면 멈춘다
+  var seen = new IntersectionObserver(function (l) { if (!l[l.length - 1].isIntersecting && frame) calm(); });
+  // 크기는 그대로인데 배율만 바뀔 때 (다른 모니터로 옮기기)
+  function rescale() {
+    if (zoom) zoom.removeEventListener('change', rescale);
+    zoom = matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)'); zoom.addEventListener('change', rescale);
+    if (ready) size();
+  }
+  function undo() {        // 그래픽 장치를 잃거나, 인쇄하거나, 움직임 줄이기를 켜면 원래 HTML 로
+    if (!canvas.isConnected) return;
+    ready = false; cancelAnimationFrame(frame); frame = 1; watch.disconnect(); seen.disconnect(); zoom.removeEventListener('change', rescale);
     sheet.removeAttribute('drawable'); sheet.style.width = ''; home.insertBefore(sheet, home.firstChild); canvas.remove();
   }
   canvas.addEventListener('webglcontextlost', undo);
+  window.addEventListener('beforeprint', undo);
+  less.addEventListener('change', function () { if (less.matches) undo(); });
   sheet.setAttribute('drawable', '');
   home.insertBefore(canvas, sheet); canvas.appendChild(sheet);
-  watch.observe(sheet); watch.observe(home);
+  rescale(); seen.observe(home); watch.observe(sheet); watch.observe(home);
   // 처음 한 번, 아이콘에 물방울이 떨어진다
-  setTimeout(function () {
+  setTimeout(function () { requestAnimationFrame(function () {
+    if (!ready) return;
     var i = sheet.querySelector('.landing-icon').getBoundingClientRect(), r = canvas.getBoundingClientRect(), x = i.left + i.width / 2 - r.left, y = i.top + i.height / 2 - r.top;
-    if (ready) stir([x, y, x, y, 1.6, 24]);
-  }, 700);
+    if (r.bottom > 80) stir([x, y, x, y, 1.6, 24]);
+  }); }, 700);
 })();
