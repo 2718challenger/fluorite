@@ -2375,8 +2375,9 @@
   function goPlace({ e = 0, a = null, s = null }, path = current) {
     if (previewVisible() && (s || a) && s !== 'top') holdScroll(el.previewPane, () => (s ? previewTopOf(s) : e < 4 ? 0 : previewTopFor(a.line) - a.top));
     if (editorVisible() && (a || s)) {
+      const n = editor.moves;
       requestAnimationFrame(() => {
-        if (current !== path || !editorVisible()) return;
+        if (current !== path || !editorVisible() || editor.moves !== n) return;
         if (a) editor.restoreAnchor(a, el.editorPane); else if (s !== 'top') editor.showSpot(s, el.editorPane);
       });
     }

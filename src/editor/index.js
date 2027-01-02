@@ -1507,7 +1507,10 @@ export function create(opts) {
       view.dispatch({ effects: pairCompartment.reconfigure(pairing()) });
       for (const [p, st] of states) states.set(p, st.update({ effects: pairCompartment.reconfigure(pairing()) }).state);
     },
-    // 편집기에서 그 줄(0부터)의 위쪽 높이 – 글 맨 위가 0, 줄이 없으면 글의 끝. 편집기를 숨긴 뒤에도 재어 둔 높이로 셈한다
+    // 자리를 옮긴 횟수 – 미뤄 둔 “보던 자리로”가 그사이 온 이동(찾은 줄로 가기 · 사람이 굴림)을 덮지 않게 견준다
+    //  (이동은 다음 화면을 그릴 때 처리되므로 기다리는 것도 센다)
+    get moves() { return placeNo + (view.viewState.scrollTarget ? 1 : 0); },
+    // 편집기에서 그 줄(0부터)의 위쪽 높이 – 글 맨 위가 0, 줄이 없으면 글의 끝. 편집기를 숨긴 뒤에도 재어 둔 높이
     heightOf(line) {
       const d = view.state.doc;
       return line == null || line >= d.lines ? view.lineBlockAt(d.length).bottom : view.lineBlockAt(d.line(line + 1).from).top;

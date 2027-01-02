@@ -175,13 +175,23 @@ const cases = {
   },
   async '창 닫기'() {
     // 쓰자마자 닫는다
-    let a = await boot({ seed: { '글.md': '처음\n', '잠금.md': '비밀' } });
+    let a = await boot({ seed: { '글.md': '처음\n', '잠금.md': '비밀', '긴 글.md': Array.from({ length: 300 }, (_, i) => '문단 ' + (i + 1) + ' – ' + '길게 적은 글입니다. '.repeat(i % 7 * 6)).join('\n\n') } });
+    // 다른 탭에서 긴 글의 가운데를 보고 있었다
+    const spot = () => a.win.evaluate(() => { const v = window.fluorite.editor.view, h = v.state.selection.main.head, c = v.coordsAtPos(h); return [window.fluorite.current, v.state.doc.lineAt(h).number, c ? Math.round(c.top / 3) : null]; });
+    const up = () => a.win.waitForFunction(() => window.fluorite.current); await up();
+    await a.win.evaluate(() => { const F = window.fluorite; F.open('긴 글.md'); F.runCommand('view:edit'); const v = F.editor.view; v.dispatch({ selection: { anchor: v.state.doc.line(241).from } }); F.editor.scrollToLine(240, false); });
+    await wait(500); const seen = await spot(); assert.ok(seen[1] === 241 && seen[2] > 0 && seen[2] < 300, '긴 글의 가운데: ' + seen);
+    await a.win.evaluate(() => window.fluorite.open('글.md', { newTab: true }));
     await a.edit('글.md'); await a.win.keyboard.insertText('닫기 직전에 쓴 글');
     const quit = (x) => Promise.race([new Promise((r) => x.app.on('close', () => r(true))), wait(20000).then(() => false)]);
     let gone = quit(a); await a.main(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); }); assert.ok(await gone, '닫힘');
     assert.strictEqual(a.read('글.md'), '처음\n닫기 직전에 쓴 글');
+    // 다시 켜면 탭마다 보던 자리 · 커서에서 이어진다
+    a = await boot({ home: a.home }); await up();
+    assert.deepStrictEqual((await spot()).slice(0, 2), ['글.md', 2], '쓰던 노트의 커서');
+    await a.win.evaluate(() => window.fluorite.runCommand('tab:prev')); await wait(700); assert.deepStrictEqual(await spot(), seen, '옆 탭의 보던 자리'); await a.win.evaluate(() => window.fluorite.runCommand('tab:next'));
     // 저장할 수 없으면 묻고, 글을 휴지통에 남긴다
-    a = await boot({ home: a.home }); await a.hook(['vault:write']);
+    await a.hook(['vault:write']);
     await a.main(({ ipcMain }) => { global.__fail['vault:write'] = 'ENOSPC: no space left on device, write'; ipcMain.removeAllListeners('vault:writeSync'); ipcMain.on('vault:writeSync', (e) => { e.returnValue = { error: 'ENOSPC: no space left on device, write' }; }); });
     await a.edit('글.md'); await a.win.keyboard.insertText(' – 저장 못 한 글');
     gone = quit(a); await a.main(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
@@ -191,7 +201,7 @@ const cases = {
     a = await boot({ home: a.home });
     assert.deepStrictEqual(await a.win.evaluate(async () => (await window.fluorite.trash.list()).map((r) => r.content)), ['처음\n닫기 직전에 쓴 글 – 저장 못 한 글']);
     await a.done();
-    return '쓰자마자 닫아도 저장되고, 저장할 수 없으면 묻고 글을 휴지통에 남긴다';
+    return '쓰자마자 닫아도 저장되고, 다시 켜면 보던 자리에서 이어지며, 저장할 수 없으면 묻고 글을 휴지통에 남긴다';
   },
   async '동기화'() {
     const a = await boot({ seed: { '내 노트.md': '내 노트', '첨부/PC 그림.png': 'PNG-PC', '공유.md': '처음 내용\n\n끝\n' }, set: SYNC });
