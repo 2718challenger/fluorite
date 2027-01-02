@@ -43,12 +43,6 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(!(await p.content()).includes('{{VERSION}}'), '버전 자리표시가 모두 바뀜');
   assert.ok(await p.$('#demo-out .katex'), '체험 편집기: 수식이 그려짐');
   assert.ok(await p.$('#demo-out .callout'), '체험 편집기: 콜아웃');
-  // 첫 화면의 결정 렌즈: 쉴 때는 수식 위에, 포인터를 따라 움직인다. 본문에서 사라진 그림 · 접힌 제목 없음
-  await p.waitForTimeout(2500);
-  const lens = () => p.evaluate(() => { const f = document.querySelector('.sheet-facets').getBoundingClientRect(), t = document.querySelector('#lens-tex').getBoundingClientRect(), s = document.querySelector('#sheet').getBoundingClientRect(); return { x: f.left + f.width / 2, tex: t.left + t.width / 2, in: t.left >= f.left && t.right <= f.right, sheet: [s.left, s.top, s.width, s.height] }; });
-  const rest = await lens(); assert.ok(Math.abs(rest.x - rest.tex) < 3 && rest.in, '렌즈가 수식을 담고 쉼 ' + JSON.stringify(rest));
-  await p.mouse.move(rest.sheet[0] + rest.sheet[2] * .8, rest.sheet[1] + rest.sheet[3] * .5); await p.waitForTimeout(700);
-  assert.ok(Math.abs((await lens()).x - (rest.sheet[0] + rest.sheet[2] * .8)) < 3, '렌즈가 포인터를 따라감'); await p.mouse.move(5, 5);
   await p.fill('#demo-in', '==형광펜== 과 $\\frac{a}{b}$');
   await p.waitForTimeout(200);
   assert.ok(await p.$eval('#demo-out', (e) => !!e.querySelector('mark') && !!e.querySelector('.katex')), '입력하면 바로 바뀜');
@@ -63,8 +57,31 @@ const ok = (m) => console.log('  ✓ ' + m);
   assert.ok(await p.$('.dl-table tr.is-mine[data-os="windows"]'), 'Windows 줄 강조');
   const links = await p.$$eval('.dl-table a', (l) => l.map((a) => a.getAttribute('href')));
   for (const f of ['Fluorite-Setup-' + version + '.exe', 'Fluorite-' + version + '-portable.exe', 'Fluorite-' + version + '.apk']) assert.ok(links.some((h) => h.endsWith('/v' + version + '/' + f)), '받기 링크: ' + f);
+  // HTML-in-Canvas: 첫 화면이 캔버스에 그려지고, 포인터가 지나가면 물결이 일었다가 원래대로 돌아오며, 단추는 그대로 눌린다
+  if (await p.evaluate(() => 'content' in HTMLCanvasElement.prototype)) {
+    await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await p.mouse.move(1, 1);
+    const shot = () => p.screenshot({ clip: { x: 300, y: 180, width: 680, height: 400 } });
+    assert.ok(await p.$('.landing > canvas.landing-canvas > .landing-sheet[drawable]'), '첫 화면이 캔버스 안에');
+    await p.waitForTimeout(5600);
+    const still = await shot();
+    for (let i = 0; i <= 12; i++) { await p.mouse.move(380 + i * 40, 300); await p.waitForTimeout(16); }
+    await p.waitForTimeout(80);
+    assert.ok(!(await shot()).equals(still), '포인터가 지나간 자리에 물결');
+    assert.strictEqual(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).id; }), 'cta-main', '캔버스 안의 단추가 보이는 자리에서 눌림');
+    await p.mouse.move(1, 1); await p.waitForTimeout(5200);
+    assert.ok((await shot()).equals(still), '잦아들면 처음 모습 그대로');
+    await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(300);
+    assert.ok(await p.evaluate(() => document.querySelector('.landing-canvas').width === innerWidth && document.querySelector('.landing-sheet').offsetWidth === innerWidth), '창 크기를 따라감');
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    await p.evaluate(() => document.querySelector('.landing-canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()); await p.waitForTimeout(300);
+    assert.ok(await p.evaluate(() => !document.querySelector('.landing-canvas') && !!document.querySelector('.landing > .landing-sheet #cta-main')), '그래픽 장치를 잃으면 원래 HTML 로');
+    const calm = await open({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    assert.ok(!(await calm.p.$('.landing-canvas')) && await calm.p.isVisible('#cta-main'), '움직임 줄이기에서는 원래 HTML 그대로');
+    await calm.ctx.close();
+    ok('HTML-in-Canvas 첫 화면: 물결이 일고 되돌아옴, 단추, 창 크기, 그래픽 장치를 잃었을 때, 움직임 줄이기');
+  } else console.log('  - HTML-in-Canvas 가 없는 브라우저라 첫 화면 물결 시험은 건너뜀');
   // 첫 화면은 받기만: 받기 단추가 화면 안에 보이고, 안내서는 옆 메뉴를 열어야 나온다
-  await p.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));      // 체험 칸을 만지느라 내려간 화면을 처음으로
   assert.ok(await p.$eval('#cta-main', (a) => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), '첫 화면에 받기 단추');
   assert.ok(await p.$eval('.landing', (s) => s.getBoundingClientRect().height >= window.innerHeight - 70), '첫 화면은 받기 화면이 가득 채움');
   assert.ok(!(await p.$('main a[href^="guide/"]')) && !(await p.$('.foot a[href^="guide/"]')), '본문·바닥글에는 안내서 링크 없음');

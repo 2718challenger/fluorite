@@ -32,7 +32,7 @@
     var timer = 0;
     input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(render, 60); });
     document.querySelectorAll('.demo-chips button').forEach(function (b) {
-      b.setAttribute('aria-pressed', String(b.dataset.ex === 'start'));
+      b.setAttribute('aria-pressed', 'false');
       b.addEventListener('click', function () {
         document.querySelectorAll('.demo-chips button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
         input.value = EXAMPLES[b.dataset.ex] || '';
@@ -42,40 +42,12 @@
   }
 
   /* ---------- 수식 예시 ---------- */
-  document.querySelectorAll('.fm-out[data-tex], .ex-eq[data-tex]').forEach(function (el) {
+  document.querySelectorAll('.fm-out[data-tex]').forEach(function (el) {
     if (!window.katex) { el.textContent = el.dataset.tex; return; }
     // data-calc: 앱처럼 = 로 끝난 수식에 값을 붙여 보인다
     if (el.hasAttribute('data-calc') && window.FluoriteSyntax && FluoriteSyntax.renderTex) { el.innerHTML = FluoriteSyntax.renderTex(el.dataset.tex, false); return; }
     try { katex.render(el.dataset.tex, el, { throwOnError: false, displayMode: false }); } catch (e) { el.textContent = el.dataset.tex; }
   });
-
-  /* ---------- 첫 화면의 결정 렌즈 – 결정 안에서만 완성된 노트가 보인다. 켤 때 한 번 미끄러져 들어오고, 그 뒤로는 포인터 · 손가락을 따라간다 ---------- */
-  (function () {
-    var sheet = $('#sheet'), tex = $('#lens-tex');
-    if (!sheet) return;
-    if (window.katex) katex.render('T = 2\\pi\\sqrt{\\frac{m}{k}}', tex, { throwOnError: false, displayMode: true });
-    else tex.textContent = 'T = 2π√(m/k)';
-    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var mid = function () { var r = sheet.getBoundingClientRect(), q = tex.getBoundingClientRect(); return r.width ? [(q.left + q.width / 2 - r.left) / r.width, .5] : [.36, .5]; };      // 쉬는 자리: 수식 한가운데
-    var REST = mid(), x = REST[0], y = REST[1], tx = x, ty = y, ease = .16, frame = 0;      // 자리는 너비 · 높이의 비율
-    function put() { sheet.style.setProperty('--x', (x * 100).toFixed(2) + '%'); sheet.style.setProperty('--px', (x * sheet.clientWidth).toFixed(1) + 'px'); sheet.style.setProperty('--y', (y * 100).toFixed(2) + '%'); sheet.style.setProperty('--py', (y * sheet.clientHeight).toFixed(1) + 'px'); }
-    function step() {
-      x += (tx - x) * ease; y += (ty - y) * ease;
-      if (Math.abs(tx - x) + Math.abs(ty - y) < .0008) { x = tx; y = ty; frame = 0; put(); return; }
-      put(); frame = requestAnimationFrame(step);
-    }
-    function go(a, b, e) { tx = Math.min(1, Math.max(0, a)); ty = Math.min(1, Math.max(0, b)); ease = still ? 1 : e; if (!frame) frame = requestAnimationFrame(step); }
-    function follow(e) { var r = sheet.getBoundingClientRect(); go((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, .2); }
-    sheet.addEventListener('pointermove', follow);
-    sheet.addEventListener('pointerdown', follow);
-    sheet.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') go(REST[0], REST[1], .07); });
-    // 글꼴이 늦게 오거나 창 크기가 바뀌면 쉬는 자리를 다시 맞춘다
-    var settle = function () { var was = REST; REST = mid(); if (tx === was[0] && ty === was[1]) go(REST[0], REST[1], frame ? ease : 1); put(); };
-    window.addEventListener('resize', settle);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
-    if (!still) { x = .9; y = .08; go(REST[0], REST[1], .045); }
-    put();
-  })();
 
   /* ---------- 내 기기에 맞는 받기 단추 ---------- */
   var ua = navigator.userAgent || '';
